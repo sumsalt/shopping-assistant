@@ -12,7 +12,7 @@
       />
       <!-- 账号筛选：按任务绑定的账号过滤，选项由列表数据聚合 -->
       <UiSelect
-        v-if="accountOptions.length > 1"
+        v-if="total > 0"
         v-model="accountFilterModel"
         :options="accountFilterOptions"
         size="sm"
