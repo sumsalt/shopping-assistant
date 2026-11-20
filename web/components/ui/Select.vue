@@ -8,6 +8,7 @@
     :aria-expanded="isOpen"
     aria-haspopup="listbox"
     :class="[triggerClasses, block ? 'w-full' : '']"
+    :style="maxWidth ? { maxWidth } : undefined"
     @click="toggle"
     @keydown.down.prevent="handleArrowDown"
     @keydown.up.prevent="handleArrowUp"
@@ -111,6 +112,8 @@ const props = withDefaults(
     block?: boolean
     id?: string
     ariaLabel?: string
+    /** 触发器最大宽度（如 '11rem'），超长文案省略号截断；不传则仅受父容器约束 */
+    maxWidth?: string
   }>(),
   {
     modelValue: null,
@@ -120,6 +123,7 @@ const props = withDefaults(
     block: true,
     id: '',
     ariaLabel: '',
+    maxWidth: '',
   }
 )
 

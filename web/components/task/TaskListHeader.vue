@@ -8,6 +8,7 @@
         :options="filterOptions"
         size="sm"
         :block="false"
+        max-width="9rem"
         aria-label="按状态筛选任务"
       />
       <!-- 账号筛选：按任务绑定的账号过滤，选项由列表数据聚合 -->
@@ -17,6 +18,7 @@
         :options="accountFilterOptions"
         size="sm"
         :block="false"
+        max-width="9rem"
         aria-label="按账号筛选任务"
       />
       <UiButton class="shrink-0" variant="outline" size="sm" :disabled="isLoading" @click="emit('refresh')">
