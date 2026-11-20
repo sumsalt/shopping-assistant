@@ -16,7 +16,7 @@
     @keydown.esc="handleEscape"
     @keydown.tab="close"
   >
-    <span class="truncate" :class="hasValue ? 'text-gray-900' : 'text-gray-400'">
+    <span class="min-w-0 truncate" :class="hasValue ? 'text-gray-900' : 'text-gray-400'">
       {{ displayLabel }}
     </span>
     <svg
@@ -141,7 +141,7 @@ const displayLabel = computed(() => selectedOption.value?.label ?? props.placeho
 const triggerClasses = computed(() => {
   const sizeClass = props.size === 'sm' ? 'px-3 py-1.5 text-sm' : 'px-3 py-2 text-sm'
   return [
-    'inline-flex items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white text-left shadow-sm transition-colors',
+    'inline-flex min-w-0 max-w-full items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white text-left shadow-sm transition-colors',
     'hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:cursor-not-allowed disabled:bg-gray-50 disabled:text-gray-400',
     sizeClass,
   ].join(' ')

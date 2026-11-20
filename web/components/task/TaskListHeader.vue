@@ -19,7 +19,7 @@
         :block="false"
         aria-label="按账号筛选任务"
       />
-      <UiButton variant="outline" size="sm" :disabled="isLoading" @click="emit('refresh')">
+      <UiButton class="shrink-0" variant="outline" size="sm" :disabled="isLoading" @click="emit('refresh')">
         <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path
             stroke-linecap="round"
