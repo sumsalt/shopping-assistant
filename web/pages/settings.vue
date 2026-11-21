@@ -206,21 +206,21 @@
                   </button>
                 </div>
                 <div class="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-4">
-                  <label class="block min-w-0">
+                  <label class="block min-w-0 overflow-hidden">
                     <span class="block text-xs text-gray-500 mb-1.5">开始</span>
-                    <input v-model="w.start" type="time" class="box-border block w-full min-w-0 max-w-full rounded-lg border border-gray-300 px-2 py-2 text-sm" />
+                    <input v-model="w.start" type="time" class="box-border block w-full min-w-0 appearance-none rounded-lg border border-gray-300 px-2 py-2 text-sm" />
                   </label>
-                  <label class="block min-w-0">
+                  <label class="block min-w-0 overflow-hidden">
                     <span class="block text-xs text-gray-500 mb-1.5">结束</span>
-                    <input v-model="w.end" type="time" class="box-border block w-full min-w-0 max-w-full rounded-lg border border-gray-300 px-2 py-2 text-sm" />
+                    <input v-model="w.end" type="time" class="box-border block w-full min-w-0 appearance-none rounded-lg border border-gray-300 px-2 py-2 text-sm" />
                   </label>
                   <label class="block min-w-0">
                     <span class="block text-xs text-gray-500 mb-1.5">IP 间隔（秒）</span>
-                    <input v-model.number="w.ipSeconds" type="number" min="0" step="0.1" class="box-border block w-full min-w-0 max-w-full rounded-lg border border-gray-300 px-2 py-2 text-sm" />
+                    <input v-model.number="w.ipSeconds" type="number" min="0" step="0.1" class="box-border block w-full min-w-0 rounded-lg border border-gray-300 px-2 py-2 text-sm" />
                   </label>
                   <label class="block min-w-0">
                     <span class="block text-xs text-gray-500 mb-1.5">账户间隔（秒）</span>
-                    <input v-model.number="w.uidSeconds" type="number" min="0" step="0.1" class="box-border block w-full min-w-0 max-w-full rounded-lg border border-gray-300 px-2 py-2 text-sm" />
+                    <input v-model.number="w.uidSeconds" type="number" min="0" step="0.1" class="box-border block w-full min-w-0 rounded-lg border border-gray-300 px-2 py-2 text-sm" />
                   </label>
                 </div>
                 <p v-if="w.start && w.end && w.start === w.end" class="mt-2 text-xs text-orange-600">
