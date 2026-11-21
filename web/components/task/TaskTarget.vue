@@ -1,6 +1,6 @@
 <template>
-  <div class="flex items-center gap-3 min-w-0">
-    <div class="w-10 h-10 flex-shrink-0 rounded overflow-hidden bg-gray-100">
+  <div class="flex items-center gap-4 min-w-0 rounded-lg bg-gray-50 border border-gray-100 p-3">
+    <div class="w-16 h-16 sm:w-20 sm:h-20 flex-shrink-0 rounded-lg overflow-hidden bg-gray-200 border border-gray-200">
       <img
         v-if="target.image"
         :src="target.image"
@@ -10,7 +10,7 @@
       <div v-else class="w-full h-full flex items-center justify-center">
         <svg
           v-if="target.type === 'product'"
-          class="w-5 h-5 text-gray-400"
+          class="w-8 h-8 text-gray-400"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -19,7 +19,7 @@
         </svg>
         <svg
           v-else-if="target.type === 'tab'"
-          class="w-5 h-5 text-gray-400"
+          class="w-8 h-8 text-gray-400"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -28,7 +28,7 @@
         </svg>
         <svg
           v-else
-          class="w-5 h-5 text-gray-400"
+          class="w-8 h-8 text-gray-400"
           fill="none"
           viewBox="0 0 24 24"
           stroke="currentColor"
@@ -38,10 +38,10 @@
       </div>
     </div>
 
-    <div class="min-w-0">
+    <div class="min-w-0 flex-1">
       <!-- 不再单独放「查看详情」入口，由整张卡片承担跳转 -->
-      <p class="text-sm font-medium text-gray-900 truncate">{{ target.name }}</p>
-      <p v-if="target.subtitle" class="text-xs text-gray-500">{{ target.subtitle }}</p>
+      <p class="text-base font-semibold text-gray-900 line-clamp-2">{{ target.name }}</p>
+      <p v-if="target.subtitle" class="mt-1 text-xs text-gray-500 line-clamp-2">{{ target.subtitle }}</p>
     </div>
   </div>
 </template>
