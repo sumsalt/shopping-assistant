@@ -543,15 +543,23 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
   },
 
   uniqueness(record, all) {
-    const productId = record.state.product.productId
+    // 一手重新上架会换 productId（goods_id）但货号 productNo（goods_no）不变；
+    // 按货号去重，避免同一商品重新上架后重复创建任务。无货号的历史记录退回 productId。
+    // 命名空间前缀防止某商品的货号恰好等于另一商品的 ID 时误合并。
+    const dedupeKey = (p: { productId?: string; productNo?: string } | undefined): string => {
+      const no = String(p?.productNo ?? '').trim()
+      return no ? `no:${no}` : `id:${String(p?.productId ?? '').trim()}`
+    }
+    const key = dedupeKey(record.state.product)
     const duplicate = all.find(
       item =>
         item.userId === record.userId &&
         item.status === 'running' &&
-        (item.state as PriceTaskState).product?.productId === productId
+        dedupeKey((item.state as PriceTaskState).product) === key
     )
     if (duplicate) {
-      throw new TaskApiError(ErrorCode.DUPLICATE, `商品 ${productId} 已在价格监控中`)
+      const label = record.state.product.productNo || record.state.product.productId
+      throw new TaskApiError(ErrorCode.DUPLICATE, `商品 ${label} 已在价格监控中`)
     }
   },
 

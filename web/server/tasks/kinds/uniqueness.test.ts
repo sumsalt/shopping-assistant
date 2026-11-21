@@ -1,0 +1,82 @@
+import { describe, expect, it, vi } from 'vitest'
+import { priceDefinition } from './price'
+import { stockDefinition } from './stock'
+import type { TaskRecordBase } from '../engine/types'
+import type { PriceTaskState, StockTaskState } from './state'
+
+/** 隔离外部依赖，uniqueness 是纯校验不依赖这些 */
+vi.mock('../../utils/shopStore', () => ({ listBlacklistedSupplyIds: () => [] }))
+
+const rec = (
+  product: { productId: string; productNo?: string },
+  overrides: Partial<TaskRecordBase<any>> = {}
+): TaskRecordBase<any> =>
+  ({
+    id: 't_' + Math.random(),
+    kind: 'price',
+    userId: 'u1',
+    status: 'running',
+    createdAt: new Date(1_700_000_000_000),
+    updatedAt: new Date(1_700_000_000_000),
+    version: 2,
+    state: { product, config: {} },
+    ...overrides,
+  }) as TaskRecordBase<any>
+
+describe('创建查重按货号(productNo)去重', () => {
+  describe('价格监控', () => {
+    it('同货号、不同 productId（重新上架）判定为重复，拒绝创建', () => {
+      const existing = rec({ productId: 'OLD_ID', productNo: 'PN1' })
+      const incoming = rec({ productId: 'NEW_ID', productNo: 'PN1' })
+      expect(() => priceDefinition.uniqueness!(incoming, [existing])).toThrow()
+    })
+
+    it('不同货号放行，即使 productId 相同', () => {
+      const existing = rec({ productId: 'SAME_ID', productNo: 'PN1' })
+      const incoming = rec({ productId: 'SAME_ID', productNo: 'PN2' })
+      expect(() => priceDefinition.uniqueness!(incoming, [existing])).not.toThrow()
+    })
+
+    it('无货号的老任务退回 productId 去重', () => {
+      const existing = rec({ productId: 'ID1' }) // 老数据无 productNo
+      const sameId = rec({ productId: 'ID1' })
+      const diffId = rec({ productId: 'ID2' })
+      expect(() => priceDefinition.uniqueness!(sameId, [existing])).toThrow()
+      expect(() => priceDefinition.uniqueness!(diffId, [existing])).not.toThrow()
+    })
+
+    it('货号恰好等于另一商品 productId 时不误合并（命名空间隔离）', () => {
+      // existing 无货号、id=PN1；incoming 货号=PN1。一个 id: 一个 no:，不应判重
+      const existing = rec({ productId: 'PN1' })
+      const incoming = rec({ productId: 'OTHER', productNo: 'PN1' })
+      expect(() => priceDefinition.uniqueness!(incoming, [existing])).not.toThrow()
+    })
+
+    it('跨用户 / 非 running 的任务不参与查重', () => {
+      const otherUser = rec({ productId: 'OLD', productNo: 'PN1' }, { userId: 'u2' })
+      const stopped = rec({ productId: 'OLD', productNo: 'PN1' }, { status: 'stopped' })
+      const incoming = rec({ productId: 'NEW', productNo: 'PN1' })
+      expect(() => priceDefinition.uniqueness!(incoming, [otherUser, stopped])).not.toThrow()
+    })
+  })
+
+  describe('到货监控', () => {
+    it('同货号、不同 productId（重新上架）判定为重复，拒绝创建', () => {
+      const existing = rec({ productId: 'OLD_ID', productNo: 'PN1' })
+      const incoming = rec({ productId: 'NEW_ID', productNo: 'PN1' })
+      expect(() => stockDefinition.uniqueness!(incoming, [existing])).toThrow()
+    })
+
+    it('不同货号放行', () => {
+      const existing = rec({ productId: 'OLD_ID', productNo: 'PN1' })
+      const incoming = rec({ productId: 'NEW_ID', productNo: 'PN2' })
+      expect(() => stockDefinition.uniqueness!(incoming, [existing])).not.toThrow()
+    })
+
+    it('无货号的老任务退回 productId 去重', () => {
+      const existing = rec({ productId: 'ID1' })
+      expect(() => stockDefinition.uniqueness!(rec({ productId: 'ID1' }), [existing])).toThrow()
+      expect(() => stockDefinition.uniqueness!(rec({ productId: 'ID2' }), [existing])).not.toThrow()
+    })
+  })
+})
