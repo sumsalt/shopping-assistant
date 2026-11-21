@@ -3,7 +3,7 @@
     <!-- 页面标题 -->
     <div class="mb-6">
       <h1 class="text-2xl font-bold text-gray-900">系统配置</h1>
-      <p class="mt-1 text-sm text-gray-500">选择当前使用的一手账号、配置网络代理</p>
+      <p class="mt-1 text-sm text-gray-500">选择当前使用的一手账号、配置网络代理与请求闸门</p>
     </div>
 
     <UiCard>
@@ -141,6 +141,98 @@
             </p>
           </div>
 
+          <hr class="border-gray-200" />
+
+          <!-- 请求闸门（分时段） -->
+          <div>
+            <h3 class="text-lg font-medium text-gray-900 mb-1">请求闸门（分时段）</h3>
+            <p class="text-xs text-gray-500 mb-4">
+              控制服务器对一手接口的最小请求间隔。未命中任何时段时使用默认间隔；命中的时段按各自间隔覆盖。
+              夜间行情几乎不变，可把夜间时段间隔调大以降低风控风险。修改后立即生效，无需重启。
+            </p>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
+              <label class="block">
+                <span class="block text-sm font-medium text-gray-700 mb-1">默认 IP 间隔（秒）</span>
+                <input
+                  v-model.number="formData.gateIpSeconds"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </label>
+              <label class="block">
+                <span class="block text-sm font-medium text-gray-700 mb-1">默认账户间隔（秒）</span>
+                <input
+                  v-model.number="formData.gateUidSeconds"
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:border-blue-500 focus:ring-1 focus:ring-blue-500"
+                />
+              </label>
+            </div>
+
+            <div class="flex items-center justify-between mb-2">
+              <span class="block text-sm font-medium text-gray-700">时段列表</span>
+              <UiButton type="button" variant="outline" size="sm" @click="addGateWindow">
+                + 添加时段
+              </UiButton>
+            </div>
+
+            <p v-if="formData.gateWindows.length === 0" class="text-xs text-gray-400 mb-3">
+              暂无时段，当前全程使用默认间隔。
+            </p>
+
+            <div class="space-y-3">
+              <div
+                v-for="(w, index) in formData.gateWindows"
+                :key="index"
+                class="rounded-lg border border-gray-200 p-3"
+              >
+                <div class="flex items-center gap-2 mb-2">
+                  <label class="flex items-center gap-1.5 text-xs text-gray-600">
+                    <input v-model="w.enabled" type="checkbox" class="h-4 w-4 rounded border-gray-300" />
+                    启用
+                  </label>
+                  <span class="text-xs text-gray-400">时段 {{ index + 1 }}</span>
+                  <button
+                    type="button"
+                    class="ml-auto text-xs text-red-500 hover:text-red-700"
+                    @click="removeGateWindow(index)"
+                  >
+                    删除
+                  </button>
+                </div>
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <label class="block">
+                    <span class="block text-xs text-gray-500 mb-1">开始</span>
+                    <input v-model="w.start" type="time" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" />
+                  </label>
+                  <label class="block">
+                    <span class="block text-xs text-gray-500 mb-1">结束</span>
+                    <input v-model="w.end" type="time" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" />
+                  </label>
+                  <label class="block">
+                    <span class="block text-xs text-gray-500 mb-1">IP 间隔（秒）</span>
+                    <input v-model.number="w.ipSeconds" type="number" min="0" step="0.1" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" />
+                  </label>
+                  <label class="block">
+                    <span class="block text-xs text-gray-500 mb-1">账户间隔（秒）</span>
+                    <input v-model.number="w.uidSeconds" type="number" min="0" step="0.1" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" />
+                  </label>
+                </div>
+                <p v-if="w.start && w.end && w.start === w.end" class="mt-2 text-xs text-orange-600">
+                  开始与结束相同，该时段不会生效。
+                </p>
+              </div>
+            </div>
+            <p class="mt-2 text-xs text-gray-400">
+              示例：22:00 → 08:00 表示跨午夜的夜间时段；开始晚于结束即视为跨午夜。
+            </p>
+          </div>
+
           <!-- 操作按钮 -->
           <div class="flex items-center justify-between pt-4">
             <UiButton type="button" variant="ghost" @click="handleReset">
@@ -266,5 +358,20 @@ const handleReset = async () => {
 const handleCancel = () => {
   initFormData()
   router.back()
+}
+
+/** 新增一个默认夜间时段（22:00→08:00，间隔取默认值的 3 倍） */
+const addGateWindow = () => {
+  formData.value.gateWindows.push({
+    start: '22:00',
+    end: '08:00',
+    ipSeconds: Math.max(2, Math.round(formData.value.gateIpSeconds * 3)),
+    uidSeconds: Math.max(2, Math.round(formData.value.gateUidSeconds * 3)),
+    enabled: true,
+  })
+}
+
+const removeGateWindow = (index: number) => {
+  formData.value.gateWindows.splice(index, 1)
 }
 </script>

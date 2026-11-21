@@ -192,3 +192,112 @@ describe('request-gate 双层闸门（显式身份）', () => {
     expect(getGateOptions().uidIntervalMs).toBe(2_000);
   });
 });
+
+describe('request-gate 分时段窗口', () => {
+  let seq = 0;
+  /** 设置本地时间到某天 HH:mm，用全新桶 key 取得该层 intervalMs（不依赖 refresh 的缓存） */
+  const bucketInterval = async (hour: number, minute: number, scope: 'ip' | 'uid'): Promise<number> => {
+    vi.setSystemTime(new Date(2024, 0, 1, hour, minute, 0));
+    const uniq = `t${seq++}`;
+    const accountKey = scope === 'uid' ? uniq : '';
+    const localAddress = scope === 'ip' ? uniq : 'default';
+    await acquireRequestSlot(identity({ accountKey, localAddress }));
+    const key = scope === 'ip' ? `ip:${uniq}` : `uid:${uniq}`;
+    return getGateStats().buckets.find(b => b.key === key)!.intervalMs;
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetRequestGate();
+    configureRequestGate({ ipIntervalMs: 2_000, uidIntervalMs: 2_000, maxWaitMs: 600_000 });
+  });
+
+  afterEach(() => {
+    resetRequestGate();
+    vi.useRealTimers();
+  });
+
+  it('默认值是 2 秒', () => {
+    expect(getGateOptions().ipIntervalMs).toBe(2_000);
+    expect(getGateOptions().uidIntervalMs).toBe(2_000);
+  });
+
+  it('未命中任何时段时用默认间隔', async () => {
+    configureRequestGate({
+      ipIntervalMs: 2_000,
+      uidIntervalMs: 2_000,
+      windows: [{ start: '22:00', end: '23:00', ipMs: 10_000, uidMs: 12_000, enabled: true }],
+    });
+    expect(await bucketInterval(10, 0, 'ip')).toBe(2_000);
+    expect(await bucketInterval(10, 0, 'uid')).toBe(2_000);
+  });
+
+  it('命中时段用该段的 IP / 账户间隔', async () => {
+    configureRequestGate({
+      ipIntervalMs: 2_000,
+      uidIntervalMs: 2_000,
+      windows: [{ start: '22:00', end: '23:00', ipMs: 10_000, uidMs: 12_000, enabled: true }],
+    });
+    expect(await bucketInterval(22, 30, 'ip')).toBe(10_000);
+    expect(await bucketInterval(22, 30, 'uid')).toBe(12_000);
+  });
+
+  it('跨午夜时段：22:00→06:00 覆盖 23 点、0 点、5 点，不覆盖 6 点', async () => {
+    configureRequestGate({
+      ipIntervalMs: 2_000,
+      uidIntervalMs: 2_000,
+      windows: [{ start: '22:00', end: '06:00', ipMs: 8_000, uidMs: 9_000, enabled: true }],
+    });
+    expect(await bucketInterval(23, 0, 'ip')).toBe(8_000);
+    expect(await bucketInterval(0, 30, 'ip')).toBe(8_000);
+    expect(await bucketInterval(5, 59, 'uid')).toBe(9_000);
+    // 06:00 整点已出段
+    expect(await bucketInterval(6, 0, 'ip')).toBe(2_000);
+  });
+
+  it('禁用的时段不生效', async () => {
+    configureRequestGate({
+      ipIntervalMs: 2_000,
+      uidIntervalMs: 2_000,
+      windows: [{ start: '22:00', end: '23:00', ipMs: 10_000, uidMs: 10_000, enabled: false }],
+    });
+    expect(await bucketInterval(22, 30, 'ip')).toBe(2_000);
+  });
+
+  it('start === end 的时段无效', async () => {
+    configureRequestGate({
+      ipIntervalMs: 2_000,
+      uidIntervalMs: 2_000,
+      windows: [{ start: '22:00', end: '22:00', ipMs: 10_000, uidMs: 10_000, enabled: true }],
+    });
+    expect(await bucketInterval(22, 30, 'ip')).toBe(2_000);
+  });
+
+  it('多段按第一个命中窗口生效', async () => {
+    configureRequestGate({
+      ipIntervalMs: 2_000,
+      uidIntervalMs: 2_000,
+      windows: [
+        { start: '22:00', end: '06:00', ipMs: 8_000, uidMs: 8_000, enabled: true },
+        { start: '23:00', end: '00:00', ipMs: 15_000, uidMs: 15_000, enabled: true },
+      ],
+    });
+    // 23:30 同时命中两段，取第一段 8s
+    expect(await bucketInterval(23, 30, 'ip')).toBe(8_000);
+  });
+
+  it('配置里非法时间/负数被规范化', () => {
+    const opts = configureRequestGate({
+      ipIntervalMs: 2_000,
+      uidIntervalMs: 2_000,
+      windows: [
+        { start: 'bad', end: '08:00', ipMs: 100, uidMs: 100, enabled: true },
+        { start: '01:00', end: '02:00', ipMs: -5, uidMs: 3000, enabled: true },
+      ],
+    });
+    // 非法时间的整段被丢弃；负数回退默认
+    expect(opts.windows).toHaveLength(1);
+    expect(opts.windows[0].ipMs).toBe(2_000);
+    expect(opts.windows[0].uidMs).toBe(3_000);
+  });
+});

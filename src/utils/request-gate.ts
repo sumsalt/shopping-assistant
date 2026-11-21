@@ -57,14 +57,36 @@ export interface GateIdentity {
   localAddress?: string;
 }
 
+/**
+ * 分时段闸门窗口
+ *
+ * 用服务器本地时间的 HH:mm 表示一天中的时段，命中时用它自己的间隔覆盖默认值。
+ * 适合「白天快、夜间慢」这类按时段调节请求频率的场景（夜间行情几乎不变，拉长间隔降风险）。
+ * start === end 视为无效（不覆盖任何时刻）；start > end 表示跨午夜（如 22:00 → 06:00）。
+ */
+export interface GateWindow {
+  /** 开始时刻，HH:mm（24 小时制） */
+  start: string;
+  /** 结束时刻，HH:mm（不含） */
+  end: string;
+  /** IP 桶最小间隔（毫秒） */
+  ipMs: number;
+  /** UID 桶最小间隔（毫秒） */
+  uidMs: number;
+  /** 是否启用；禁用的窗口不参与匹配 */
+  enabled: boolean;
+}
+
 /** 闸门参数 */
 export interface GateOptions {
-  /** IP 桶：同一出口 IP 两次请求的最小间隔（毫秒） */
+  /** IP 桶：同一出口 IP 两次请求的最小间隔（毫秒），也是未命中时段时的默认值 */
   ipIntervalMs: number;
-  /** UID 桶：同一账号两次请求的最小间隔（毫秒） */
+  /** UID 桶：同一账号两次请求的最小间隔（毫秒），也是未命中时段时的默认值 */
   uidIntervalMs: number;
   /** 单个请求最长排队时间（毫秒），超时抛 GateTimeoutError */
   maxWaitMs: number;
+  /** 分时段窗口；按顺序匹配，取第一个命中的启用窗口 */
+  windows: GateWindow[];
 }
 
 const readEnvInt = (name: string, fallback: number): number => {
@@ -76,11 +98,90 @@ const readEnvInt = (name: string, fallback: number): number => {
   return Number.isFinite(value) && value >= 0 ? value : fallback;
 };
 
-// 实验分支：两层都压到 1 秒，用来观察一手的风控阈值
+// 默认两层都 2 秒；可由环境变量或设置页覆盖
 const options: GateOptions = {
-  ipIntervalMs: readEnvInt('GATE_IP_INTERVAL_MS', 1_000),
-  uidIntervalMs: readEnvInt('GATE_UID_INTERVAL_MS', 1_000),
+  ipIntervalMs: readEnvInt('GATE_IP_INTERVAL_MS', 2_000),
+  uidIntervalMs: readEnvInt('GATE_UID_INTERVAL_MS', 2_000),
   maxWaitMs: readEnvInt('GATE_MAX_WAIT_MS', 10 * 60_000),
+  windows: [],
+};
+
+/** 解析 HH:mm 为当天的分钟数；非法返回 null */
+const parseHHmm = (value: string): number | null => {
+  const match = /^(\d{1,2}):(\d{2})$/.exec(String(value ?? '').trim());
+  if (!match) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return hour * 60 + minute;
+};
+
+/** 当前时刻（本地时间分钟数 + 秒偏移，便于边界精确）是否落在窗口内 */
+const minuteOfDayNow = (): number => {
+  const now = new Date();
+  return now.getHours() * 60 + now.getMinutes() + now.getSeconds() / 60;
+};
+
+const windowMatches = (window: GateWindow, minuteOfDay: number): boolean => {
+  if (!window.enabled) return false;
+  const start = parseHHmm(window.start);
+  const end = parseHHmm(window.end);
+  if (start === null || end === null || start === end) return false;
+  // 跨午夜：22:00 → 06:00 命中 [22:00,24:00) ∪ [00:00,06:00)
+  if (start > end) {
+    return minuteOfDay >= start || minuteOfDay < end;
+  }
+  return minuteOfDay >= start && minuteOfDay < end;
+};
+
+/** 按当前时间解析某层实际生效的间隔：命中首个启用窗口用它自己的值，否则用默认值 */
+const resolveInterval = (scope: GateScope): number => {
+  const minuteOfDay = minuteOfDayNow();
+  for (const window of options.windows) {
+    if (windowMatches(window, minuteOfDay)) {
+      const value = scope === 'ip' ? window.ipMs : window.uidMs;
+      if (Number.isFinite(value) && value >= 0) return value;
+    }
+  }
+  return scope === 'ip' ? options.ipIntervalMs : options.uidIntervalMs;
+};
+
+/** 校验并规范化外部传入的窗口（丢弃非法项） */
+const normalizeWindows = (raw: unknown): GateWindow[] => {
+  if (!Array.isArray(raw)) return [];
+  const result: GateWindow[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const w = item as Partial<GateWindow>;
+    if (parseHHmm(String(w.start ?? '')) === null || parseHHmm(String(w.end ?? '')) === null) continue;
+    const ipMs = Number(w.ipMs);
+    const uidMs = Number(w.uidMs);
+    result.push({
+      start: String(w.start).trim(),
+      end: String(w.end).trim(),
+      ipMs: Number.isFinite(ipMs) && ipMs >= 0 ? ipMs : options.ipIntervalMs,
+      uidMs: Number.isFinite(uidMs) && uidMs >= 0 ? uidMs : options.uidIntervalMs,
+      enabled: w.enabled !== false,
+    });
+  }
+  return result;
+};
+
+/** 记录上一次解析出的两层间隔，跨时段时据此触发重排 */
+let activeIpMs = options.ipIntervalMs;
+let activeUidMs = options.uidIntervalMs;
+
+/** 若当前时段对应的间隔变了，更新所有桶并重新排期（分钟级返回） */
+const refreshForTimeWindow = (): void => {
+  const ipMs = resolveInterval('ip');
+  const uidMs = resolveInterval('uid');
+  if (ipMs === activeIpMs && uidMs === activeUidMs) return;
+  activeIpMs = ipMs;
+  activeUidMs = uidMs;
+  for (const bucket of buckets.values()) {
+    bucket.intervalMs = bucket.intervalMsFor();
+    schedule(bucket);
+  }
 };
 
 /**
@@ -96,16 +197,21 @@ export const configureRequestGate = (patch: Partial<GateOptions>): GateOptions =
   if (typeof patch.maxWaitMs === 'number' && patch.maxWaitMs > 0) {
     options.maxWaitMs = patch.maxWaitMs;
   }
-  // 间隔变化后，已有桶需要按新间隔重新排期
-  for (const bucket of buckets.values()) {
-    bucket.intervalMs = bucket.intervalMsFor();
-    schedule(bucket);
+  if (patch.windows !== undefined) {
+    options.windows = normalizeWindows(patch.windows);
   }
-  return { ...options };
+  // 配置变化后，强制刷新当前时段间隔并重排所有桶
+  activeIpMs = -1;
+  activeUidMs = -1;
+  refreshForTimeWindow();
+  return getGateOptions();
 };
 
-/** 读取当前闸门参数 */
-export const getGateOptions = (): GateOptions => ({ ...options });
+/** 读取当前闸门参数（深拷贝窗口，避免外部改动内部状态） */
+export const getGateOptions = (): GateOptions => ({
+  ...options,
+  windows: options.windows.map(window => ({ ...window })),
+});
 
 /** 排队超时错误 */
 export class GateTimeoutError extends Error {
@@ -159,8 +265,8 @@ const getBucket = (key: string, scope: GateScope): Bucket => {
   const bucket: Bucket = {
     key,
     scope,
-    intervalMs: scope === 'ip' ? options.ipIntervalMs : options.uidIntervalMs,
-    intervalMsFor: () => (scope === 'ip' ? options.ipIntervalMs : options.uidIntervalMs),
+    intervalMs: resolveInterval(scope),
+    intervalMsFor: () => resolveInterval(scope),
     lastGrantAt: 0,
     queues: new Map(),
     order: [],
@@ -309,6 +415,8 @@ const acquireBucket = (bucket: Bucket, identity: GateIdentity, queueKey: string)
  * 排队超过 {@link GateOptions.maxWaitMs} 会 reject，调用方应视为一次任务失败而非无限挂起。
  */
 export const acquireRequestSlot = async (identity: GateIdentity): Promise<void> => {
+  // 每次申请前检查是否跨时段；切换时重排已有桶（分钟级判断，开销可忽略）
+  refreshForTimeWindow();
   const queueKey = identity.queueKey?.trim() || identity.flow;
 
   // 第一层：出口 IP。所有请求都过，未指定 localAddress 时共享 ip:default
@@ -413,4 +521,7 @@ export const resetRequestGate = (): void => {
     }
   }
   buckets.clear();
+  options.windows = [];
+  activeIpMs = options.ipIntervalMs;
+  activeUidMs = options.uidIntervalMs;
 };

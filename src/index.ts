@@ -205,6 +205,7 @@ export type {
   GateFlow,
   GatePolicy,
   GateScope,
+  GateWindow,
   GateOptions,
   GateStats,
   GateBucketStats,

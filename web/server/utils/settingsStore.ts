@@ -10,6 +10,15 @@
 
 import { getDb } from './db'
 
+/** 分时段闸门窗口（与 core 的 GateWindow 结构一致，单位毫秒） */
+export interface GateWindowSetting {
+  start: string
+  end: string
+  ipMs: number
+  uidMs: number
+  enabled: boolean
+}
+
 /** 运行设置结构 */
 export interface RuntimeSettings {
   /** 代理地址，如 http://127.0.0.1:8080 */
@@ -18,16 +27,28 @@ export interface RuntimeSettings {
   proxyEnabled: boolean
   /** 收藏夹监控专用账号 ID（该账号收藏夹由自动监控任务全权托管） */
   collectionAccountId: string
+  /** 闸门默认 IP 间隔（毫秒），未命中任何时段时使用；默认 2000 */
+  gateIpIntervalMs: number
+  /** 闸门默认 UID 间隔（毫秒）；默认 2000 */
+  gateUidIntervalMs: number
+  /** 分时段闸门窗口（JSON 存单 key） */
+  gateWindows: GateWindowSetting[]
 }
 
 const KEY_PROXY_URL = 'proxyUrl'
 const KEY_PROXY_ENABLED = 'proxyEnabled'
 const KEY_COLLECTION_ACCOUNT_ID = 'collectionAccountId'
+const KEY_GATE_IP_INTERVAL_MS = 'gateIpIntervalMs'
+const KEY_GATE_UID_INTERVAL_MS = 'gateUidIntervalMs'
+const KEY_GATE_WINDOWS = 'gateWindows'
 
 const DEFAULT_SETTINGS: RuntimeSettings = {
   proxyUrl: '',
   proxyEnabled: false,
   collectionAccountId: '',
+  gateIpIntervalMs: 2_000,
+  gateUidIntervalMs: 2_000,
+  gateWindows: [],
 }
 
 /** 读取全部设置 */
@@ -43,10 +64,29 @@ export const getRuntimeSettings = (): RuntimeSettings => {
       value: string
     }>
     const map = new Map(rows.map(row => [row.key, row.value]))
+    const readInt = (key: string, fallback: number): number => {
+      const raw = map.get(key)
+      if (raw === undefined) return fallback
+      const value = Number(raw)
+      return Number.isFinite(value) && value >= 0 ? value : fallback
+    }
+    let windows: GateWindowSetting[] = []
+    const rawWindows = map.get(KEY_GATE_WINDOWS)
+    if (rawWindows) {
+      try {
+        const parsed = JSON.parse(rawWindows)
+        if (Array.isArray(parsed)) windows = parsed as GateWindowSetting[]
+      } catch {
+        windows = []
+      }
+    }
     return {
       proxyUrl: map.get(KEY_PROXY_URL) ?? DEFAULT_SETTINGS.proxyUrl,
       proxyEnabled: map.get(KEY_PROXY_ENABLED) === '1',
       collectionAccountId: map.get(KEY_COLLECTION_ACCOUNT_ID) ?? DEFAULT_SETTINGS.collectionAccountId,
+      gateIpIntervalMs: readInt(KEY_GATE_IP_INTERVAL_MS, DEFAULT_SETTINGS.gateIpIntervalMs),
+      gateUidIntervalMs: readInt(KEY_GATE_UID_INTERVAL_MS, DEFAULT_SETTINGS.gateUidIntervalMs),
+      gateWindows: windows,
     }
   } catch (error) {
     console.error('[Settings] 读取运行设置失败:', error)
@@ -85,6 +125,25 @@ export const saveRuntimeSettings = (input: Partial<RuntimeSettings>): RuntimeSet
     }
     if (input.collectionAccountId !== undefined) {
       put(KEY_COLLECTION_ACCOUNT_ID, input.collectionAccountId.trim())
+    }
+    if (input.gateIpIntervalMs !== undefined) {
+      put(KEY_GATE_IP_INTERVAL_MS, String(Math.max(0, Math.round(input.gateIpIntervalMs))))
+    }
+    if (input.gateUidIntervalMs !== undefined) {
+      put(KEY_GATE_UID_INTERVAL_MS, String(Math.max(0, Math.round(input.gateUidIntervalMs))))
+    }
+    if (input.gateWindows !== undefined) {
+      // 保存前再规整一遍：过滤掉非法时间/负数，避免脏数据进库
+      const clean = input.gateWindows
+        .filter(w => /^\d{1,2}:\d{2}$/.test(w.start) && /^\d{1,2}:\d{2}$/.test(w.end))
+        .map(w => ({
+          start: w.start.trim(),
+          end: w.end.trim(),
+          ipMs: Number.isFinite(w.ipMs) && w.ipMs >= 0 ? Math.round(w.ipMs) : DEFAULT_SETTINGS.gateIpIntervalMs,
+          uidMs: Number.isFinite(w.uidMs) && w.uidMs >= 0 ? Math.round(w.uidMs) : DEFAULT_SETTINGS.gateUidIntervalMs,
+          enabled: w.enabled !== false,
+        }))
+      put(KEY_GATE_WINDOWS, JSON.stringify(clean))
     }
     db.exec('COMMIT')
   } catch (error) {

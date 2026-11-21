@@ -38,11 +38,25 @@ export interface ActiveAccountSummary {
 }
 
 /** 服务端运行设置（代理等，影响服务器出网） */
+export interface GateWindowSetting {
+  start: string
+  end: string
+  ipMs: number
+  uidMs: number
+  enabled: boolean
+}
+
 export interface RuntimeSettings {
   proxyUrl: string
   proxyEnabled: boolean
   /** 收藏夹监控专用账号 ID */
   collectionAccountId: string
+  /** 闸门默认 IP 间隔（毫秒） */
+  gateIpIntervalMs: number
+  /** 闸门默认账户间隔（毫秒） */
+  gateUidIntervalMs: number
+  /** 分时段闸门窗口 */
+  gateWindows: GateWindowSetting[]
 }
 
 // API 响应基础类型

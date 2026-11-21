@@ -1,4 +1,4 @@
-import type { ApiResponse, ActiveAccountSummary } from '@/types'
+import type { ApiResponse, ActiveAccountSummary, GateWindowSetting } from '@/types'
 import { accountDisplayName } from '@/utils/accountName'
 
 /**
@@ -25,10 +25,33 @@ export const useConfig = () => {
   const toast = useToast()
   const router = useRouter()
 
-  const formData = ref<{ proxyUrl: string; proxyEnabled: boolean; collectionAccountId: string }>({
+  /** 表单里闸门间隔用「秒」，提交/读取时与毫秒互转 */
+  interface GateWindowForm {
+    start: string
+    end: string
+    ipSeconds: number
+    uidSeconds: number
+    enabled: boolean
+  }
+  interface ConfigForm {
+    proxyUrl: string
+    proxyEnabled: boolean
+    collectionAccountId: string
+    gateIpSeconds: number
+    gateUidSeconds: number
+    gateWindows: GateWindowForm[]
+  }
+
+  const msToSec = (ms: number): number => Math.round((Number(ms) || 0) / 100) / 10
+  const secToMs = (sec: number): number => Math.round((Number(sec) || 0) * 1000)
+
+  const formData = ref<ConfigForm>({
     proxyUrl: '',
     proxyEnabled: false,
     collectionAccountId: '',
+    gateIpSeconds: 2,
+    gateUidSeconds: 2,
+    gateWindows: [],
   })
 
   const formErrors = ref<Record<string, string>>({})
@@ -48,6 +71,15 @@ export const useConfig = () => {
       proxyUrl: configStore.proxyUrl || '',
       proxyEnabled: Boolean(configStore.proxyEnabled),
       collectionAccountId: configStore.collectionAccountId || '',
+      gateIpSeconds: msToSec(configStore.gateIpIntervalMs || 2000),
+      gateUidSeconds: msToSec(configStore.gateUidIntervalMs || 2000),
+      gateWindows: (configStore.gateWindows || []).map(w => ({
+        start: w.start,
+        end: w.end,
+        ipSeconds: msToSec(w.ipMs),
+        uidSeconds: msToSec(w.uidMs),
+        enabled: w.enabled !== false,
+      })),
     }
     formErrors.value = {}
     selectedAccountId.value = configStore.activeAccount?.id || ''
@@ -118,10 +150,20 @@ export const useConfig = () => {
   const saveConfig = async (): Promise<boolean> => {
     isSaving.value = true
     try {
+      const gateWindows: GateWindowSetting[] = formData.value.gateWindows.map(w => ({
+        start: w.start,
+        end: w.end,
+        ipMs: secToMs(w.ipSeconds),
+        uidMs: secToMs(w.uidSeconds),
+        enabled: w.enabled !== false,
+      }))
       const result = await configStore.saveSettings({
         proxyUrl: formData.value.proxyUrl.trim(),
         proxyEnabled: Boolean(formData.value.proxyEnabled),
         collectionAccountId: formData.value.collectionAccountId.trim(),
+        gateIpIntervalMs: secToMs(formData.value.gateIpSeconds),
+        gateUidIntervalMs: secToMs(formData.value.gateUidSeconds),
+        gateWindows,
       })
       if (!result.ok) {
         toast.error(result.message || '配置保存失败')
@@ -142,6 +184,9 @@ export const useConfig = () => {
         proxyUrl: '',
         proxyEnabled: false,
         collectionAccountId: '',
+        gateIpIntervalMs: 2000,
+        gateUidIntervalMs: 2000,
+        gateWindows: [],
       })
       if (!result.ok) {
         toast.error(result.message || '配置重置失败')

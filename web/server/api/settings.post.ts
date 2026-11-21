@@ -6,9 +6,9 @@
 import { readBody } from 'h3'
 import { createSuccessResponse, createErrorResponse } from '../utils/response'
 import { getCurrentUser } from '../utils/session'
-import { getRuntimeSettings, saveRuntimeSettings } from '../utils/settingsStore'
+import { getRuntimeSettings, saveRuntimeSettings, type GateWindowSetting } from '../utils/settingsStore'
 import { getAccount } from '../utils/accountStore'
-import { hasProfileCredential } from '@core'
+import { hasProfileCredential, configureRequestGate } from '@core'
 import { hasCollectionSubscriptions, syncCollectionEngine } from '../tasks/collection-engine-service'
 
 export default defineEventHandler(async (event) => {
@@ -23,7 +23,14 @@ export default defineEventHandler(async (event) => {
       return createErrorResponse('INVALID_PARAMS', '参数格式错误')
     }
 
-    const input: { proxyUrl?: string; proxyEnabled?: boolean; collectionAccountId?: string } = {}
+    const input: {
+      proxyUrl?: string
+      proxyEnabled?: boolean
+      collectionAccountId?: string
+      gateIpIntervalMs?: number
+      gateUidIntervalMs?: number
+      gateWindows?: GateWindowSetting[]
+    } = {}
     if (body.proxyUrl !== undefined) {
       if (typeof body.proxyUrl !== 'string' || body.proxyUrl.length > 2048) {
         return createErrorResponse('INVALID_PARAMS', '代理地址格式错误')
@@ -60,8 +67,53 @@ export default defineEventHandler(async (event) => {
       }
       input.collectionAccountId = accountId
     }
+    if (body.gateIpIntervalMs !== undefined) {
+      if (typeof body.gateIpIntervalMs !== 'number' || !Number.isFinite(body.gateIpIntervalMs) || body.gateIpIntervalMs < 0 || body.gateIpIntervalMs > 3_600_000) {
+        return createErrorResponse('INVALID_PARAMS', '闸门默认 IP 间隔须在 0~3600000 毫秒之间')
+      }
+      input.gateIpIntervalMs = body.gateIpIntervalMs
+    }
+    if (body.gateUidIntervalMs !== undefined) {
+      if (typeof body.gateUidIntervalMs !== 'number' || !Number.isFinite(body.gateUidIntervalMs) || body.gateUidIntervalMs < 0 || body.gateUidIntervalMs > 3_600_000) {
+        return createErrorResponse('INVALID_PARAMS', '闸门默认账户间隔须在 0~3600000 毫秒之间')
+      }
+      input.gateUidIntervalMs = body.gateUidIntervalMs
+    }
+    if (body.gateWindows !== undefined) {
+      if (!Array.isArray(body.gateWindows) || body.gateWindows.length > 50) {
+        return createErrorResponse('INVALID_PARAMS', '闸门时段列表格式错误（最多 50 段）')
+      }
+      const windows: GateWindowSetting[] = []
+      for (const w of body.gateWindows) {
+        if (!w || typeof w !== 'object') return createErrorResponse('INVALID_PARAMS', '闸门时段格式错误')
+        const start = String(w.start ?? '').trim()
+        const end = String(w.end ?? '').trim()
+        if (!/^\d{1,2}:\d{2}$/.test(start) || !/^\d{1,2}:\d{2}$/.test(end)) {
+          return createErrorResponse('INVALID_PARAMS', `闸门时段时间格式错误（${start}~${end}）`)
+        }
+        const sh = Number(start.split(':')[0]); const sm = Number(start.split(':')[1])
+        const eh = Number(end.split(':')[0]); const em = Number(end.split(':')[1])
+        if (sh > 23 || sm > 59 || eh > 23 || em > 59) {
+          return createErrorResponse('INVALID_PARAMS', `闸门时段时间超出范围（${start}~${end}）`)
+        }
+        const ipMs = Number(w.ipMs); const uidMs = Number(w.uidMs)
+        if (!Number.isFinite(ipMs) || ipMs < 0 || ipMs > 3_600_000 || !Number.isFinite(uidMs) || uidMs < 0 || uidMs > 3_600_000) {
+          return createErrorResponse('INVALID_PARAMS', '闸门时段间隔须在 0~3600000 毫秒之间')
+        }
+        windows.push({ start, end, ipMs, uidMs, enabled: w.enabled !== false })
+      }
+      input.gateWindows = windows
+    }
 
     const saved = saveRuntimeSettings(input)
+    // 闸门配置变更：立即下发到运行时（无需重启）
+    if (input.gateIpIntervalMs !== undefined || input.gateUidIntervalMs !== undefined || input.gateWindows !== undefined) {
+      configureRequestGate({
+        ipIntervalMs: saved.gateIpIntervalMs,
+        uidIntervalMs: saved.gateUidIntervalMs,
+        windows: saved.gateWindows,
+      })
+    }
     // 收藏夹账号变更：立即同步共享引擎（停旧 / 启新）
     if (input.collectionAccountId !== undefined) syncCollectionEngine()
     return createSuccessResponse(saved)

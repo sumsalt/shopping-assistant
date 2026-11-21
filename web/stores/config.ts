@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import type { ApiResponse, ActiveAccountSummary, RuntimeSettings } from '@/types'
+import type { ApiResponse, ActiveAccountSummary, RuntimeSettings, GateWindowSetting } from '@/types'
 
 /**
  * 运行配置 store
@@ -53,6 +53,9 @@ export const useConfigStore = defineStore('config', () => {
   const proxyUrl = ref('')
   const proxyEnabled = ref(false)
   const collectionAccountId = ref('')
+  const gateIpIntervalMs = ref(2000)
+  const gateUidIntervalMs = ref(2000)
+  const gateWindows = ref<GateWindowSetting[]>([])
   const activeAccount = ref<ActiveAccountSummary | null>(null)
   const isLoading = ref(false)
   const isInitialized = ref(false)
@@ -67,6 +70,9 @@ export const useConfigStore = defineStore('config', () => {
         proxyUrl.value = response.data.proxyUrl || ''
         proxyEnabled.value = Boolean(response.data.proxyEnabled)
         collectionAccountId.value = response.data.collectionAccountId || ''
+        gateIpIntervalMs.value = response.data.gateIpIntervalMs ?? 2000
+        gateUidIntervalMs.value = response.data.gateUidIntervalMs ?? 2000
+        gateWindows.value = Array.isArray(response.data.gateWindows) ? response.data.gateWindows : []
       }
     } catch {
       // 未登录或网络异常时保持默认值，页面上的保存动作会给出明确错误
@@ -207,15 +213,21 @@ export const useConfigStore = defineStore('config', () => {
     proxyUrl.value = ''
     proxyEnabled.value = false
     collectionAccountId.value = ''
+    gateIpIntervalMs.value = 2000
+    gateUidIntervalMs.value = 2000
+    gateWindows.value = []
     activeAccount.value = null
     isInitialized.value = false
   }
 
-  /** 保存运行设置（代理 + 收藏夹监控账号） */
+  /** 保存运行设置（代理 + 收藏夹监控账号 + 闸门时段） */
   const saveSettings = async (input: {
     proxyUrl: string
     proxyEnabled: boolean
     collectionAccountId: string
+    gateIpIntervalMs: number
+    gateUidIntervalMs: number
+    gateWindows: GateWindowSetting[]
   }): Promise<{ ok: boolean; message?: string }> => {
     try {
       const response = await request<ApiResponse<RuntimeSettings>>('/api/settings', {
@@ -228,6 +240,9 @@ export const useConfigStore = defineStore('config', () => {
       proxyUrl.value = response.data.proxyUrl || ''
       proxyEnabled.value = Boolean(response.data.proxyEnabled)
       collectionAccountId.value = response.data.collectionAccountId || ''
+      gateIpIntervalMs.value = response.data.gateIpIntervalMs ?? 2000
+      gateUidIntervalMs.value = response.data.gateUidIntervalMs ?? 2000
+      gateWindows.value = Array.isArray(response.data.gateWindows) ? response.data.gateWindows : []
       return { ok: true }
     } catch (error) {
       const data =
@@ -242,6 +257,9 @@ export const useConfigStore = defineStore('config', () => {
     proxyUrl,
     proxyEnabled,
     collectionAccountId,
+    gateIpIntervalMs,
+    gateUidIntervalMs,
+    gateWindows,
     activeAccount,
     isLoading,
     isInitialized,
