@@ -35,7 +35,6 @@ import {
   subscribeCollection,
   unsubscribeCollection,
 } from './collection-support'
-import { ensureCollected, releaseCollected } from '../collection-engine-service'
 
 const KIND: TaskKind = 'stock'
 const VERSION = 2
@@ -179,16 +178,9 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
       }
       autoOrder = readAutoOrder(body?.config?.autoOrder, orderAccount?.adapterConfig ?? {})
 
-      // 收藏夹全权托管：幂等加入收藏夹；失败则创建失败，避免创建出扫不到数据的任务
-      try {
-        const collectId = await ensureCollected(productNo)
-        custody = { productNo, collectId }
-      } catch (error) {
-        throw new TaskApiError(
-          ErrorCode.INVALID_PARAMS,
-          `加入收藏夹失败：${error instanceof Error ? error.message : String(error)}`
-        )
-      }
+      // 收藏夹完全交给引擎对账托管：任务创建只登记 productNo，不再加收藏。
+      // 引擎发现「有订阅但收藏夹里没有」会在下一轮自动补上，失败也能持续自愈。
+      custody = { productNo, collectId: '' }
     } else {
       autoOrder = readAutoOrder(body?.config?.autoOrder, secret ?? {})
     }
@@ -333,8 +325,7 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
       state: {
         product: state.product,
         config: state.config,
-        // 保留收藏夹托管信息：restart 不会走 create 的 ensureCollected，
-        // 必须在 run 里据此把商品重新加回收藏夹引擎，否则扫不到、checkCount 永远 0
+        // 保留 productNo 供 run 订阅使用；collectId 仅诊断展示，由引擎扫到时回填
         ...(state.collection ? { collection: state.collection } : {}),
         result: { checkCount: 0, errorCount: 0, detected: false },
         events: [],
@@ -396,8 +387,8 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
     const productNo = String(state.product.productNo || state.collection?.productNo || '').trim()
     if (!productNo) return
 
-    // 先移除收藏（引擎此时可能还在跑），再注销订阅；顺序反了引擎会先停、没人执行清理
-    await releaseCollected(productNo)
+    // 只注销订阅：收藏由引擎对账清理（扫到且无订阅 → onDirty → releaseCollected）。
+    // 任务不再直接删收藏，漏删也能在下一轮自愈。
     unsubscribeCollection(productNo)
   },
 }
@@ -544,8 +535,8 @@ const runCollectionStockMonitor = (
       if (settled) return
       settled = true
       clearTimeout(durationTimer)
-      // 自然结束 / 删除都走这里：先移除收藏（引擎此时还在跑），再注销订阅
-      void releaseCollected(productNo).finally(() => unsubscribeCollection(productNo))
+      // 自然结束 / 删除都走这里：只注销订阅，收藏交给引擎对账清理，任务不直接操作收藏夹
+      unsubscribeCollection(productNo)
       resolve()
     }
 
@@ -666,30 +657,10 @@ const runCollectionStockMonitor = (
       }
     }
 
-    // restart / restore 的任务不会走 create 里的 ensureCollected，而商品很可能已被
-    // 上一个同商品任务 finish() 时的 releaseCollected 移出收藏夹。引擎每轮是从账号收藏夹
-    // 列表拉取商品，商品不在列表里就永远不会推给 handler——checkCount 会一直停在 0。
-    // 所以订阅前必须先 ensureCollected 把商品重新加回收藏夹引擎。
-    void ensureCollected(productNo)
-      .then(collectId => {
-        // await 期间任务可能已被删除或超时结束，此时只做清理，不再订阅
-        if (settled || controller.signal.aborted) {
-          void releaseCollected(productNo)
-          return
-        }
-        if (collectId && state.collection?.collectId !== collectId) {
-          state.collection = { productNo, collectId }
-          ctx.save()
-        }
-        subscribeCollection(productNo, handler)
-      })
-      .catch(error => {
-        ctx.log(
-          `重新加入收藏夹失败，监控无法启动：${error instanceof Error ? error.message : String(error)}`,
-          'error'
-        )
-        finish()
-      })
+    // 直接订阅即可：收藏完全交给引擎对账托管——有订阅但收藏夹里没有的商品会在下一轮
+    // 由 onMissing 自动补收藏，无需任务在订阅前后 ensure/release。订阅已建立，
+    // 若 await/启动期间任务已被删除（abort），abort 监听会走 finish 注销订阅。
+    subscribeCollection(productNo, handler)
 
     controller.signal.addEventListener('abort', () => finish())
 

@@ -37,8 +37,13 @@ export interface CollectionMonitorConfig {
   pageSize?: number;
   /** 日志回调 */
   log?: (message: string, level?: 'info' | 'warn' | 'error') => void;
-  /** 脏数据处理（默认取消收藏） */
+  /** 脏数据处理（默认取消收藏）：收藏夹里有但没有任务订阅的商品 */
   onDirty?: CollectionDirtyHandler;
+  /**
+   * 缺失处理（自动补收藏）：有任务订阅但连续若干轮都没在收藏夹扫到的商品。
+   * 与 onDirty 构成双向对账，让收藏夹自动收敛到「订阅清单」这一期望状态。
+   */
+  onMissing?: (productNo: string) => void | Promise<void>;
   /** 单轮异常回调 */
   onError?: (error: unknown) => void;
   /** 单轮扫描异常后的重试基准退避毫秒（默认 1000，指数增长到 15s）；测试可设 0 */
@@ -67,6 +72,9 @@ interface Subscription {
 /** 连续多少轮无人订阅才判定为脏数据（恢复期保护） */
 const MISS_THRESHOLD = 2;
 
+/** 连续多少轮「有订阅但收藏夹里没有」才补收藏（防止单轮漏扫/分页抖动误补） */
+const MISSING_THRESHOLD = 2;
+
 /** 占位有效期：创建任务到订阅完成之间的窗口，超时自动失效，避免残留占位阻止清理 */
 const RESERVE_TTL_MS = 60_000;
 
@@ -81,6 +89,8 @@ export class CollectionMonitorEngine {
   private readonly collectIds = new Map<string, string>();
   /** 连续多少轮「在收藏夹里但没有订阅」；达到阈值才当脏数据清理，避免恢复期误删 */
   private readonly missCounts = new Map<string, number>();
+  /** 连续多少轮「有订阅但收藏夹里没有」；达到阈值才补收藏，避免单轮漏扫误补 */
+  private readonly missingCounts = new Map<string, number>();
   /**
    * 占位：创建任务时「已加入收藏夹、但任务尚未订阅」的窗口。
    * 期间扫描到该商品不清理，避免刚加进去就被当脏数据删掉。
@@ -96,8 +106,9 @@ export class CollectionMonitorEngine {
     const key = String(productNo || '').trim();
     if (!key) return;
     this.subscriptions.set(key, { handler });
-    // 任务已接管，占位使命结束
+    // 任务已接管，占位使命结束；刚订阅的商品重新开始计缺失轮数
     this.reserved.delete(key);
+    this.missingCounts.delete(key);
   }
 
   /**
@@ -117,7 +128,10 @@ export class CollectionMonitorEngine {
 
   /** 注销一个商品的监听 */
   unsubscribe(productNo: string): void {
-    this.subscriptions.delete(String(productNo || '').trim());
+    const key = String(productNo || '').trim();
+    this.subscriptions.delete(key);
+    // 不再订阅后，缺失计数没有意义；清掉避免下次重新订阅时残留旧计数
+    this.missingCounts.delete(key);
   }
 
   /** 该商品是否已被订阅 */
@@ -201,6 +215,7 @@ export class CollectionMonitorEngine {
     // 账号可能已变，缓存与计数一并作废
     this.collectIds.clear();
     this.missCounts.clear();
+    this.missingCounts.clear();
     this.reserved.clear();
   }
 
@@ -218,6 +233,7 @@ export class CollectionMonitorEngine {
     const key = String(productNo || '').trim();
     this.collectIds.delete(key);
     this.missCounts.delete(key);
+    this.missingCounts.delete(key);
     this.reserved.delete(key);
   }
 
@@ -287,6 +303,44 @@ export class CollectionMonitorEngine {
     // 本轮已消失的商品：清掉未命中计数，避免下次出现直接触发清理
     for (const no of this.missCounts.keys()) {
       if (!seen.has(no)) this.missCounts.delete(no);
+    }
+
+    // 双向对账的另一半：有任务订阅但本轮没在收藏夹扫到的商品。
+    // 每轮都是全量翻页，连续 MISSING_THRESHOLD 轮都没扫到才补，避免单轮漏扫/分页抖动误补。
+    // 补收藏幂等（onMissing 内部会先查全量索引），即使偶发误判也不会重复添加。
+    if (this.config.onMissing) {
+      // 扫到的商品一律不缺，先清计数
+      for (const no of seen) this.missingCounts.delete(no);
+
+      for (const productNo of this.subscriptions.keys()) {
+        if (seen.has(productNo)) continue;
+        // 占位窗口内（正在加收藏，尚未扫到）跳过，避免和补收藏操作打架
+        const reservedAt = this.reserved.get(productNo);
+        if (reservedAt !== undefined && Date.now() - reservedAt <= RESERVE_TTL_MS) {
+          this.missingCounts.delete(productNo);
+          continue;
+        }
+        const missing = (this.missingCounts.get(productNo) ?? 0) + 1;
+        this.missingCounts.set(productNo, missing);
+        if (missing >= MISSING_THRESHOLD) {
+          this.missingCounts.delete(productNo);
+          await this.handleMissing(productNo);
+        }
+      }
+    }
+  }
+
+  /** 处理缺失商品：有订阅却不在收藏夹，交给 onMissing 补收藏 */
+  private async handleMissing(productNo: string): Promise<void> {
+    const onMissing = this.config.onMissing;
+    if (!onMissing) return;
+    try {
+      await onMissing(productNo);
+    } catch (error) {
+      this.config.log?.(
+        `补收藏 ${productNo} 失败: ${error instanceof Error ? error.message : String(error)}`,
+        'warn'
+      );
     }
   }
 

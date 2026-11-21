@@ -8,6 +8,11 @@
  * - 有账号且有订阅时启动引擎；账号变更 / 删除时重启或停止。
  *
  * 任务层因此完全不接触收藏夹账号与收藏条目 ID，只保留「下单账号」。
+ *
+ * 收藏一致性采用「双向对账」：引擎每轮全量扫描收藏夹后，
+ * - 有订阅却没扫到的商品 → onMissing → ensureCollected 补收藏；
+ * - 扫到却无订阅的商品 → onDirty → releaseCollected 删收藏。
+ * 任务创建/删除因此不再直接操作收藏夹，任何一步失败都能在下一轮自愈。
  */
 
 import {
@@ -300,13 +305,22 @@ export const syncCollectionEngine = (): void => {
           else if (level === 'warn') console.warn(line)
           else console.log(line)
         },
-        // 不再让引擎自动取消「未订阅」商品的收藏。
-        // 原因：新任务从「加入收藏」到「订阅落地」之间，翻页请求要和引擎扫描共用闸门排队，
-        // 这段时间商品会被短暂误判成无主脏数据而删掉——等订阅真正生效时商品已不在收藏夹，
-        // 引擎再也扫不到，任务就永远停在 0 次检测（本次线上三个收藏夹任务两个因此空转）。
-        // 收藏的清理统一交给任务生命周期：到货完成 / 删除时由 finish() 与 onRemove() 调 releaseCollected。
-        // 引擎约定：传了 onDirty 就只调它、不走默认的取消收藏；这里给空实现即彻底禁用自动清理。
-        onDirty: () => {},
+        // 双向对账（收藏夹完全收敛到「订阅清单」这一期望状态）：
+        // - onDirty：扫到但无订阅 → 删除收藏（经 releaseCollected 走闸门 + per-货号队列 + 清缓存）。
+        //   任务删除/完成时只需 unsubscribe，无需再手动 releaseCollected——漏了也能自愈。
+        // - onMissing：有订阅但连续几轮没扫到 → 补收藏（经 ensureCollected，幂等 + 走串行队列）。
+        //   任务创建时不再手动 ensureCollected——失败或收藏夹被外部改动都能在下一轮补回。
+        // 引擎默认的多轮阈值 + 占位保护仍在，防止服务恢复期 / 创建窗口误判。
+        onDirty: item => {
+          void releaseCollected(item.productNo)
+        },
+        onMissing: productNo => {
+          void ensureCollected(productNo).catch(error => {
+            console.warn(
+              `[CollectionEngine] 对账补收藏失败 ${productNo}: ${error instanceof Error ? error.message : String(error)}`
+            )
+          })
+        },
       })
       activeAccountId = resolved.accountId
     } catch (error) {

@@ -199,6 +199,100 @@ describe('CollectionMonitorEngine', () => {
     expect(mocks.removeProductFromCollection).not.toHaveBeenCalled()
   })
 
+  it('有订阅但收藏夹里没有的商品：连续两轮缺失后才触发 onMissing 补收藏', async () => {
+    const engine = new CollectionMonitorEngine()
+    const onMissing = vi.fn()
+    let calls = 0
+
+    // 收藏夹始终为空；订阅的商品持续缺失
+    mocks.checkCollectionStock.mockImplementation(async () => {
+      await yieldTurn()
+      calls += 1
+      if (calls > 3) {
+        engine.stop()
+        return pageResult([])
+      }
+      return pageResult([])
+    })
+
+    engine.subscribe('missing', vi.fn())
+    engine.start(account, { onMissing })
+    await tick()
+
+    // 连续两轮缺失才补一次（第三轮起缺失计数已被清零后重新累计，且我们在第三轮停）
+    expect(onMissing).toHaveBeenCalledTimes(1)
+    expect(onMissing).toHaveBeenCalledWith('missing')
+  })
+
+  it('单轮漏扫不补收藏：只缺失一轮就恢复出现，不触发 onMissing', async () => {
+    const engine = new CollectionMonitorEngine()
+    const onMissing = vi.fn()
+    let calls = 0
+
+    mocks.checkCollectionStock.mockImplementation(async () => {
+      await yieldTurn()
+      calls += 1
+      if (calls > 2) {
+        engine.stop()
+        return pageResult([])
+      }
+      // 第一轮空（漏扫），第二轮商品重新出现
+      return calls === 1 ? pageResult([]) : pageResult([item('flaky')])
+    })
+
+    engine.subscribe('flaky', vi.fn())
+    engine.start(account, { onMissing })
+    await tick()
+
+    expect(onMissing).not.toHaveBeenCalled()
+  })
+
+  it('扫到的订阅商品不触发 onMissing', async () => {
+    const engine = new CollectionMonitorEngine()
+    const onMissing = vi.fn()
+    let calls = 0
+
+    mocks.checkCollectionStock.mockImplementation(async () => {
+      await yieldTurn()
+      calls += 1
+      if (calls > 2) {
+        engine.stop()
+        return pageResult([])
+      }
+      return pageResult([item('present')])
+    })
+
+    engine.subscribe('present', vi.fn())
+    engine.start(account, { onMissing })
+    await tick()
+
+    expect(onMissing).not.toHaveBeenCalled()
+  })
+
+  it('onMissing 抛错被吞掉，不影响循环继续', async () => {
+    const engine = new CollectionMonitorEngine()
+    const log = vi.fn()
+    const onMissing = vi.fn().mockRejectedValue(new Error('风控'))
+    let calls = 0
+
+    mocks.checkCollectionStock.mockImplementation(async () => {
+      await yieldTurn()
+      calls += 1
+      if (calls > 3) {
+        engine.stop()
+        return pageResult([])
+      }
+      return pageResult([])
+    })
+
+    engine.subscribe('failadd', vi.fn())
+    engine.start(account, { onMissing, log, errorRetryDelayMs: 0 })
+    await tick()
+
+    expect(onMissing).toHaveBeenCalled()
+    expect(log.mock.calls.some(([msg, level]) => level === 'warn' && String(msg).includes('补收藏'))).toBe(true)
+  })
+
   it('单轮扫描异常后继续下一轮，不终止整个循环（超时/502 自愈）', async () => {
     const engine = new CollectionMonitorEngine()
     const onError = vi.fn()
