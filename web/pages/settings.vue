@@ -205,22 +205,22 @@
                     删除
                   </button>
                 </div>
-                <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <label class="block">
-                    <span class="block text-xs text-gray-500 mb-1">开始</span>
-                    <input v-model="w.start" type="time" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" />
+                <div class="grid grid-cols-2 sm:grid-cols-4 gap-x-3 gap-y-4">
+                  <label class="block col-span-2 sm:col-span-1">
+                    <span class="block text-xs text-gray-500 mb-1.5">开始</span>
+                    <input v-model="w.start" type="time" class="w-full min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-base" />
+                  </label>
+                  <label class="block col-span-2 sm:col-span-1">
+                    <span class="block text-xs text-gray-500 mb-1.5">结束</span>
+                    <input v-model="w.end" type="time" class="w-full min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-base" />
                   </label>
                   <label class="block">
-                    <span class="block text-xs text-gray-500 mb-1">结束</span>
-                    <input v-model="w.end" type="time" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" />
+                    <span class="block text-xs text-gray-500 mb-1.5">IP 间隔（秒）</span>
+                    <input v-model.number="w.ipSeconds" type="number" min="0" step="0.1" class="w-full min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-base" />
                   </label>
                   <label class="block">
-                    <span class="block text-xs text-gray-500 mb-1">IP 间隔（秒）</span>
-                    <input v-model.number="w.ipSeconds" type="number" min="0" step="0.1" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" />
-                  </label>
-                  <label class="block">
-                    <span class="block text-xs text-gray-500 mb-1">账户间隔（秒）</span>
-                    <input v-model.number="w.uidSeconds" type="number" min="0" step="0.1" class="w-full rounded-lg border border-gray-300 px-2 py-1.5 text-sm" />
+                    <span class="block text-xs text-gray-500 mb-1.5">账户间隔（秒）</span>
+                    <input v-model.number="w.uidSeconds" type="number" min="0" step="0.1" class="w-full min-h-[44px] rounded-lg border border-gray-300 px-3 py-2 text-base" />
                   </label>
                 </div>
                 <p v-if="w.start && w.end && w.start === w.end" class="mt-2 text-xs text-orange-600">
