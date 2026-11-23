@@ -129,7 +129,7 @@
             <template #actions>
               <StockProductQuickActions
                 :show-app="isMobileViewport"
-                :show-remove="!accountId"
+                :show-remove="true"
                 @stock="openStockMonitor(item)"
                 @price="openPriceMonitor(item)"
                 @remove="handleRemoveCollection(item)"
@@ -163,7 +163,7 @@
             <template #actions>
               <StockProductQuickActions
                 :show-app="isMobileViewport"
-                :show-remove="!accountId"
+                :show-remove="true"
                 @stock="openStockMonitor(item)"
                 @price="openPriceMonitor(item)"
                 @remove="handleRemoveCollection(item)"
@@ -301,7 +301,7 @@ const handleProductClick = (productId: string) => {
   goToProductDetail(productId)
 }
 
-/** 取消收藏：服务端按当前账号操作，成功后就地移除卡片（临时查看他人账号时不暴露该入口） */
+/** 取消收藏：正在查看哪个账号就删哪个账号的收藏，成功后就地移除卡片 */
 const { removingNo, removeFromCollection } = useCollectionRemove()
 const handleRemoveCollection = async (item: {
   productNo: string
@@ -309,7 +309,12 @@ const handleRemoveCollection = async (item: {
   collectId: string
 }) => {
   if (removingNo.value) return
-  const outcome = await removeFromCollection(item.productNo, item.productId, item.collectId)
+  const outcome = await removeFromCollection(
+    item.productNo,
+    item.productId,
+    item.collectId,
+    accountId.value ?? undefined
+  )
   if (!outcome.ok) return
   allInStockItems.value = allInStockItems.value.filter(i => i.collectId !== item.collectId)
   allOutOfStockItems.value = allOutOfStockItems.value.filter(i => i.collectId !== item.collectId)
