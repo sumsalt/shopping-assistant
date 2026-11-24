@@ -83,6 +83,15 @@ export const ORDER_LIST = `${BASE}/order/get_order_list`;
 export const ORDER_DETAIL = `${BASE}/order/get_order_detail_v2`;
 
 /**
+ * 编辑待支付订单商品（合并订单用，抓包路径首字母大写 Order）
+ *
+ * 关闭该待支付订单、把里面的商品按原规格数量退回购物车，返回 data.rec_ids
+ * （实测值是商品的 goods_no，如 1375202425）。逐笔调用后，购物车即凑齐待合并商品。
+ * 注意：这是写操作，会真实关闭订单，不可并发、失败需冷却。
+ */
+export const ORDER_EDIT_PENDING_GOODS = `${BASE}/Order/edit_pending_order_goods`;
+
+/**
  * 待支付订单续期确认（抓包 1.1）
  *
  * 只传 order_sn，返回重新结算上下文：stock / default_address / order_remark /

@@ -110,6 +110,9 @@ export interface YishouConfirmStockRaw {
   goods_id: string;
   is_stock_now: string;
   ys_instock_num: string;
+  /** 合并订单建单 selected 用到（正常下单不传） */
+  is_alone?: string;
+  group_id?: string;
   [key: string]: unknown;
 }
 
@@ -294,6 +297,52 @@ export const buildCreateSelected = (stock: YishouConfirmStockRaw[]): string =>
       num: String(item.num ?? ''),
       is_stock_now: String(item.is_stock_now ?? '0'),
       goods_id: String(item.goods_id ?? ''),
+    }))
+  );
+
+/**
+ * 合并订单 · 结算 selected（来自 edit 退回购物车后的 detail[]）
+ *
+ * 与正常下单的 buildConfirmSelected 不同（合并抓包 confirm_order_v4）：
+ *   - 不带 cart_id（商品是订单退回购物车的，抓包 selected 里无此字段，响应 stock 的 cart_id 全 "0"）
+ *   - 带 is_alone（正常结算 selected 不带，合并抓包带了）
+ * 入参直接复用购物车 detail[] 的 YishouCartLineRaw，字段一一对应。
+ */
+export const buildMergeConfirmSelected = (cartLines: YishouCartLineRaw[]): string =>
+  JSON.stringify(
+    cartLines.map(line => ({
+      color: String(line.color ?? ''),
+      goods_id: String(line.goods_id ?? ''),
+      is_alone: String(line.is_alone ?? '0'),
+      is_stock_now: String(line.is_stock_now ?? '0'),
+      num: String(line.num ?? ''),
+      size: String(line.size ?? ''),
+      sku: String(line.sku ?? ''),
+      ys_instock_num: String(line.ys_instock_num ?? '0'),
+    }))
+  );
+
+/**
+ * 合并订单 · 建单 selected（抓包 create_order_v4）
+ *
+ * 与正常下单的 buildCreateSelected 差异（合并抓包实测）：
+ *   - 带 group_id:"" 与 is_alone
+ *   - 不带 from / piece_together_num（正常建单带这两个、不带 group_id/is_alone）
+ *   - 同样不带 cart_id
+ * 来源仍是 confirm 返回的 stock（库存削减后以结算认可的明细为准）。
+ */
+export const buildMergeCreateSelected = (stock: YishouConfirmStockRaw[]): string =>
+  JSON.stringify(
+    stock.map(item => ({
+      color: String(item.color ?? ''),
+      goods_id: String(item.goods_id ?? ''),
+      group_id: String(item.group_id ?? ''),
+      is_alone: String(item.is_alone ?? '0'),
+      is_stock_now: String(item.is_stock_now ?? '0'),
+      num: String(item.num ?? ''),
+      size: String(item.size ?? ''),
+      sku: String(item.sku ?? ''),
+      ys_instock_num: String(item.ys_instock_num ?? '0'),
     }))
   );
 

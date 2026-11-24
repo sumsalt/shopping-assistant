@@ -391,6 +391,23 @@ export class YishouAdapter extends BaseAdapter {
     return this.order.getOrderDetail(orderSn);
   }
 
+  // ==================== 合并订单 ====================
+
+  /** 编辑待支付订单：关闭并把商品退回购物车，返回 goods_no 列表（写操作） */
+  editPendingOrderGoods(orderSn: string) {
+    return this.order.editPendingOrderGoods(orderSn);
+  }
+
+  /** 按退回购物车的 goods_no 直接结算（不经过加购） */
+  prepareMergedCheckout(goodsNos: string[], address: Parameters<YishouOrderApi['prepareMergedCheckout']>[1]) {
+    return this.order.prepareMergedCheckout(goodsNos, address);
+  }
+
+  /** 合并建单 */
+  createMergedOrder(protocol: unknown, payTool: string) {
+    return this.order.createMergedOrder(protocol, payTool);
+  }
+
   // ==================== 待支付订单续期 ====================
 
   /**

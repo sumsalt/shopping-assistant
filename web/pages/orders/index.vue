@@ -8,6 +8,14 @@
       <template #actions>
         <AccountSwitcher />
         <UiButton
+          v-if="waitPayCount >= 2"
+          variant="outline"
+          :disabled="isLoading || selectedSns.length < 2"
+          @click="openMerge"
+        >
+          合并订单<span v-if="selectedSns.length >= 2">（{{ selectedSns.length }}）</span>
+        </UiButton>
+        <UiButton
           :loading="isLoading"
           :disabled="isLoading"
           @click="refresh"
@@ -106,6 +114,20 @@
       >
         <!-- 订单头 -->
         <header class="flex items-center gap-3 px-4 py-3 bg-gray-50 border-b border-gray-100">
+          <!-- 待付款订单可勾选用于合并 -->
+          <label
+            v-if="isWaitPay(order)"
+            class="flex items-center shrink-0 cursor-pointer"
+            :title="`选择订单 ${order.orderSn} 用于合并`"
+          >
+            <input
+              type="checkbox"
+              class="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              :checked="selectedSns.includes(order.orderSn)"
+              :disabled="mergeOpen"
+              @change="toggleSelect(order.orderSn, ($event.target as HTMLInputElement).checked)"
+            >
+          </label>
           <div class="min-w-0 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span class="font-mono text-sm text-gray-700">{{ order.orderSn }}</span>
             <UiBadge :variant="statusVariant(order.statusName)" size="sm">
@@ -205,6 +227,13 @@
         </p>
       </div>
     </div>
+
+    <!-- 合并待支付订单弹窗 -->
+    <OrderMergeDialog
+      v-model:open="mergeOpen"
+      :orders="selectedOrders"
+      @merged="onMerged"
+    />
   </div>
 </template>
 
@@ -233,6 +262,42 @@ const activeStatusLabel = computed(
 )
 
 const { orders, isLoading, error, hasMore, account, refresh, loadMore } = useOrders(accountId, status)
+
+// ==================== 合并待支付订单 ====================
+
+/** 已勾选用于合并的订单号 */
+const selectedSns = ref<string[]>([])
+/** 合并弹窗开关 */
+const mergeOpen = ref(false)
+
+/** 当前页待付款订单数（≥2 才显示合并入口） */
+const waitPayCount = computed(() => orders.value.filter(isWaitPay).length)
+
+/** 勾选的订单对象（按当前列表顺序，弹窗展示用） */
+const selectedOrders = computed(() =>
+  orders.value.filter(order => selectedSns.value.includes(order.orderSn))
+)
+
+/** 切换勾选（仅待付款订单可勾选） */
+const toggleSelect = (sn: string, checked: boolean) => {
+  const order = orders.value.find(o => o.orderSn === sn)
+  if (!order || !isWaitPay(order)) return
+  selectedSns.value = checked
+    ? Array.from(new Set([...selectedSns.value, sn]))
+    : selectedSns.value.filter(item => item !== sn)
+}
+
+/** 打开合并弹窗 */
+const openMerge = () => {
+  if (selectedSns.value.length < 2) return
+  mergeOpen.value = true
+}
+
+/** 合并成功后清空勾选并刷新列表（原订单已关闭） */
+const onMerged = () => {
+  selectedSns.value = []
+  refresh()
+}
 
 /** 本次查询实际使用的账号（查询成功后由服务端返回） */
 const viewingAccount = computed(() => {
@@ -278,13 +343,15 @@ onActivated(() => {
   refresh()
 })
 
-// 切换账号或返回默认订单（query 变化）时重新拉取，并清空上一账号的列表
+// 切换账号或返回默认订单（query 变化）时重新拉取，并清空上一账号的列表与勾选
 watch(accountId, () => {
+  selectedSns.value = []
   refresh()
 })
 
-// 切换状态 tab 也要重新从第一页拉
+// 切换状态 tab 也要重新从第一页拉，并清空勾选
 watch(status, () => {
+  selectedSns.value = []
   refresh()
 })
 

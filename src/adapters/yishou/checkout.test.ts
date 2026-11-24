@@ -10,6 +10,8 @@ import {
   buildAddCartSelected,
   buildConfirmSelected,
   buildCreateSelected,
+  buildMergeConfirmSelected,
+  buildMergeCreateSelected,
   buildEventId,
   buildRsa,
   buildSelectGoods,
@@ -320,5 +322,58 @@ describe('断货风险通知方式（灰度字段 stock_warning_methods）', () 
         { value: 'message', selected: 0 },
       ])
     ).toEqual(['sms'])
+  })
+})
+
+// ==================== 合并订单 selected（对齐 2026-11-24 合并抓包） ====================
+
+describe('合并订单 selected 构造', () => {
+  /** 合并抓包里 edit 退回购物车的 detail 行 */
+  const mergeLines: YishouCartLineRaw[] = [
+    {
+      cart_id: '0', sku: '84918370', color: '寒冰灰', size: '均码', num: '1',
+      goods_id: '344968819', is_alone: '0', is_stock_now: '0',
+      sku_tag: '', sale_stock_now: '0', color_style_id: '', color_style_name: '',
+      color_style_icon: '', ys_instock_num: '0', sale_stock: '0',
+      add_cart_id: '', shop_price: '153.68',
+    },
+    {
+      cart_id: '0', sku: '84224725', color: '米色', size: 'L', num: '1',
+      goods_id: '344959723', is_alone: '0', is_stock_now: '0',
+      sku_tag: '', sale_stock_now: '0', color_style_id: '', color_style_name: '',
+      color_style_icon: '', ys_instock_num: '0', sale_stock: '0',
+      add_cart_id: '', shop_price: '146.51',
+    },
+  ]
+
+  it('合并结算 selected：8 字段、不带 cart_id、带 is_alone', () => {
+    const parsed = JSON.parse(buildMergeConfirmSelected(mergeLines))
+    expect(parsed).toHaveLength(2)
+    expect(Object.keys(parsed[0]).sort()).toEqual(
+      ['color', 'goods_id', 'is_alone', 'is_stock_now', 'num', 'size', 'sku', 'ys_instock_num'].sort()
+    )
+    expect(parsed[0]).toEqual({
+      color: '寒冰灰', goods_id: '344968819', is_alone: '0', is_stock_now: '0',
+      num: '1', size: '均码', sku: '84918370', ys_instock_num: '0',
+    })
+    expect(JSON.stringify(parsed)).not.toContain('cart_id')
+  })
+
+  it('合并建单 selected：带 group_id/is_alone，不带 from/piece_together_num/cart_id', () => {
+    const stock: YishouConfirmStockRaw[] = mergeLines.map(line => ({
+      sku: line.sku, color: line.color, size: line.size, num: line.num,
+      goods_id: line.goods_id, is_stock_now: line.is_stock_now,
+      ys_instock_num: line.ys_instock_num, is_alone: line.is_alone,
+    }))
+    const parsed = JSON.parse(buildMergeCreateSelected(stock))
+    expect(parsed).toHaveLength(2)
+    expect(Object.keys(parsed[0]).sort()).toEqual(
+      ['color', 'goods_id', 'group_id', 'is_alone', 'is_stock_now', 'num', 'size', 'sku', 'ys_instock_num'].sort()
+    )
+    expect(parsed[0].group_id).toBe('')
+    const json = JSON.stringify(parsed)
+    expect(json).not.toContain('cart_id')
+    expect(json).not.toContain('piece_together_num')
+    expect(json).not.toContain('"from"')
   })
 })

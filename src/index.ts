@@ -10,6 +10,7 @@ export {
   getAdapter, 
   getOrderAdapter,
   getRenewAdapter,
+  getMergeAdapter,
   getSupportedPlatforms, 
   registerAdapter,
   BaseAdapter,
@@ -33,6 +34,14 @@ export {
   MANUAL_ORDER_MAX_NUM,
 } from './auto-order';
 export type { AutoOrderAdapter, PlaceOrderParams, PrecheckOrderResult } from './auto-order';
+
+// 合并订单编排层
+export { mergeOrders } from './merge-order';
+export type {
+  MergeOrderAdapter,
+  MergeOrderParams,
+  MergeOrderResult,
+} from './merge-order';
 export type { PlatformAdapter, AdapterConfig, RenewOrderAdapter, AuthCheckResult } from './adapters';
 
 // 导出账号密码登录（Android App 通道）

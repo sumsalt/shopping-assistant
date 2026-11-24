@@ -7,6 +7,7 @@ import type { Platform } from '../types';
 import type { PlatformAdapter, AdapterConfig, RenewOrderAdapter } from './types';
 import { YishouAdapter } from './yishou';
 import type { AutoOrderAdapter } from '../auto-order';
+import type { MergeOrderAdapter } from '../merge-order';
 
 // 适配器注册表
 const adapterRegistry = new Map<Platform, new (config: AdapterConfig) => PlatformAdapter>();
@@ -35,6 +36,14 @@ const RENEW_CAPABILITIES: ReadonlyArray<keyof RenewOrderAdapter> = [
   'getOrderList',
   'confirmWaitPayOrder',
   'reloadWaitPayOrder',
+];
+
+/** 合并订单所需的能力键 */
+const MERGE_CAPABILITIES: ReadonlyArray<keyof MergeOrderAdapter> = [
+  'getAddresses',
+  'editPendingOrderGoods',
+  'prepareMergedCheckout',
+  'createMergedOrder',
 ];
 
 /** 运行时能力检测：对象是否具备全部指定方法 */
@@ -73,6 +82,19 @@ export const getRenewAdapter = (
       ? (raw as { asRenewAdapter: () => unknown }).asRenewAdapter()
       : raw;
   return hasCapabilities<RenewOrderAdapter>(candidate, RENEW_CAPABILITIES) ? candidate : null;
+};
+
+/**
+ * 获取支持「合并订单」的适配器
+ *
+ * 合并能力不是所有平台都有，运行时检测后返回；不支持时返回 null。
+ */
+export const getMergeAdapter = (
+  platform: Platform,
+  config: AdapterConfig = {}
+): MergeOrderAdapter | null => {
+  const adapter: unknown = getAdapter(platform, config);
+  return hasCapabilities<MergeOrderAdapter>(adapter, MERGE_CAPABILITIES) ? adapter : null;
 };
 
 /**

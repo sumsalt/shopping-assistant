@@ -43,6 +43,8 @@ import {
   buildAddCartSelected,
   buildConfirmSelected,
   buildCreateSelected,
+  buildMergeConfirmSelected,
+  buildMergeCreateSelected,
   buildEventId,
   buildRsa,
   buildSelectGoods,
@@ -358,6 +360,178 @@ export class YishouOrderApi {
       orderAmount: toOptionalNumber(data?.order_amount),
       // create 响应的 pay_tool 是内部渠道码（实测 "12"），真正的支付方式是
       // current_pay_tool，缺失时回落到请求里带去的值（编排层已按结算结果选好）。
+      payTool: data?.current_pay_tool || payTool,
+      payParams: data?.pay_params,
+    };
+  }
+
+  // ==================== 合并订单（编辑待支付订单 → 回购物车 → 一次结算建单） ====================
+
+  /**
+   * 编辑待支付订单（抓包 /Order/edit_pending_order_goods）
+   *
+   * 关闭该待支付订单、把商品按原规格数量退回购物车，返回 data.rec_ids（实测为商品 goods_no）。
+   * 写操作：会真实关闭订单，调用方必须串行、失败冷却，不可并发。
+   */
+  async editPendingOrderGoods(orderSn: string): Promise<string[]> {
+    this.client.requireAuth(AUTH_MESSAGE);
+    const sn = String(orderSn || '').trim();
+    if (!sn) {
+      throw new StockCheckError(StockCheckErrorType.API_ERROR, '缺少订单号，无法合并');
+    }
+
+    const data = await this.client.post<{ rec_ids?: unknown }>(
+      EP.ORDER_EDIT_PENDING_GOODS,
+      { order_sn: sn }
+    );
+
+    const raw = data?.rec_ids;
+    const ids = (Array.isArray(raw) ? raw : raw ? [raw] : [])
+      .map(item => String(item ?? '').trim())
+      .filter(Boolean);
+    if (ids.length === 0) {
+      throw new StockCheckError(
+        StockCheckErrorType.API_ERROR,
+        `订单 ${sn} 重新编辑未返回商品，可能已支付或关闭`
+      );
+    }
+    return ids;
+  }
+
+  /**
+   * 合并结算：按退回购物车的 goods_no 直接结算确认（不经过加购/取规格）
+   *
+   * 与 prepareCheckout 的差异：购物车商品来自 edit 退回，selected 不带 cart_id；
+   * rec_ids 是多笔订单退回商品的 goods_no 逗号拼接。
+   *
+   * @param goodsNos 各待支付订单 edit 返回的 goods_no（去重后）
+   * @param address 建单收货地址
+   */
+  async prepareMergedCheckout(goodsNos: string[], address: YishouAddress): Promise<CheckoutReady> {
+    this.client.requireAuth(AUTH_MESSAGE);
+
+    const nos = Array.from(new Set(goodsNos.map(n => String(n ?? '').trim()).filter(Boolean)));
+    if (nos.length === 0) {
+      throw new StockCheckError(StockCheckErrorType.API_ERROR, '没有可合并的商品');
+    }
+
+    const uid = this.client.uid;
+    const seconds = Math.floor(Date.now() / 1000);
+    const payId = buildTrackingId(uid, seconds);
+
+    // ① 购物车明细：edit 已把各订单商品退回，按 goods_no 取出 SKU 行
+    const carts = await this.client.post<YishouCartsBySupplyRaw>(EP.CARTS_BY_SUPPLY);
+    const noSet = new Set(nos);
+    const cartLines: YishouCartLineRaw[] = [];
+    for (const group of carts?.in_stock?.group_data || []) {
+      for (const stockData of group.stock_data || []) {
+        for (const item of stockData.item || []) {
+          if (!noSet.has(String(item.goods_no ?? ''))) continue;
+          cartLines.push(...(item.detail || []).filter(line => Number(line.num) > 0));
+        }
+      }
+    }
+    if (cartLines.length === 0) {
+      throw new StockCheckError(
+        StockCheckErrorType.API_ERROR,
+        '购物车里找不到待合并商品，可能被其它操作清掉或缺货'
+      );
+    }
+
+    // ② 结算确认：selected 用合并形态（不带 cart_id、带 is_alone），rec_ids 逗号拼接
+    const recIds = nos.join(',');
+    const confirm = await this.client.post<YishouConfirmRaw>(EP.ORDER_CONFIRM, {
+      rec_ids: recIds,
+      selected: buildMergeConfirmSelected(cartLines),
+      address_id: address.addressId,
+    });
+
+    const stock: YishouConfirmStockRaw[] = Array.isArray(confirm?.stock) ? confirm.stock : [];
+    const items: CheckoutSettledItem[] = toSettledItems(stock);
+    if (items.length === 0) {
+      throw new StockCheckError(StockCheckErrorType.API_ERROR, '合并结算没有可下单的商品，可能已缺货');
+    }
+    const num = resolveSettledNum(confirm, stock);
+    const payTools = (confirm?.pay_tool || []).map(item => String(item.pay_tool ?? ''));
+    const selectedExpress = resolveSelectedExpress(confirm?.express_options_v2);
+    const stockWarningMethods = resolveStockWarningMethods(confirm?.stock_warning_options);
+
+    const protocol: YishouCheckoutProtocol = {
+      recIds,
+      goodsId: '',
+      goodsNo: nos.join(','),
+      stock,
+      selectedExpress,
+      address: confirm?.default_address
+        ? mapYishouAddress(confirm.default_address as YishouAddressRaw)
+        : address,
+      payId,
+      uid,
+      ...(stockWarningMethods ? { stockWarningMethods } : {}),
+    };
+
+    return {
+      items,
+      num,
+      goodsAmount: toOptionalNumber(confirm?.price_tolal ?? confirm?.goods_amount_total),
+      shippingFee: toOptionalNumber(confirm?.shipping_fee ?? confirm?.shipping_fee_total),
+      payTools,
+      address: protocol.address,
+      protocol,
+    };
+  }
+
+  /**
+   * 合并建单：复用 createOrder，协议句柄里 mergeMode=true 会切换 selected 构造器。
+   * 抓包 create 还要带 delivery_option=1 / show_v7470_discount_info=1 / h5_params=null 等固定参数，
+   * 这里一并补齐（正常下单抓包没有这些，故不污染 createOrder）。
+   */
+  async createMergedOrder(protocol: unknown, payTool: string): Promise<YishouCreateOrderData> {
+    this.client.requireAuth(AUTH_MESSAGE);
+    const ctx = this.readProtocol(protocol);
+    const { address } = ctx;
+
+    const data = await this.client.post<{
+      order_sn?: string;
+      pay_status?: string;
+      order_amount?: string;
+      current_pay_tool?: string;
+      pay_params?: Record<string, unknown>;
+    }>(EP.ORDER_CREATE, {
+      rec_ids: ctx.recIds,
+      selected: buildMergeCreateSelected(ctx.stock),
+      selected_express: JSON.stringify(ctx.selectedExpress),
+      rsa: buildRsa(),
+      pay_id: ctx.payId,
+      ...CREATE_ORDER_CONSTANTS,
+      ...(ctx.stockWarningMethods
+        ? { stock_warning_methods: JSON.stringify(ctx.stockWarningMethods) }
+        : {}),
+      consignee: address.consignee,
+      province: address.province,
+      city: address.city,
+      district: address.district,
+      address: address.address,
+      mobile: address.mobile,
+      pay_tool: payTool,
+      // 合并建单抓包独有参数
+      is_df: '0',
+      delivery_option: '1',
+      show_v7470_discount_info: '1',
+      h5_params: 'null',
+      express_id: '-1',
+      refund_insurance_goods_nos: '',
+    });
+
+    const orderSn = String(data?.order_sn ?? '');
+    if (!orderSn) {
+      throw new StockCheckError(StockCheckErrorType.API_ERROR, '合并下单失败：未返回订单号');
+    }
+
+    return {
+      orderSn,
+      payStatus: data?.pay_status || 'wait_pay',
+      orderAmount: toOptionalNumber(data?.order_amount),
       payTool: data?.current_pay_tool || payTool,
       payParams: data?.pay_params,
     };

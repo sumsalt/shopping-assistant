@@ -1,0 +1,187 @@
+/**
+ * 合并订单（编排层 / 业务决策）
+ *
+ * 场景：多个待支付订单，逐个「重新编辑」把商品退回购物车，再一次性结算 + 建单，
+ * 生成一笔新订单统一支付。抓包验证的链路（2026-11-24）：
+ *   /Order/edit_pending_order_goods × N  →  /cart/get_carts_by_supply
+ *   →  /order/confirm_order_v4  →  /order/create_order_v4
+ *
+ * 与 placeAutoOrder（自动下单）不同：这里没有加购环节，商品来自订单退回购物车；
+ * selected 形态、cart_id 缺省、create 独有参数都由适配器协议层处理，本层不感知。
+ *
+ * 重要：edit 是写操作，会真实关闭订单，且不可回滚。因此：
+ *   - 必须串行、失败即停，绝不并发；
+ *   - 一旦某笔 edit 失败，前面的订单已被关闭、商品已回购物车，需如实告诉调用方
+ *     （通过 editedSns 字段），由调用方提示用户手动处理残留购物车商品。
+ */
+
+import { StockCheckError, StockCheckErrorType } from './types';
+import type {
+  CheckoutReady,
+  YishouAddress,
+  YishouCreateOrderData,
+} from './types';
+
+/** 合并订单所需的最小适配器能力（协议细节封装在适配器内部） */
+export interface MergeOrderAdapter {
+  /** 收货地址列表 */
+  getAddresses(): Promise<YishouAddress[]>;
+  /** 编辑待支付订单：关闭并退回商品，返回 goods_no 列表（写操作） */
+  editPendingOrderGoods(orderSn: string): Promise<string[]>;
+  /** 按退回购物车的 goods_no 直接结算确认 */
+  prepareMergedCheckout(goodsNos: string[], address: YishouAddress): Promise<CheckoutReady>;
+  /** 合并建单 */
+  createMergedOrder(protocol: unknown, payTool: string): Promise<YishouCreateOrderData>;
+  /** 订单详情（回查支付截止时间），可选 */
+  getOrderDetail?(orderSn: string): Promise<{ expireAt?: number; orderAmount?: number }>;
+}
+
+/** 合并下单参数 */
+export interface MergeOrderParams {
+  /** 待合并的订单号（至少 2 笔） */
+  orderSns: string[];
+  /** 期望支付方式（1 支付宝 / 4 微信）；结算不可用时会回落 */
+  payTool?: string;
+  /** 指定收货地址 ID；不传取账号默认地址 */
+  addressId?: string;
+}
+
+/** 合并下单结果 */
+export interface MergeOrderResult {
+  success: boolean;
+  /** 新订单号 */
+  orderSn?: string;
+  orderAmount?: number;
+  payTool?: string;
+  /** 支付截止时间（毫秒） */
+  expireAt?: number;
+  /** 参与合并的原订单数 */
+  mergedCount?: number;
+  /** 合并的商品种类数（去重 goods_no） */
+  goodsCount?: number;
+  /** 成功 edit（已关闭、商品已回购物车）的原订单号；失败时用于提示残留 */
+  editedSns?: string[];
+  /** 失败阶段 */
+  stage?: 'validate' | 'address' | 'edit' | 'checkout' | 'create';
+  message?: string;
+}
+
+/** 默认支付方式：微信 */
+const DEFAULT_PAY_TOOL = '4';
+
+/** 结算返回的 payTools[] 才可信，选一个账号当前可用的支付方式 */
+const resolvePayTool = (configured: string, available: string[]): string => {
+  if (available.length === 0 || available.includes(configured)) return configured;
+  if (available.includes(DEFAULT_PAY_TOOL)) return DEFAULT_PAY_TOOL;
+  return available[0];
+};
+
+/** 失败结果快捷构造 */
+const fail = (
+  stage: NonNullable<MergeOrderResult['stage']>,
+  message: string,
+  editedSns: string[]
+): MergeOrderResult => ({ success: false, stage, message, editedSns });
+
+/**
+ * 合并多笔待支付订单为一笔新订单
+ *
+ * 串行执行：逐笔 edit → 汇总 goods_no → 结算 → 建单。edit 失败即停（不可回滚）。
+ */
+export const mergeOrders = async (
+  adapter: MergeOrderAdapter,
+  params: MergeOrderParams
+): Promise<MergeOrderResult> => {
+  const sns = Array.from(
+    new Set((params.orderSns || []).map(s => String(s ?? '').trim()).filter(Boolean))
+  );
+  if (sns.length < 2) {
+    return fail('validate', '请至少选择两笔待支付订单进行合并', []);
+  }
+  if (sns.length > 20) {
+    return fail('validate', '一次最多合并 20 笔订单', []);
+  }
+
+  // ① 地址
+  let address: YishouAddress;
+  try {
+    const addresses = await adapter.getAddresses();
+    const picked = params.addressId
+      ? addresses.find(item => item.addressId === params.addressId)
+      : addresses[0];
+    if (!picked) {
+      return fail(
+        'address',
+        params.addressId ? '指定的收货地址不存在' : '一手账号没有收货地址，请先在 App 中添加',
+        []
+      );
+    }
+    address = picked;
+  } catch (error) {
+    return fail('address', `获取收货地址失败：${messageOf(error)}`, []);
+  }
+
+  // ② 逐笔 edit（串行、失败即停；写操作不可回滚）
+  const goodsNos: string[] = [];
+  const editedSns: string[] = [];
+  for (const sn of sns) {
+    try {
+      const nos = await adapter.editPendingOrderGoods(sn);
+      goodsNos.push(...nos);
+      editedSns.push(sn);
+    } catch (error) {
+      return fail(
+        'edit',
+        `订单 ${sn} 重新编辑失败（可能已支付/关闭）：${messageOf(error)}。前面已退回的商品可能需要手动清理购物车。`,
+        editedSns
+      );
+    }
+  }
+  const uniqueNos = Array.from(new Set(goodsNos.map(n => String(n).trim()).filter(Boolean)));
+
+  // ③ 结算确认
+  let ready: CheckoutReady;
+  try {
+    ready = await adapter.prepareMergedCheckout(uniqueNos, address);
+  } catch (error) {
+    return fail(
+      'checkout',
+      `合并结算失败：${messageOf(error)}。已退回购物车的商品需要手动处理。`,
+      editedSns
+    );
+  }
+
+  // ④ 建单
+  const payTool = resolvePayTool(params.payTool || DEFAULT_PAY_TOOL, ready.payTools || []);
+  try {
+    const created = await adapter.createMergedOrder(ready.protocol, payTool);
+    let expireAt: number | undefined;
+    if (adapter.getOrderDetail) {
+      try {
+        const detail = await adapter.getOrderDetail(created.orderSn);
+        expireAt = detail?.expireAt;
+      } catch {
+        // 回查失败不影响建单结果，忽略
+      }
+    }
+    return {
+      success: true,
+      orderSn: created.orderSn,
+      orderAmount: created.orderAmount ?? ready.goodsAmount,
+      payTool: created.payTool || payTool,
+      ...(expireAt ? { expireAt } : {}),
+      mergedCount: sns.length,
+      goodsCount: uniqueNos.length,
+      editedSns,
+    };
+  } catch (error) {
+    return fail('create', `合并建单失败：${messageOf(error)}`, editedSns);
+  }
+};
+
+/** 统一提取错误信息 */
+const messageOf = (error: unknown): string => {
+  if (error instanceof StockCheckError) return error.message;
+  if (error instanceof Error) return error.message;
+  return '未知错误';
+};
