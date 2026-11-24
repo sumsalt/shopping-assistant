@@ -129,8 +129,8 @@
           </p>
         </div>
 
-        <!-- 价格排序方式 -->
-        <div>
+        <!-- 价格排序方式（优惠券接口枚举与 Tab 不同，不展示，提交时固定 sort=0） -->
+        <div v-if="form.source !== 'coupon'">
           <label class="block text-sm font-medium text-gray-700 mb-1.5">价格排序方式</label>
           <UiSelect v-model="form.sort" :options="SORT_OPTIONS" />
           <p class="mt-1 text-xs text-gray-500">只影响抓取到的商品顺序，不改变监控范围</p>
