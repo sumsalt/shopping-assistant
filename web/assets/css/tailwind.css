@@ -11,6 +11,21 @@
   body {
     @apply bg-gray-50 text-gray-900 antialiased;
   }
+
+  /*
+   * iOS Safari 在输入框聚焦时，若字号小于 16px 会自动放大整个页面（可访问性特性）。
+   * 且 iOS 10+ 忽略 viewport 的 user-scalable=no / maximum-scale，无法从 meta 禁止。
+   * 故在触摸设备上把文本类表单控件字号强制提到 16px，避免点击输入框页面被放大。
+   * 仅针对 text/number/search 等输入型控件，checkbox/radio/range 等保持原样；
+   * 用 !important 覆盖组件上的 text-sm 等工具类，桌面端（有 hover）不受影响。
+   */
+  @media (hover: none) {
+    input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='file']),
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
 }
 
 @layer components {
