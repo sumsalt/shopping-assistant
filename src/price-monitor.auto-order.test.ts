@@ -221,6 +221,8 @@ describe('价格到点自动下单', () => {
 
     expect(placeAutoOrder).toHaveBeenCalledTimes(1)
     expect(result.orderError).toContain('没有可售规格')
+    // 可重试失败不打致命标记，任务继续监控
+    expect(result.fatalOrderError).toBeUndefined()
     expect(result.orderSn).toBeUndefined()
   })
 
@@ -240,6 +242,8 @@ describe('价格到点自动下单', () => {
     const result = await promise
 
     expect(result.orderUncertain).toBe(true)
+    // 不可重试失败打致命标记，供任务层标 stopped
+    expect(result.fatalOrderError).toContain('建单请求中断')
     expect(sendEmail).toHaveBeenCalledTimes(1)
     expect((sendEmail.mock.calls[0][0] as { html: string }).html).toBe(
       'auto-order-failed-email'

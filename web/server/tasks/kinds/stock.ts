@@ -249,7 +249,7 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
       taskId: record.id,
     }
 
-    return createCancellableMonitor(
+    const monitor = createCancellableMonitor(
       task,
       config,
       progress => {
@@ -261,6 +261,18 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
         ctx.save()
       }
     )
+
+    // core 保持 resolve 契约，只在结果上打 fatalOrderError 标记；
+    // 这里把它转成 reject，让任务引擎把任务标记为 stopped（而非正常 completed）。
+    const promise = monitor.promise.then(result => {
+      if (result.fatalOrderError) {
+        // 让 project 的 lastError 徽标展示失败原因（stock 读 result.error）
+        state.result.error = result.fatalOrderError
+        throw new Error(result.fatalOrderError)
+      }
+      return result
+    })
+    return { controller: monitor.controller, promise }
   },
 
   project(record, options = {}) {
@@ -570,7 +582,7 @@ const runCollectionStockMonitor = (
   const productNo = state.collection?.productNo || state.product.productNo || ''
   let settled = false
 
-  const promise = new Promise<void>(resolve => {
+  const promise = new Promise<void>((resolve, reject) => {
     const finish = () => {
       if (settled) return
       settled = true
@@ -578,6 +590,15 @@ const runCollectionStockMonitor = (
       // 自然结束 / 删除都走这里：只注销订阅，收藏交给引擎对账清理，任务不直接操作收藏夹
       unsubscribeCollection(productNo)
       resolve()
+    }
+    // 不可重试的下单失败：同样注销订阅，但以 reject 结束，
+    // 让任务引擎把任务标记为 stopped（lastError 落到 state）。
+    const fail = (message: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(durationTimer)
+      unsubscribeCollection(productNo)
+      reject(new Error(message))
     }
 
     const orderPolicy = state.config.autoOrder
@@ -677,9 +698,26 @@ const runCollectionStockMonitor = (
             result.orderError = orderResult.message
             result.orderUncertain = orderResult.uncertain
             ctx.log(`收藏夹通道下单失败：${orderResult.message}`, 'warn')
-            // 可重试 / 冷却中：本轮不结束任务，下一轮再试
+            // 可重试（无货 / 被抢完 / 冷却中）：本轮不结束任务，下一轮再试
             applyResult(record, state, result, ctx)
             ctx.save()
+            if (orderResult.retryable) return
+            // 不可重试（登录态失效 / 配置错误 / 结果未知）：停下任务并告警，
+            // 以 reject 结束让任务落 stopped（而非继续空转或正常 completed）。
+            const email = await sendEmail({
+              to: record.userEmail,
+              subject: `⚠️ 自动下单失败（收藏夹监控）：${result.productName}`,
+              html: createAutoOrderFailedTemplate({
+                productName: result.productName,
+                message: orderResult.message || '未知原因',
+                stage: orderResult.stage,
+                uncertain: orderResult.uncertain,
+              }),
+            })
+            result.emailSent = email.success
+            applyResult(record, state, result, ctx)
+            ctx.save()
+            fail(orderResult.message || '自动下单失败，任务已停止')
             return
           }
         } else {

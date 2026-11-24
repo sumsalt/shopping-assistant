@@ -132,6 +132,12 @@ export interface MonitorResult {
   orderUncertain?: boolean;
   /** 自动下单尝试次数 */
   orderAttempts?: number;
+  /**
+   * 不可重试的下单失败原因（登录态失效 / 配置错误 / 建单结果未知等）。
+   * core 只负责打标记、保持 resolve 契约；由上层任务引擎据此把任务标记为 stopped。
+   * retryable 的失败（无货 / 被抢完）不会设置本字段。
+   */
+  fatalOrderError?: string;
 }
 
 /**
@@ -414,6 +420,8 @@ export const createCancellableMonitor = (
                 // 登录态失效、配置错误、建单结果未知：继续重试没有意义，停下并告警
                 result.orderError = orderResult.message;
                 result.orderUncertain = orderResult.uncertain;
+                // 打上致命标记：任务层据此把任务标记为 stopped（而非正常 completed）
+                result.fatalOrderError = orderResult.message || '自动下单失败，任务已停止';
 
                 const emailResult = await sendEmail({
                   to: task.recipient,

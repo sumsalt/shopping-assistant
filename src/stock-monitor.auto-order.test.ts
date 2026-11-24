@@ -160,6 +160,8 @@ describe('库存监控 × 自动下单', () => {
 
     expect(result.detected).toBe(false)
     expect(result.orderError).toBe('该商品当前没有可售规格')
+    // 可重试失败不打致命标记，任务继续监控
+    expect(result.fatalOrderError).toBeUndefined()
     expect(result.orderAttempts).toBe(2)
     expect(mocks.checkStock).toHaveBeenCalledTimes(2)
     expect(mocks.sendEmail).not.toHaveBeenCalled()
@@ -176,6 +178,8 @@ describe('库存监控 × 自动下单', () => {
 
     expect(result.detected).toBe(false)
     expect(result.orderError).toContain('登录态失效')
+    // 不可重试失败打致命标记，供任务层标 stopped（retryable 失败不会带此标记）
+    expect(result.fatalOrderError).toContain('登录态失效')
     expect(mocks.checkStock).toHaveBeenCalledTimes(1)
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1)
     expect(mocks.sendEmail.mock.calls[0][0].html).toBe('<auto-order-failed />')
@@ -192,6 +196,7 @@ describe('库存监控 × 自动下单', () => {
     const { result } = await startAndRun({}, 1)
 
     expect(result.orderUncertain).toBe(true)
+    expect(result.fatalOrderError).toContain('建单请求中断')
     expect(mocks.checkStock).toHaveBeenCalledTimes(1)
   })
 

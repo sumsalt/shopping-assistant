@@ -449,7 +449,17 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
       }
     )
 
-    return monitor
+    // core 保持 resolve 契约，只在结果上打 fatalOrderError 标记；
+    // 这里把它转成 reject，让任务引擎把任务标记为 stopped（而非正常 completed）。
+    const promise = monitor.promise.then(result => {
+      if (result.fatalOrderError) {
+        // 让 project 展示失败原因（price 读顶层 lastError）
+        state.lastError = result.fatalOrderError
+        throw new Error(result.fatalOrderError)
+      }
+      return result
+    })
+    return { controller: monitor.controller, promise }
   },
 
   project(record, options = {}) {
@@ -726,7 +736,7 @@ const runCollectionPriceMonitor = (
   const productNo = state.collection?.productNo || state.product.productNo || ''
   let settled = false
 
-  const promise = new Promise<void>(resolve => {
+  const promise = new Promise<void>((resolve, reject) => {
     const finish = () => {
       if (settled) return
       settled = true
@@ -734,6 +744,15 @@ const runCollectionPriceMonitor = (
       // 自然结束 / 删除都走这里：只注销订阅，收藏交给引擎对账清理，任务不直接操作收藏夹
       unsubscribeCollection(productNo)
       resolve()
+    }
+    // 不可重试的下单失败：同样注销订阅，但以 reject 结束，
+    // 让任务引擎把任务标记为 stopped（lastError 落到 state）。
+    const fail = (message: string) => {
+      if (settled) return
+      settled = true
+      clearTimeout(durationTimer)
+      unsubscribeCollection(productNo)
+      reject(new Error(message))
     }
 
     const autoOrder = state.config.autoOrder
@@ -911,6 +930,9 @@ const runCollectionPriceMonitor = (
               await sendPriceChangeNotice()
               applyPriceResult(record, state, result, ctx)
               ctx.save()
+              // 可重试（无货 / 被抢完 / 冷却中）：继续下一轮；不可重试则停下任务落 stopped
+              if (orderResult.retryable) return
+              fail(orderResult.message || '价格到点下单失败，任务已停止')
               return
             }
           }
