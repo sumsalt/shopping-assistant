@@ -36,6 +36,8 @@
         :aria-invalid="!!error"
         :aria-describedby="error ? `${inputId}-error` : undefined"
         @input="handleInput"
+        @compositionstart="handleCompositionStart"
+        @compositionend="handleCompositionEnd"
         @blur="handleBlur"
         @focus="handleFocus"
       />
@@ -160,8 +162,30 @@ const inputClasses = computed(() => {
   return [base, focus, state, disabled, sizeClasses[props.size], prefixPadding, suffixPadding].join(' ')
 })
 
-// 输入事件处理
+/**
+ * 中文输入法合成状态。
+ * 合成期间（拼音还没选成汉字）input 事件会带拼音中间态，若此时 emit 给父组件：
+ *   1) 搜索框会拿拼音去搜、触发无意义请求；
+ *   2) 父组件把中间态绑回 :value 会打断输入法合成。
+ * 故合成期间不 emit，等选字完成（compositionend）再同步最终值。
+ */
+let isComposing = false
+
+const handleCompositionStart = () => {
+  isComposing = true
+}
+
+const handleCompositionEnd = (event: Event) => {
+  isComposing = false
+  // compositionend 的 target.value 已是最终选定的汉字，补一次 emit，
+  // 覆盖"合成期间 input 被拦截、最后一个 input 之后才 compositionend"的浏览器顺序。
+  const target = event.target as HTMLInputElement
+  emit('update:modelValue', target.value)
+}
+
+// 输入事件处理：合成中的拼音中间态不外 emit
 const handleInput = (event: Event) => {
+  if (isComposing) return
   const target = event.target as HTMLInputElement
   emit('update:modelValue', target.value)
 }
