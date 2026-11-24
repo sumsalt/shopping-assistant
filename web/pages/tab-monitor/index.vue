@@ -98,9 +98,12 @@
       @update:open="seenDialogOpen = $event"
     >
       <div class="flex h-full min-h-0 flex-col gap-3">
-        <!-- 搜索框：始终可见（即使无结果），否则搜空后无法清空重搜；搜索在服务端做 -->
+        <!--
+          搜索框：无条件渲染，绝不能绑 v-if="!seenLoading"。
+          v-if 会随加载状态销毁 <input> 节点，导致输入框失焦、移动端键盘收起；
+          搜索改用独立的 seenRefreshing 轻量状态，输入框节点保持稳定不重建。
+        -->
         <UiInput
-          v-if="!seenLoading"
           :model-value="seenKeyword"
           size="sm"
           placeholder="搜索商品名、货号或店铺"
@@ -150,6 +153,14 @@
           </div>
         </div>
 
+        <!-- 搜索/筛选刷新的轻量提示：不清空列表、不卸载输入框，只显示一行状态 -->
+        <div v-if="seenRefreshing" class="flex items-center gap-1.5 text-xs text-gray-500">
+          <svg class="h-3.5 w-3.5 animate-spin" viewBox="0 0 24 24" fill="none">
+            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4" />
+            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" />
+          </svg>
+          正在搜索...
+        </div>
         <div v-if="seenLoading" class="py-12 text-center text-sm text-gray-500">
           加载中...
         </div>
@@ -358,6 +369,8 @@ const seenSort = ref<'recent' | 'discount'>('recent')
 const seenMarket = ref('all')
 /** 累计商品关键词搜索：商品名 / 货号 / 店铺，服务端过滤 */
 const seenKeyword = ref('')
+/** 搜索/筛选刷新的轻量状态：不清空列表、不卸载输入框，避免失焦 */
+const seenRefreshing = ref(false)
 /** 搜索防抖定时器 */
 let seenSearchTimer: ReturnType<typeof setTimeout> | null = null
 /** 当前任务可选的市场列表（由 seen 接口返回） */
@@ -398,6 +411,7 @@ const openSeenDialog = async (task: TaskSummary) => {
   seenItems.value = []
   seenHasMore.value = false
   seenLoading.value = true
+  seenRefreshing.value = false
   // 每次打开都回到全部市场、清空搜索，避免沿用上次关闭时的筛选造成困惑
   seenMarket.value = 'all'
   seenKeyword.value = ''
@@ -420,14 +434,17 @@ const openSeenDialog = async (task: TaskSummary) => {
   await fillSeenList()
 }
 
-/** 重置并从第一页重新拉当前筛选/排序下的商品 */
+/**
+ * 从第一页重新拉当前关键词/市场/排序下的商品。
+ * 用 seenRefreshing 轻量状态而非 seenLoading：
+ *   - 不把 seenItems 清空、不切到「加载中」整屏，列表和搜索框 DOM 保持稳定，
+ *     输入焦点不丢（移动端键盘不会收起）、也不会整屏闪动；
+ *   - 结果回来后整体替换 seenItems，滚动回到顶部。
+ * seenLoading 只留给首次打开弹窗的全屏加载。
+ */
 const reloadSeenFromStart = async () => {
   if (!seenTaskId.value) return
-  seenItems.value = []
-  seenHasMore.value = false
-  rememberedSeenScrollTop = 0
-  if (seenListRef.value) seenListRef.value.scrollTop = 0
-  seenLoading.value = true
+  seenRefreshing.value = true
   try {
     const data = await fetchSeenProducts(
       seenTaskId.value,
@@ -443,8 +460,11 @@ const reloadSeenFromStart = async () => {
       seenMarkets.value = data.markets ?? []
       seenTotalAll.value = data.totalAll ?? data.total
     }
+    // 换了结果集，滚动回到顶部（不清空列表，仅在有容器时归零）
+    rememberedSeenScrollTop = 0
+    if (seenListRef.value) seenListRef.value.scrollTop = 0
   } finally {
-    seenLoading.value = false
+    seenRefreshing.value = false
   }
   await fillSeenList()
 }
