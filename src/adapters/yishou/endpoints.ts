@@ -35,11 +35,8 @@ export const DEL_COLLECTION = `${BASE}/users/del_goods_collection`;
  */
 export const CART_GOODS_INFO = `${BASE}/cart/add_cart_goods_info`;
 
-/** 购物车明细（按供应商分组）：cart_id 的唯一来源，抓包 2.6 */
+/** 购物车明细（按供应商分组）：结算 selected 的来源，抓包 2.6 */
 export const CARTS_BY_SUPPLY = `${BASE}/cart/get_carts_by_supply`;
-
-/** 算折 / 活动金额，抓包 2.7 */
-export const CART_ACTIVITIES = `${BASE}/cart/activities`;
 
 /** H5 Tab 商品列表 */
 export const TAB_GOODS_LIST = `${BASE}/template/getNewTemplateH5Tab`;

@@ -42,12 +42,9 @@ import {
 import {
   buildAddCartSelected,
   buildConfirmSelected,
-  buildCreateSelected,
-  buildMergeConfirmSelected,
-  buildMergeCreateSelected,
+  buildOrderCreateSelected,
   buildEventId,
   buildRsa,
-  buildSelectGoods,
   buildTrackingId,
   CART_ADD_SOURCE,
   CREATE_ORDER_CONSTANTS,
@@ -57,7 +54,6 @@ import {
   resolveSettledNum,
   resolveStockWarningMethods,
   toSettledItems,
-  type YishouCartActivitiesRaw,
   type YishouCartGoodsInfoRaw,
   type YishouCartLineRaw,
   type YishouCartsBySupplyRaw,
@@ -179,8 +175,9 @@ export class YishouOrderApi {
   }
 
   /**
-   * 准备结算：抓包 2.1 → 2.3 → 2.6 → 2.7 → 2.11
+   * 准备结算（Android 抓包）：取规格 → 加购 → 购物车明细 → 结算确认
    *
+   * 已去掉算折接口（cart/activities）：只是展示增强，结果不被结算/建单消费。
    * 任何一步失败都会把已加入的购物车条目清掉，避免残留影响下一轮下单。
    * 返回的 protocol 是不透明句柄，编排层原样回传 createOrder / discardCheckout。
    */
@@ -238,18 +235,7 @@ export class YishouOrderApi {
         );
       }
 
-      // ④ 算折（抓包 2.7）：只用于展示，失败不阻断主链路
-      let activityDiscount: number | undefined;
-      try {
-        const activities = await this.client.post<YishouCartActivitiesRaw>(EP.CART_ACTIVITIES, {
-          select_goods: buildSelectGoods(group!, cartLines, addCartId),
-        });
-        activityDiscount = toOptionalNumber(activities?.discount_amount);
-      } catch {
-        // 算折是展示增强，拿不到不影响结算与建单
-      }
-
-      // ⑤ 结算确认（抓包 2.11）：selected 必须带真实 cart_id，且不带 is_df（抓包没有）
+      // ④ 结算确认（Android confirm_order_v4）：selected 8 字段、不带 cart_id
       const confirm = await this.client.post<YishouConfirmRaw>(EP.ORDER_CONFIRM, {
         rec_ids: recIds,
         selected: buildConfirmSelected(cartLines),
@@ -280,7 +266,6 @@ export class YishouOrderApi {
         num,
         goodsAmount: toOptionalNumber(confirm?.price_tolal ?? confirm?.goods_amount_total),
         shippingFee: toOptionalNumber(confirm?.shipping_fee ?? confirm?.shipping_fee_total),
-        ...(activityDiscount !== undefined ? { activityDiscount } : {}),
         payTools,
         address: confirm?.default_address
           ? mapYishouAddress(confirm.default_address as YishouAddressRaw)
@@ -311,9 +296,10 @@ export class YishouOrderApi {
    * 任何一次失败都会在服务端留下「订单支付中」临时锁，几分钟内无法再下单，
    * 因此调用前必须先走 prepareCheckout 结算确认。
    *
-   * 严格按抓包发：selected（无 cart_id，带 from/piece_together_num）、selected_express、
-   * rsa、pay_id、user_address_tag、is_balance_pay；不再发抓包里没有的 custom_note /
-   * is_other / is_send_logistics / is_merge_order / is_no_invoice / is_df。
+   * 严格按 Android create_order_v4 抓包发：selected（无 cart_id，带 group_id/is_alone）、
+   * selected_express、rsa、pay_id、is_df/delivery_option/show_v7470_discount_info 等固定参数；
+   * 不发抓包里没有的 custom_note / is_other / is_send_logistics / is_merge_order / is_no_invoice。
+   * 合并订单与本方法协议一致，createMergedOrder 直接委托到这里。
    */
   async createOrder(protocol: unknown, payTool: string): Promise<YishouCreateOrderData> {
     this.client.requireAuth(AUTH_MESSAGE);
@@ -331,7 +317,7 @@ export class YishouOrderApi {
       pay_params?: Record<string, unknown>;
     }>(EP.ORDER_CREATE, {
       rec_ids: ctx.recIds,
-      selected: buildCreateSelected(ctx.stock),
+      selected: buildOrderCreateSelected(ctx.stock),
       selected_express: JSON.stringify(ctx.selectedExpress),
       rsa: buildRsa(),
       pay_id: ctx.payId,
@@ -347,6 +333,13 @@ export class YishouOrderApi {
       address: address.address,
       mobile: address.mobile,
       pay_tool: payTool,
+      // Android create_order_v4 抓包里的固定参数（原合并链路独有，现统一为建单通用）
+      is_df: '0',
+      delivery_option: '1',
+      show_v7470_discount_info: '1',
+      h5_params: 'null',
+      express_id: '-1',
+      refund_insurance_goods_nos: '',
     });
 
     const orderSn = String(data?.order_sn ?? '');
@@ -438,11 +431,11 @@ export class YishouOrderApi {
       );
     }
 
-    // ② 结算确认：selected 用合并形态（不带 cart_id、带 is_alone），rec_ids 逗号拼接
+    // ② 结算确认：selected 用统一形态（不带 cart_id、带 is_alone），rec_ids 逗号拼接
     const recIds = nos.join(',');
     const confirm = await this.client.post<YishouConfirmRaw>(EP.ORDER_CONFIRM, {
       rec_ids: recIds,
-      selected: buildMergeConfirmSelected(cartLines),
+      selected: buildConfirmSelected(cartLines),
       address_id: address.addressId,
     });
 
@@ -482,59 +475,11 @@ export class YishouOrderApi {
   }
 
   /**
-   * 合并建单：复用 createOrder，协议句柄里 mergeMode=true 会切换 selected 构造器。
-   * 抓包 create 还要带 delivery_option=1 / show_v7470_discount_info=1 / h5_params=null 等固定参数，
-   * 这里一并补齐（正常下单抓包没有这些，故不污染 createOrder）。
+   * 合并建单：与正常建单协议完全一致（selected 构造器、固定参数都相同），
+   * 直接委托 createOrder。保留独立方法名只为兼容合并流程的接口语义。
    */
   async createMergedOrder(protocol: unknown, payTool: string): Promise<YishouCreateOrderData> {
-    this.client.requireAuth(AUTH_MESSAGE);
-    const ctx = this.readProtocol(protocol);
-    const { address } = ctx;
-
-    const data = await this.client.post<{
-      order_sn?: string;
-      pay_status?: string;
-      order_amount?: string;
-      current_pay_tool?: string;
-      pay_params?: Record<string, unknown>;
-    }>(EP.ORDER_CREATE, {
-      rec_ids: ctx.recIds,
-      selected: buildMergeCreateSelected(ctx.stock),
-      selected_express: JSON.stringify(ctx.selectedExpress),
-      rsa: buildRsa(),
-      pay_id: ctx.payId,
-      ...CREATE_ORDER_CONSTANTS,
-      ...(ctx.stockWarningMethods
-        ? { stock_warning_methods: JSON.stringify(ctx.stockWarningMethods) }
-        : {}),
-      consignee: address.consignee,
-      province: address.province,
-      city: address.city,
-      district: address.district,
-      address: address.address,
-      mobile: address.mobile,
-      pay_tool: payTool,
-      // 合并建单抓包独有参数
-      is_df: '0',
-      delivery_option: '1',
-      show_v7470_discount_info: '1',
-      h5_params: 'null',
-      express_id: '-1',
-      refund_insurance_goods_nos: '',
-    });
-
-    const orderSn = String(data?.order_sn ?? '');
-    if (!orderSn) {
-      throw new StockCheckError(StockCheckErrorType.API_ERROR, '合并下单失败：未返回订单号');
-    }
-
-    return {
-      orderSn,
-      payStatus: data?.pay_status || 'wait_pay',
-      orderAmount: toOptionalNumber(data?.order_amount),
-      payTool: data?.current_pay_tool || payTool,
-      payParams: data?.pay_params,
-    };
+    return this.createOrder(protocol, payTool);
   }
 
   /** 放弃结算：清掉 prepareCheckout 加购的商品 */

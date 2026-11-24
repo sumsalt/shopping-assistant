@@ -1,8 +1,8 @@
 /**
- * 一手适配器 - 下单链路请求组装（对齐抓包 2.1~2.15）
+ * 一手适配器 - 下单链路请求组装（对齐 Android App 7.74 抓包）
  *
  * 下单接口无法在 CI 里真实发单，只能靠契约测试锁住每一步的请求形态：
- * prepareCheckout 的 5 个接口顺序与 selected 结构、createOrder 的 2.15 参数、清理语义。
+ * prepareCheckout 的 4 个接口顺序与 selected 结构、createOrder 参数、清理语义。
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -85,10 +85,6 @@ const cartsResp = {
     },
   },
 }
-const activitiesResp = {
-  code: '200', msg: 'success',
-  data: { order_amount: '37.19', discount_amount: '86.76', goods_amount_total: '123.95' },
-}
 const confirmResp = {
   code: '200', msg: 'success',
   data: {
@@ -114,7 +110,6 @@ const route = (url: string): unknown => {
   if (url.includes('/cart/add_cart_goods_info')) return goodsInfoResp
   if (url.includes('/cart/add_goods_to_cart')) return cartAddResp
   if (url.includes('/cart/get_carts_by_supply')) return cartsResp
-  if (url.includes('/cart/activities')) return activitiesResp
   if (url.includes('/order/confirm_order_v4')) return confirmResp
   if (url.includes('/order/create_order_v4')) return createResp
   if (url.includes('/cart/del_cart')) return { code: '200', msg: 'success', data: {} }
@@ -134,25 +129,25 @@ describe('YishouAdapter 下单链路（对齐抓包）', () => {
     mocks.httpPost.mockImplementation((url: string) => Promise.resolve(route(url)))
   })
 
-  it('prepareCheckout 按抓包顺序走 5 个接口，返回业务结论', async () => {
+  it('prepareCheckout 按抓包顺序走 4 个接口（已去掉算折），返回业务结论', async () => {
     const adapter = new YishouAdapter(config)
     const ready = await adapter.prepareCheckout({
       goodsId: '339696422', goodsNo: '1373604156',
       lines: [{ sku: '82357192', num: 1 }], address,
     })
 
-    expect(calls()).toHaveLength(5)
+    expect(calls()).toHaveLength(4)
     expect(urlOf(0)).toContain('/cart/add_cart_goods_info')
     expect(urlOf(1)).toContain('/cart/add_goods_to_cart')
     expect(urlOf(2)).toContain('/cart/get_carts_by_supply')
-    expect(urlOf(3)).toContain('/cart/activities')
-    expect(urlOf(4)).toContain('/order/confirm_order_v4')
+    expect(urlOf(3)).toContain('/order/confirm_order_v4')
+    // 算折接口已移除
+    expect(calls().some(c => (c[0] as string).includes('/cart/activities'))).toBe(false)
 
     expect(ready.items).toEqual([{ sku: '82357192', num: 1 }])
     expect(ready.num).toBe(1)
     expect(ready.goodsAmount).toBe(37.19)
     expect(ready.shippingFee).toBe(6)
-    expect(ready.activityDiscount).toBe(86.76)
     expect(ready.payTools).toEqual(['1', '4'])
     expect(ready.address.addressId).toBe('9740845')
     // 所有下单请求走 order.checkout flow（策略表定义为 bypass）
@@ -183,36 +178,25 @@ describe('YishouAdapter 下单链路（对齐抓包）', () => {
     expect(body.landing_event_id).toMatch(/^19456111_\d+$/)
   })
 
-  it('算折与结算的 selected 都带真实 cart_id，结算不带多余的 is_df', async () => {
+  it('结算 selected 用 Android 形态：8 字段、不带 cart_id、带 is_alone', async () => {
     const adapter = new YishouAdapter(config)
     await adapter.prepareCheckout({
       goodsId: '339696422', goodsNo: '1373604156',
       lines: [{ sku: '82357192', num: 1 }], address,
     })
 
-    const selectGoods = JSON.parse(bodyOf(3).select_goods)
-    expect(selectGoods[0].detail[0].cart_id).toBe('1278423441')
-
-    const confirmBody = bodyOf(4)
+    const confirmBody = bodyOf(3)
     expect(confirmBody.rec_ids).toBe('1373604156')
     expect(confirmBody.address_id).toBe('9740845')
-    expect(JSON.parse(confirmBody.selected)[0].cart_id).toBe('1278423441')
+    const selected = JSON.parse(confirmBody.selected)[0]
+    expect(selected).toEqual({
+      color: '米色', goods_id: '339696422', is_alone: '0', is_stock_now: '0',
+      num: '1', size: '均码', sku: '82357192', ys_instock_num: '2',
+    })
     expect(confirmBody).not.toHaveProperty('is_df')
   })
 
-  it('结算 selected 缺 cart_id 会让服务端返回假 cart_id：本实现必须带真值', async () => {
-    // 回归保护：真实抓包验证过简化 [{sku,num}] 会让 confirm 返回 cart_id="0"
-    const adapter = new YishouAdapter(config)
-    await adapter.prepareCheckout({
-      goodsId: '339696422', goodsNo: '1373604156',
-      lines: [{ sku: '82357192', num: 1 }], address,
-    })
-    const selected = JSON.parse(bodyOf(4).selected)
-    expect(selected[0].cart_id).not.toBe('0')
-    expect(selected[0].cart_id).toBeTruthy()
-  })
-
-  it('createOrder 严格按抓包 2.15 发参数，去掉多余字段', async () => {
+  it('createOrder 严格按 Android create_order_v4 抓包发参数，去掉多余字段', async () => {
     const adapter = new YishouAdapter(config)
     const ready = await adapter.prepareCheckout({
       goodsId: '339696422', goodsNo: '1373604156',
@@ -230,11 +214,12 @@ describe('YishouAdapter 下单链路（对齐抓包）', () => {
 
     expect(urlOf(0)).toContain('/order/create_order_v4')
     const body = bodyOf(0)
-    // 建单 selected：无 cart_id、带 from/piece_together_num
-    const selected = JSON.parse(body.selected)
-    expect(selected[0]).toMatchObject({ from: '', piece_together_num: '0', sku: '82357192' })
-    expect(selected[0]).not.toHaveProperty('cart_id')
-    // 抓包 2.15 的补齐字段
+    // 建单 selected：无 cart_id、带 group_id/is_alone，无 from/piece_together_num
+    const selected = JSON.parse(body.selected)[0]
+    expect(selected).toEqual({
+      color: '米色', goods_id: '339696422', group_id: '', is_alone: '0', is_stock_now: '0',
+      num: '1', size: '均码', sku: '82357192', ys_instock_num: '2',
+    })
     expect(JSON.parse(body.selected_express)).toEqual([{ origin: '2', express_id: '9999' }])
     expect(JSON.parse(body.rsa)).toEqual({
       previous_vc_sorce: '进货车', buy_channel: '支付页', system_os: 'APP', app_entrance: '支付页',
@@ -243,10 +228,15 @@ describe('YishouAdapter 下单链路（对齐抓包）', () => {
     expect(body.user_address_tag).toBe('0')
     expect(body.is_balance_pay).toBe('0')
     expect(body.pay_tool).toBe('1')
+    // Android 建单固定参数
+    expect(body).toMatchObject({
+      is_df: '0', delivery_option: '1', show_v7470_discount_info: '1',
+      h5_params: 'null', express_id: '-1', refund_insurance_goods_nos: '',
+    })
     // 地址用数字 ID
     expect(body).toMatchObject({ province: '26', city: '322', district: '2725', consignee: '夏言', mobile: '13551394387' })
     // 抓包里没有的字段一律不发
-    for (const key of ['custom_note', 'is_other', 'is_send_logistics', 'is_merge_order', 'is_no_invoice', 'is_df']) {
+    for (const key of ['custom_note', 'is_other', 'is_send_logistics', 'is_merge_order', 'is_no_invoice']) {
       expect(body).not.toHaveProperty(key)
     }
     // 非灰度账号（confirm 没返回 stock_warning_options）一个字段都不加
@@ -345,22 +335,6 @@ describe('YishouAdapter 下单链路（对齐抓包）', () => {
     ).rejects.toThrow()
     // 最后一步是 del_cart 清理
     expect(urlOf(calls().length - 1)).toContain('/cart/del_cart')
-  })
-
-  it('算折失败不阻断结算（可选增强）', async () => {
-    mocks.httpPost.mockImplementation((url: string) => {
-      if (url.includes('/cart/activities')) {
-        return Promise.resolve({ code: '500', msg: 'fail', data: {} })
-      }
-      return Promise.resolve(route(url))
-    })
-    const adapter = new YishouAdapter(config)
-    const ready = await adapter.prepareCheckout({
-      goodsId: '339696422', goodsNo: '1373604156',
-      lines: [{ sku: '82357192', num: 1 }], address,
-    })
-    expect(ready.activityDiscount).toBeUndefined()
-    expect(ready.items).toEqual([{ sku: '82357192', num: 1 }])
   })
 
   it('地址列表把 snake_case 转成内部结构', async () => {

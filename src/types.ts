@@ -646,8 +646,6 @@ export interface CheckoutReady {
   goodsAmount?: number;
   /** 运费 */
   shippingFee?: number;
-  /** 活动优惠金额（cart/activities 算出的 discount_amount，仅用于展示） */
-  activityDiscount?: number;
   /** 该账号可用的支付方式（结算返回的 pay_tool[]） */
   payTools: string[];
   /** 结算认可的收货地址 */

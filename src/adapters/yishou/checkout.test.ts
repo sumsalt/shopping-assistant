@@ -10,11 +10,9 @@ import {
   buildAddCartSelected,
   buildConfirmSelected,
   buildCreateSelected,
-  buildMergeConfirmSelected,
-  buildMergeCreateSelected,
+  buildOrderCreateSelected,
   buildEventId,
   buildRsa,
-  buildSelectGoods,
   buildTrackingId,
   CART_ADD_SOURCE,
   CREATE_ORDER_CONSTANTS,
@@ -161,44 +159,8 @@ describe('购物车明细（抓包 2.6）— cart_id 枢纽', () => {
   })
 })
 
-describe('算折 select_goods（抓包 2.7）', () => {
-  it('按商品分组，detail 带真实 cart_id', () => {
-    const result = JSON.parse(buildSelectGoods(group, [cartLine()], '19456111_1794500298'))
-    expect(result).toHaveLength(1)
-    expect(result[0]).toMatchObject({
-      number: '1',
-      goods_id: '339696422',
-      special_id: '612616',
-    })
-    expect(result[0].detail[0]).toMatchObject({
-      cart_id: '1278423441',
-      sku: '82357192',
-      add_cart_id: '19456111_1794500298',
-      shop_price: '37.19',
-    })
-  })
-})
-
-describe('结算 selected（抓包 2.11）', () => {
-  it('sku 级明细，必须带真实 cart_id', () => {
-    const result = JSON.parse(buildConfirmSelected([cartLine()]))
-    expect(result).toEqual([
-      {
-        ys_instock_num: '2',
-        color: '米色',
-        sku: '82357192',
-        size: '均码',
-        cart_id: '1278423441',
-        num: '1',
-        is_stock_now: '0',
-        goods_id: '339696422',
-      },
-    ])
-  })
-})
-
-describe('建单 selected（抓包 2.15）', () => {
-  it('去掉 cart_id，补 from/piece_together_num，且不回传 tag_list 等嵌套字段', () => {
+describe('续期 selected（抓包 1.4）', () => {
+  it('from/piece_together_num 形态，不带 cart_id，且不回传 tag_list 等嵌套字段', () => {
     const result = JSON.parse(buildCreateSelected(confirmStock))
     expect(result).toEqual([
       {
@@ -216,6 +178,46 @@ describe('建单 selected（抓包 2.15）', () => {
     expect(result[0]).not.toHaveProperty('cart_id')
     expect(result[0]).not.toHaveProperty('tag_list')
     expect(result[0]).not.toHaveProperty('buy_price')
+  })
+})
+
+describe('下单 selected（Android 抓包，正常下单与合并订单共用）', () => {
+  it('结算 selected：8 字段、不带 cart_id、带 is_alone', () => {
+    const result = JSON.parse(buildConfirmSelected([cartLine()]))
+    expect(result).toEqual([
+      {
+        color: '米色',
+        goods_id: '339696422',
+        is_alone: '0',
+        is_stock_now: '0',
+        num: '1',
+        size: '均码',
+        sku: '82357192',
+        ys_instock_num: '2',
+      },
+    ])
+    expect(JSON.stringify(result)).not.toContain('cart_id')
+  })
+
+  it('建单 selected：结算 8 字段 + group_id，不带 from/piece_together_num', () => {
+    const result = JSON.parse(buildOrderCreateSelected(confirmStock))
+    expect(result).toEqual([
+      {
+        color: '米色',
+        goods_id: '339696422',
+        group_id: '',
+        is_alone: '0',
+        is_stock_now: '0',
+        num: '1',
+        size: '均码',
+        sku: '82357192',
+        ys_instock_num: '2',
+      },
+    ])
+    const json = JSON.stringify(result)
+    expect(json).not.toContain('cart_id')
+    expect(json).not.toContain('piece_together_num')
+    expect(json).not.toContain('"from"')
   })
 
   it('selected_express 只取 express_options_v2 里 selected:"1" 的项', () => {
@@ -325,9 +327,9 @@ describe('断货风险通知方式（灰度字段 stock_warning_methods）', () 
   })
 })
 
-// ==================== 合并订单 selected（对齐 2026-11-24 合并抓包） ====================
+// ==================== 合并订单复用统一下单构造器 ====================
 
-describe('合并订单 selected 构造', () => {
+describe('合并订单复用统一下单构造器', () => {
   /** 合并抓包里 edit 退回购物车的 detail 行 */
   const mergeLines: YishouCartLineRaw[] = [
     {
@@ -346,8 +348,8 @@ describe('合并订单 selected 构造', () => {
     },
   ]
 
-  it('合并结算 selected：8 字段、不带 cart_id、带 is_alone', () => {
-    const parsed = JSON.parse(buildMergeConfirmSelected(mergeLines))
+  it('合并结算 selected 与正常下单同款：8 字段、不带 cart_id、带 is_alone', () => {
+    const parsed = JSON.parse(buildConfirmSelected(mergeLines))
     expect(parsed).toHaveLength(2)
     expect(Object.keys(parsed[0]).sort()).toEqual(
       ['color', 'goods_id', 'is_alone', 'is_stock_now', 'num', 'size', 'sku', 'ys_instock_num'].sort()
@@ -365,7 +367,7 @@ describe('合并订单 selected 构造', () => {
       goods_id: line.goods_id, is_stock_now: line.is_stock_now,
       ys_instock_num: line.ys_instock_num, is_alone: line.is_alone,
     }))
-    const parsed = JSON.parse(buildMergeCreateSelected(stock))
+    const parsed = JSON.parse(buildOrderCreateSelected(stock))
     expect(parsed).toHaveLength(2)
     expect(Object.keys(parsed[0]).sort()).toEqual(
       ['color', 'goods_id', 'group_id', 'is_alone', 'is_stock_now', 'num', 'size', 'sku', 'ys_instock_num'].sort()

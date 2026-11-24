@@ -101,8 +101,6 @@ export interface PrecheckOrderResult {
   goodsAmount?: number;
   /** 运费 */
   shippingFee?: number;
-  /** 活动优惠金额（cart/activities 算出，仅展示） */
-  activityDiscount?: number;
   /** 可用支付方式 */
   payTools?: string[];
   /** 收货地址文案 */
@@ -556,7 +554,6 @@ export const precheckAutoOrder = async (
     numReduced: num < requestedNum,
     goodsAmount: ready.goodsAmount,
     shippingFee: ready.shippingFee,
-    activityDiscount: ready.activityDiscount,
     payTools: ready.payTools,
     addressText: [address.area, address.address].filter(Boolean).join(' '),
     message:

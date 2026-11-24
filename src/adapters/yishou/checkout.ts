@@ -1,24 +1,27 @@
 /**
  * 一手下单「协议层」：selected 构造 + 原始响应类型 + 埋点 ID
  *
- * 抓包（2.1~2.15）还原的真实下单链路里，四个接口的 selected 结构各不相同，
- * 且 cart_id 是贯穿结算/建单的关键枢纽——它只能来自 get_carts_by_supply 的 detail[]：
+ * 【以 Android App 7.74 抓包为准】结算 / 建单的 selected 都是 sku 级明细，
+ * 不带 cart_id；建单在结算基础上多带 group_id：
  *
  *   add_goods_to_cart   按颜色分组，item 复用 add_cart_goods_info 的原始规格，只覆盖 num
- *   cart/activities     按商品分组，detail 带 cart_id
- *   confirm_order_v4    sku 级明细，带 cart_id
- *   create_order_v4     sku 级明细，带 from/piece_together_num，不带 cart_id
+ *   confirm_order_v4    sku 级明细，带 is_alone，不带 cart_id
+ *   create_order_v4     sku 级明细，带 group_id/is_alone，不带 cart_id/from/piece_together_num
+ *
+ * 早期 iOS 抓包里的 cart_id / from / piece_together_num 差异不影响建单流程，
+ * 已按安卓抓包统一：正常下单与合并订单复用同一套 selected 构造器。
+ * 待支付续期（reload_wait_pay_order）是另一条独立抓包链路，仍用 buildCreateSelected。
  *
  * 这些协议细节全部收敛在本文件的纯函数里，order-api.ts 只负责「发请求 + 调用构造器」，
- * auto-order.ts（编排层）完全不接触 selected / cart_id / express，只表达「买哪些规格、几件」。
+ * auto-order.ts（编排层）完全不接触 selected / express，只表达「买哪些规格、几件」。
  *
  * 【对齐抓包的接口取舍】
  * 必要：add_cart_goods_info → add_goods_to_cart → get_carts_by_supply
- *       → cart/activities → confirm_order_v4 → create_order_v4
- * 跳过（无数据依赖 / 纯展示 / 拼单增值）：goods_activities、get_add_cart_recommend、
- *       Goods/get_cart_recommend、get_carts_filter、get_pinkage_activity、
- *       get_order_advanced_check_list、piece_together/*、重复的 add_cart_goods_info。
- *       这些接口的结果不被后续任何一步消费，跳过不影响建单正确性。
+ *       → confirm_order_v4 → create_order_v4
+ * 跳过（无数据依赖 / 纯展示 / 拼单增值）：cart/activities（算折仅展示，不影响建单）、
+ *       goods_activities、get_add_cart_recommend、Goods/get_cart_recommend、get_carts_filter、
+ *       get_pinkage_activity、get_order_advanced_check_list、piece_together/*、
+ *       重复的 add_cart_goods_info。这些接口的结果不被后续任何一步消费。
  */
 
 import type { CheckoutLine, CheckoutSettledItem, YishouAddress } from '../../types';
@@ -154,14 +157,6 @@ export interface YishouStockWarningOptionRaw {
   [key: string]: unknown;
 }
 
-/** cart/activities 响应里链路关心的字段 */
-export interface YishouCartActivitiesRaw {
-  order_amount?: string;
-  discount_amount?: string;
-  goods_amount_total?: string;
-  [key: string]: unknown;
-}
-
 // ==================== selected 构造（严格对齐抓包） ====================
 
 /**
@@ -223,67 +218,32 @@ export const pickCartLines = (
   return (group.detail || []).filter(line => wanted.has(String(line.sku)));
 };
 
-/** 算折 select_goods（抓包 2.7）：按商品分组，detail 带 cart_id */
-export const buildSelectGoods = (
-  group: YishouCartGroupItemRaw,
-  cartLines: YishouCartLineRaw[],
-  addCartId: string
-): string => {
-  const detail = cartLines.map(line => ({
-    add_cart_id: addCartId,
-    shop_price: String(line.shop_price ?? ''),
-    is_alone: String(line.is_alone ?? '0'),
-    sku: String(line.sku ?? ''),
-    sku_tag: String(line.sku_tag ?? ''),
-    color: String(line.color ?? ''),
-    size: String(line.size ?? ''),
-    is_stock_now: String(line.is_stock_now ?? '0'),
-    num: String(line.num ?? ''),
-    cart_id: String(line.cart_id ?? ''),
-    color_style_name: String(line.color_style_name ?? ''),
-    goods_id: String(line.goods_id ?? ''),
-    color_style_icon: String(line.color_style_icon ?? ''),
-    sale_stock_now: String(line.sale_stock_now ?? ''),
-    color_style_id: String(line.color_style_id ?? ''),
-    ys_instock_num: String(line.ys_instock_num ?? ''),
-    sale_stock: String(line.sale_stock ?? ''),
-  }));
-
-  return JSON.stringify([
-    {
-      number: String(group.total ?? detail.reduce((sum, d) => sum + Number(d.num || 0), 0)),
-      is_original_price: String(group.is_goods_original_price ?? '0'),
-      is_goods_in_stock: String(group.is_goods_in_stock ?? '1'),
-      detail,
-      buy_price: String(group.price_total ?? ''),
-      presale_discount_total: '',
-      special_id: String(group.special_id ?? ''),
-      is_new_goods: String(group.is_new_goods ?? '0'),
-      goods_id: String(group.goods_id ?? ''),
-    },
-  ]);
-};
-
-/** 结算 selected（抓包 2.11）：sku 级明细，必须带真实 cart_id */
+/**
+ * 结算 selected（Android confirm_order_v4）：sku 级明细，8 字段
+ *
+ * 安卓抓包：color/goods_id/is_alone/is_stock_now/num/size/sku/ys_instock_num，
+ * 不带 cart_id（早期 iOS 抓包带 cart_id，实测不影响建单，已按安卓统一）。
+ * 正常下单与合并订单共用本构造器——两者 confirm selected 形态一致。
+ */
 export const buildConfirmSelected = (cartLines: YishouCartLineRaw[]): string =>
   JSON.stringify(
     cartLines.map(line => ({
-      ys_instock_num: String(line.ys_instock_num ?? '1'),
       color: String(line.color ?? ''),
-      sku: String(line.sku ?? ''),
-      size: String(line.size ?? ''),
-      cart_id: String(line.cart_id ?? ''),
-      num: String(line.num ?? ''),
-      is_stock_now: String(line.is_stock_now ?? '0'),
       goods_id: String(line.goods_id ?? ''),
+      is_alone: String(line.is_alone ?? '0'),
+      is_stock_now: String(line.is_stock_now ?? '0'),
+      num: String(line.num ?? ''),
+      size: String(line.size ?? ''),
+      sku: String(line.sku ?? ''),
+      ys_instock_num: String(line.ys_instock_num ?? '0'),
     }))
   );
 
 /**
- * 建单 selected（抓包 2.15）
+ * 待支付续期 reload_wait_pay_order 的 selected（抓包 1.4）
  *
- * 与结算的差异：去掉 cart_id，补 from=""/piece_together_num="0"（跳过拼单接口后的固定值）。
- * 来源用 confirm 返回的 stock——库存削减后以结算认可的明细为准。
+ * 这是另一条独立链路：selected 用 from=""/piece_together_num="0" 的 9 字段，
+ * 与建单的 9 字段不同（建单是 group_id/is_alone）。续期专用，不要给建单复用。
  */
 export const buildCreateSelected = (stock: YishouConfirmStockRaw[]): string =>
   JSON.stringify(
@@ -301,37 +261,12 @@ export const buildCreateSelected = (stock: YishouConfirmStockRaw[]): string =>
   );
 
 /**
- * 合并订单 · 结算 selected（来自 edit 退回购物车后的 detail[]）
+ * 建单 selected（Android create_order_v4）：结算 8 字段 + group_id，共 9 字段
  *
- * 与正常下单的 buildConfirmSelected 不同（合并抓包 confirm_order_v4）：
- *   - 不带 cart_id（商品是订单退回购物车的，抓包 selected 里无此字段，响应 stock 的 cart_id 全 "0"）
- *   - 带 is_alone（正常结算 selected 不带，合并抓包带了）
- * 入参直接复用购物车 detail[] 的 YishouCartLineRaw，字段一一对应。
+ * 来源用 confirm 返回的 stock——库存削减后以结算认可的明细为准。
+ * 正常下单与合并订单共用本构造器——两者 create selected 形态一致。
  */
-export const buildMergeConfirmSelected = (cartLines: YishouCartLineRaw[]): string =>
-  JSON.stringify(
-    cartLines.map(line => ({
-      color: String(line.color ?? ''),
-      goods_id: String(line.goods_id ?? ''),
-      is_alone: String(line.is_alone ?? '0'),
-      is_stock_now: String(line.is_stock_now ?? '0'),
-      num: String(line.num ?? ''),
-      size: String(line.size ?? ''),
-      sku: String(line.sku ?? ''),
-      ys_instock_num: String(line.ys_instock_num ?? '0'),
-    }))
-  );
-
-/**
- * 合并订单 · 建单 selected（抓包 create_order_v4）
- *
- * 与正常下单的 buildCreateSelected 差异（合并抓包实测）：
- *   - 带 group_id:"" 与 is_alone
- *   - 不带 from / piece_together_num（正常建单带这两个、不带 group_id/is_alone）
- *   - 同样不带 cart_id
- * 来源仍是 confirm 返回的 stock（库存削减后以结算认可的明细为准）。
- */
-export const buildMergeCreateSelected = (stock: YishouConfirmStockRaw[]): string =>
+export const buildOrderCreateSelected = (stock: YishouConfirmStockRaw[]): string =>
   JSON.stringify(
     stock.map(item => ({
       color: String(item.color ?? ''),
