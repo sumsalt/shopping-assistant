@@ -9,31 +9,28 @@
             <label
               v-for="option in SOURCES"
               :key="option.value"
-              class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors"
+              class="flex items-center gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors"
               :class="form.source === option.value ? 'border-blue-500 bg-blue-50/60' : 'border-gray-200 hover:border-gray-300'"
             >
               <input
                 v-model="form.source"
                 type="radio"
                 :value="option.value"
-                class="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500"
+                class="w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500"
               />
-              <span>
-                <span class="block text-sm font-medium text-gray-900">{{ option.label }}</span>
-                <span class="block mt-1 text-xs text-gray-500 leading-relaxed">{{ option.desc }}</span>
-              </span>
+              <span class="text-sm font-medium text-gray-900">{{ option.label }}</span>
             </label>
           </div>
         </div>
 
-        <!-- Tab 选择（快速选择，仅 Tab 类型） -->
-        <div v-if="form.source === 'tab'">
+        <!-- 快速选择：Tab 用常用 Tab 列表，优惠券用券列表 -->
+        <div>
           <label class="block text-sm font-medium text-gray-700 mb-1.5">快速选择</label>
           <UiSelect
-            v-model="selectedTabOption"
-            :options="tabOptions"
+            v-model="selectedOption"
+            :options="currentOptions"
             placeholder="-- 请选择 --"
-            @change="handleSelectTabFromDropdown"
+            @change="handleSelectFromDropdown"
           />
         </div>
 
@@ -203,16 +200,19 @@ const TAB_OPTIONS = [
   { id: '91613', name: '周三秒杀' },
 ]
 
+/** 常用优惠券快捷选项；也允许直接手填 ID */
+const COUPON_OPTIONS = [
+  { id: '281914', name: '800-400' },
+]
+
 const SOURCES = [
   {
     value: 'tab' as const,
     label: 'Tab 商品',
-    desc: '监控 H5 Tab 页面的商品列表上新。',
   },
   {
     value: 'coupon' as const,
     label: '优惠券',
-    desc: '监控某张优惠券下的商品上新（App 券列表）。',
   },
 ]
 
@@ -240,10 +240,13 @@ const defaultForm = () => ({
   minChangeCount: 2,
 })
 
-/** 快速选择下拉选项 */
 const tabOptions = TAB_OPTIONS.map(tab => ({
   value: tab.id,
   label: `${tab.name} (ID: ${tab.id})`,
+}))
+const couponOptions = COUPON_OPTIONS.map(coupon => ({
+  value: coupon.id,
+  label: `${coupon.name} (ID: ${coupon.id})`,
 }))
 
 /** 价格排序方式 */
@@ -254,12 +257,18 @@ const SORT_OPTIONS: Array<{ value: number; label: string }> = [
 ]
 
 const form = ref(defaultForm())
-const selectedTabOption = ref('')
+const selectedOption = ref('')
 
 const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
 
-const handleSelectTabFromDropdown = () => {
-  const selected = TAB_OPTIONS.find(tab => tab.id === selectedTabOption.value)
+// 快速选择选项随监控类型切换
+const currentOptions = computed(() =>
+  form.value.source === 'coupon' ? couponOptions : tabOptions
+)
+
+const handleSelectFromDropdown = () => {
+  const list = form.value.source === 'coupon' ? COUPON_OPTIONS : TAB_OPTIONS
+  const selected = list.find(item => item.id === selectedOption.value)
   if (!selected) return
   form.value.tabId = selected.id
   form.value.tabName = selected.name
@@ -279,7 +288,7 @@ const handleSubmit = async () => {
   if (!taskId) return
 
   form.value = defaultForm()
-  selectedTabOption.value = ''
+  selectedOption.value = ''
   emit('created')
 }
 
@@ -290,7 +299,7 @@ watch(
     form.value.tabId = ''
     form.value.tabName = ''
     form.value.sort = form.value.source === 'coupon' ? 0 : 1
-    selectedTabOption.value = ''
+    selectedOption.value = ''
   }
 )
 
@@ -298,7 +307,10 @@ watch(
 watch(
   () => props.open,
   open => {
-    if (open) form.value = defaultForm()
+    if (open) {
+      form.value = defaultForm()
+      selectedOption.value = ''
+    }
   }
 )
 </script>
