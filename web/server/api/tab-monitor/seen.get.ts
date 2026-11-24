@@ -1,14 +1,14 @@
 /**
  * 查询 Tab 监控任务累计记录的商品 API
- * GET /api/tab-monitor/seen?taskId=xxx&offset=0&limit=50&sort=recent|discount&market=市场名
+ * GET /api/tab-monitor/seen?taskId=xxx&offset=0&limit=50&sort=recent|discount&market=市场名&q=关键词
  *
- * 按首次发现时间倒序返回（sort=discount 可按折扣排），支持按市场筛选。
+ * 按首次发现时间倒序返回（sort=discount 可按折扣排），支持按市场筛选、按关键词搜索。
  * 返回 markets 为当前任务可选的市场列表。只返回当前用户自己的任务。
  */
 
 import type { TabSeenProduct } from '@core'
 import { tabService } from '../../tasks/kinds'
-import { filterVisibleSeen } from '../../tasks/kinds/tab-seen'
+import { filterSeenByKeyword, filterVisibleSeen } from '../../tasks/kinds/tab-seen'
 import { TaskApiError } from '../../tasks/engine/types'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
@@ -74,12 +74,15 @@ export default defineEventHandler(async (event) => {
     ).sort((a, b) => a.localeCompare(b, 'zh-CN'))
 
     // 市场筛选：传具体市场名时只保留该市场的商品；'all' 或空表示全部。
-    // 与排序一样在服务端做：先筛后排序再分页，翻页顺序才连续、total 才准确。
     const market = String(query.market || '').trim()
-    const filteredProducts =
+    const marketFiltered =
       market && market !== 'all'
         ? visibleProducts.filter(item => (item.marketName || '').trim() === market)
         : visibleProducts
+
+    // 关键词搜索：与市场筛选、排序一样在服务端做，先筛后排序再分页。
+    const keyword = String(query.q || '').trim()
+    const filteredProducts = filterSeenByKeyword(marketFiltered, keyword)
 
     // 排序必须在服务端做：全量数据都在内存里，按折扣排完再分页，翻页顺序才连续。
     // 默认按首次发现时间倒序（同一轮发现的保持原有顺序）。

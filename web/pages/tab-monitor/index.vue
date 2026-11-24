@@ -98,6 +98,22 @@
       @update:open="seenDialogOpen = $event"
     >
       <div class="flex h-full min-h-0 flex-col gap-3">
+        <!-- 搜索框：始终可见（即使无结果），否则搜空后无法清空重搜；搜索在服务端做 -->
+        <UiInput
+          v-if="!seenLoading"
+          :model-value="seenKeyword"
+          size="sm"
+          placeholder="搜索商品名、货号或店铺"
+          clearable
+          aria-label="搜索累计商品"
+          @update:model-value="onSeenKeywordInput"
+        >
+          <template #prefix>
+            <svg class="h-4 w-4 text-gray-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+            </svg>
+          </template>
+        </UiInput>
         <!-- 市场筛选 + 排序切换：都在服务端做（全量筛选/排序后再分页），翻页顺序才连续 -->
         <div
           v-if="!seenLoading && (seenItems.length > 0 || seenMarket !== 'all')"
@@ -138,7 +154,7 @@
           加载中...
         </div>
         <div v-else-if="seenItems.length === 0" class="py-12 text-center text-sm text-gray-500">
-          {{ seenMarket === 'all' ? '暂无记录，任务发现新商品后会出现在这里' : '该市场暂无记录，可切换到「全部」查看' }}
+          {{ seenKeyword.trim() ? '没有匹配的商品，换个关键词试试' : (seenMarket === 'all' ? '暂无记录，任务发现新商品后会出现在这里' : '该市场暂无记录，可切换到「全部」查看') }}
         </div>
         <div
           v-else
@@ -340,6 +356,10 @@ const seenTaskId = ref('')
 const seenSort = ref<'recent' | 'discount'>('recent')
 /** 累计商品市场筛选：'all' 表示全部，否则为具体市场名 */
 const seenMarket = ref('all')
+/** 累计商品关键词搜索：商品名 / 货号 / 店铺，服务端过滤 */
+const seenKeyword = ref('')
+/** 搜索防抖定时器 */
+let seenSearchTimer: ReturnType<typeof setTimeout> | null = null
 /** 当前任务可选的市场列表（由 seen 接口返回） */
 const seenMarkets = ref<string[]>([])
 /** 未做市场筛选的商品总数，供「全部」选项展示 */
@@ -378,14 +398,16 @@ const openSeenDialog = async (task: TaskSummary) => {
   seenItems.value = []
   seenHasMore.value = false
   seenLoading.value = true
-  // 每次打开都回到全部市场，避免沿用上次关闭时的筛选造成困惑
+  // 每次打开都回到全部市场、清空搜索，避免沿用上次关闭时的筛选造成困惑
   seenMarket.value = 'all'
+  seenKeyword.value = ''
+  if (seenSearchTimer) clearTimeout(seenSearchTimer)
   seenMarkets.value = []
   seenTotalAll.value = 0
   // 重新打开弹窗从顶部开始，清掉上一次可能残留的滚动位置
   rememberedSeenScrollTop = 0
 
-  const data = await fetchSeenProducts(task.id, 0, SEEN_PAGE_SIZE, seenSort.value, seenMarket.value)
+  const data = await fetchSeenProducts(task.id, 0, SEEN_PAGE_SIZE, seenSort.value, seenMarket.value, seenKeyword.value)
   if (data) {
     seenItems.value = data.items
     seenHasMore.value = data.hasMore
@@ -412,7 +434,8 @@ const reloadSeenFromStart = async () => {
       0,
       SEEN_PAGE_SIZE,
       seenSort.value,
-      seenMarket.value
+      seenMarket.value,
+      seenKeyword.value
     )
     if (data) {
       seenItems.value = data.items
@@ -438,6 +461,18 @@ const changeSeenMarket = async () => {
   await reloadSeenFromStart()
 }
 
+/**
+ * 搜索输入（300ms 防抖）：关键词由服务端过滤，重置到第一页重新拉。
+ * 用手动 handler 而非 watch，避免打开弹窗重置 seenKeyword 时误触发一次请求。
+ */
+const onSeenKeywordInput = (value: string) => {
+  seenKeyword.value = value
+  if (seenSearchTimer) clearTimeout(seenSearchTimer)
+  seenSearchTimer = setTimeout(() => {
+    void reloadSeenFromStart()
+  }, 300)
+}
+
 const loadMoreSeen = async () => {
   if (seenLoadingMore.value || !seenHasMore.value) return
 
@@ -448,7 +483,8 @@ const loadMoreSeen = async () => {
       seenItems.value.length,
       SEEN_PAGE_SIZE,
       seenSort.value,
-      seenMarket.value
+      seenMarket.value,
+      seenKeyword.value
     )
     if (data) {
       // 空页说明数据已经到底，避免滚动反复请求同一页

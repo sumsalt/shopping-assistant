@@ -50,11 +50,12 @@ export const useTabSeen = () => {
     offset = 0,
     limit = 50,
     sort: 'recent' | 'discount' = 'recent',
-    market = 'all'
+    market = 'all',
+    keyword = ''
   ): Promise<TabSeenListResponse | null> => {
     try {
       const response = await $fetch<ApiResponse<TabSeenListResponse>>('/api/tab-monitor/seen', {
-        query: { taskId, offset, limit, sort, market },
+        query: { taskId, offset, limit, sort, market, q: keyword },
       })
       if (response.success && response.data) return response.data
 
