@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
       return createErrorResponse(ErrorCode.PLATFORM_NOT_SUPPORTED, '当前平台不支持下单')
     }
 
-    // 统一分配模式：每个有货规格各 1 件；num 作为件数总上限（封顶 5 件）
+    // 与自动下单同一口径：按规格循环分配，尽量买够件数（封顶 5 件）
     const result = await placeAutoOrder(adapter, {
       goodsId,
       goodsNo,

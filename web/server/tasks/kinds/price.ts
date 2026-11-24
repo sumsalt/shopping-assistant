@@ -18,6 +18,9 @@ import {
   comparePrice,
   shouldNotifyPriceChange,
   createPriceChangeTemplate,
+  orderNumForRound,
+  isFullNumReached,
+  normalizeNum,
   type AutoOrderConfig,
   type CollectionStockResult,
   type PriceMonitorConfig,
@@ -27,6 +30,7 @@ import {
 } from '@core'
 import type {
   AutoOrderPolicy,
+  OrderBrief,
   TaskEvent,
   TaskKind,
   TaskSummary,
@@ -103,6 +107,8 @@ const parseAutoOrder = (raw: any): AutoOrderPolicy | undefined => {
     payTool: raw.payTool === '1' ? '1' : '4',
     ...(raw.addressId ? { addressId: String(raw.addressId) } : {}),
     ...(skus.length ? { skus } : {}),
+    // 买够指定件数才结束（默认关闭）
+    ...(raw.requireFullNum ? { requireFullNum: true } : {}),
   }
 }
 
@@ -133,6 +139,7 @@ const toCoreAutoOrder = (policy: AutoOrderPolicy): AutoOrderConfig => ({
   num: policy.num ?? 1,
   payTool: policy.payTool ?? '4',
   ...(policy.addressId ? { addressId: policy.addressId } : {}),
+  ...(policy.requireFullNum ? { requireFullNum: true } : {}),
 })
 
 const orderPolicyText = (policy: AutoOrderPolicy): string =>
@@ -173,6 +180,7 @@ const toAutoOrderView = (policy: AutoOrderPolicy | undefined) =>
         ...(policy.targetPrice !== undefined ? { targetPrice: policy.targetPrice } : {}),
         ...(policy.targetDiscount !== undefined ? { targetDiscount: policy.targetDiscount } : {}),
         ...(policy.skus ? { skus: policy.skus } : {}),
+        ...(policy.requireFullNum ? { requireFullNum: true } : {}),
       }
     : {
         enabled: false,
@@ -423,6 +431,7 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
       initialSnapshot: rebuildSnapshot(state),
       initialCheckCount: state.checkCount,
       initialDetectedCount: state.detectedCount,
+      initialOrderedNum: state.orderedNum,
       taskId: record.id,
     }
 
@@ -486,6 +495,16 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
             ]
           : []),
         ...stockStat(state),
+        ...(policy?.requireFullNum
+          ? [
+              {
+                key: 'ordered',
+                label: '已买件数',
+                value: `${state.orderedNum ?? 0}/${policy.num ?? 1}`,
+                tone: 'warning' as Tone,
+              },
+            ]
+          : []),
       ],
       config: {
         interval: state.config.interval,
@@ -498,6 +517,9 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
       },
       events,
       order: state.order ?? null,
+      ...(policy?.requireFullNum
+        ? { orders: state.orders ?? [], orderedNum: state.orderedNum ?? 0 }
+        : {}),
       notice:
         state.orderError && !state.order
           ? {
@@ -567,7 +589,17 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
   },
 
   restore(record) {
-    // 已下单的任务不续跑：重启后重跑会再下一单
+    const policy = record.state.config.autoOrder
+    // 买够才结束模式：没买够就续跑接着买（核心循环按 initialOrderedNum 续算）；
+    // 买够了 / 默认模式已下过单：重启后重跑会再下一单，直接判定完成。
+    if (policy?.requireFullNum) {
+      const reached = (record.state.orderedNum ?? 0) >= (policy.num ?? 1)
+      if (reached) {
+        record.status = 'completed'
+        return false
+      }
+      return true
+    }
     if (record.state.order) {
       record.status = 'completed'
       return false
@@ -612,8 +644,11 @@ const applyPriceResult = (
 
   state.lastError = result.error
 
-  if (result.orderSn && state.order?.orderSn !== result.orderSn) {
-    state.order = {
+  // 累计件数（买够才结束模式）：每轮结果都回填，供进度展示与续跑
+  if (result.orderedNum !== undefined) state.orderedNum = result.orderedNum
+
+  if (result.orderSn && !state.orders?.some(item => item.orderSn === result.orderSn)) {
+    const order: OrderBrief = {
       orderSn: result.orderSn,
       ...(result.orderAmount !== undefined ? { amount: result.orderAmount } : {}),
       ...(result.orderSkuLabel ? { skuLabel: result.orderSkuLabel } : {}),
@@ -622,11 +657,13 @@ const applyPriceResult = (
       ...(result.orderExpireAt !== undefined ? { expireAt: result.orderExpireAt } : {}),
       placedAt: Date.now(),
     }
+    state.order = order
+    state.orders = [...(state.orders ?? []), order]
     state.events = capEvents(
       [
         makeEvent('order.created', {
           title: '价格到点已自动下单',
-          detail: `订单 ${result.orderSn}`,
+          detail: `订单 ${result.orderSn}${state.orders.length > 1 ? `（第 ${state.orders.length} 单）` : ''}`,
           tone: 'success',
           orderSn: result.orderSn,
           ...(result.orderAmount !== undefined ? { amount: result.orderAmount } : {}),
@@ -709,6 +746,9 @@ const runCollectionPriceMonitor = (
       : null
     const targetPrice = autoOrder && autoOrder.triggerMode !== 'discount' ? Number(autoOrder.targetPrice) : NaN
     let orderCooldownUntil = 0
+    const requireFull = Boolean(autoOrder?.requireFullNum)
+    const targetNum = normalizeNum(autoOrder?.num)
+    let orderedNum = state.orderedNum ?? 0
 
     const handler = async (item: CollectionStockResult) => {
       if (settled || controller.signal.aborted) return
@@ -808,10 +848,13 @@ const runCollectionPriceMonitor = (
             result.orderSkipped = 'no_stock'
             result.orderError = `商品当前无货（${item.message || '暂时缺货'}），已到目标价，等待补货`
           } else {
+            const roundAutoOrder = requireFull
+              ? { ...autoOrder, num: orderNumForRound(autoOrder, orderedNum) }
+              : autoOrder
             const orderResult = await placeAutoOrder(orderAdapter, {
               goodsId: item.productId,
               goodsNo: item.productNo,
-              config: autoOrder,
+              config: roundAutoOrder,
               skus: [],
             })
             result.orderAttempts = (result.orderAttempts || 0) + 1
@@ -820,6 +863,9 @@ const runCollectionPriceMonitor = (
               orderCooldownUntil = Date.now() + orderResult.cooldownMs
             }
             if (orderResult.success) {
+              orderedNum += orderResult.num || 0
+              result.orderedNum = orderedNum
+              result.fullNumReached = requireFull && orderedNum >= targetNum
               result.orderTriggered = true
               result.orderSn = orderResult.orderSn
               result.orderAmount = orderResult.orderAmount
@@ -874,8 +920,10 @@ const runCollectionPriceMonitor = (
         applyPriceResult(record, state, result, ctx)
         ctx.save()
 
-        // 下单成功 → 任务完成；否则继续盯（价格未到 / 无货 / 重试中）
-        if (result.orderSn) finish()
+        // 默认模式：下一单即完成；累计模式：买够目标件数才完成，否则继续盯下一轮
+        if (result.orderSn && (!requireFull || isFullNumReached(autoOrder || { enabled: true }, orderedNum))) {
+          finish()
+        }
       } catch (error) {
         result.error = error instanceof Error ? error.message : String(error)
         applyPriceResult(record, state, result, ctx)

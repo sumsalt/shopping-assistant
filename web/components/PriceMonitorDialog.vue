@@ -177,6 +177,20 @@
             </div>
           </div>
 
+          <!-- 买够件数才结束 -->
+          <div class="flex items-center justify-between gap-3 rounded-lg bg-gray-50 px-3 py-2.5">
+            <div class="min-w-0">
+              <p class="text-sm font-medium text-gray-900">买够 {{ num }} 件才结束任务</p>
+              <p class="mt-0.5 text-xs text-gray-500">
+                开启后每轮按剩余件数下单，累计买够设定件数才结束；默认关闭时下一单成功即结束
+              </p>
+            </div>
+            <UiSwitch
+              :model-value="requireFullNum"
+              @update:model-value="(v) => (requireFullNum = toBoolean(v))"
+            />
+          </div>
+
           <!-- 收货地址 -->
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">
@@ -417,6 +431,7 @@ const {
   targetDiscountError,
   num,
   payTool,
+  requireFullNum,
   addresses,
   addressId,
   isLoadingAddress,

@@ -257,10 +257,11 @@ describe('placeAutoOrder', () => {
       ...params,
       config: { enabled: true, num: 9999 },
     })
-    // num 被 normalizeNum 封顶到 99；但实际每规格 1 件，只有 1 个有货规格 → 1 件
+    // num 被 normalizeNum 封顶到 99；循环分配把唯一有货规格（库存 3）吃满
     expect(result.requestedNum).toBe(99)
-    expect(prepareArgs(adapter).lines).toEqual([{ sku: '850001', num: 1 }])
+    expect(prepareArgs(adapter).lines).toEqual([{ sku: '850001', num: 3 }])
 
+    // 非法值 0 回落到 1 件
     await placeAutoOrder(adapter, { ...params, config: { enabled: true, num: 0 } })
     expect((adapter.prepareCheckout as ReturnType<typeof vi.fn>).mock.calls[1][0].lines).toEqual([
       { sku: '850001', num: 1 },
@@ -305,22 +306,22 @@ describe('placeAutoOrder', () => {
     expect(result.skuLabel).toBe('蓝色 / M、蓝色 / L')
   })
 
-  it('要 5 件但只有 2 个有货规格时各 1 件，共 2 件', async () => {
+  it('要 5 件但 2 个规格时循环分配吃满 [3,2]，共 5 件', async () => {
     const adapter = createAdapter({
       getOrderProductSkus: vi.fn().mockResolvedValue(skuResult([3, 4])),
       prepareCheckout: vi.fn().mockResolvedValue(
-        checkoutReady({ items: [{ sku: '850000', num: 1 }, { sku: '850001', num: 1 }], num: 2 })
+        checkoutReady({ items: [{ sku: '850000', num: 3 }, { sku: '850001', num: 2 }], num: 5 })
       ),
     })
     const result = await placeAutoOrder(adapter, { ...params, config: { enabled: true, num: 5 } })
 
     expect(result.success).toBe(true)
     expect(prepareArgs(adapter).lines).toEqual([
-      { sku: '850000', num: 1 },
-      { sku: '850001', num: 1 },
+      { sku: '850000', num: 3 },
+      { sku: '850001', num: 2 },
     ])
-    expect(result.num).toBe(2)
-    expect(result.numReduced).toBe(true)
+    expect(result.num).toBe(5)
+    expect(result.numReduced).toBe(false)
   })
 
   it('每个有货规格各 1 件，合计不超过 5 件', async () => {
@@ -358,17 +359,17 @@ describe('placeAutoOrder', () => {
     expect(result.items?.every(item => item.num === 1)).toBe(true)
   })
 
-  it('有货规格少于上限时全部各 1 件', async () => {
-    // 3 个规格有货、1 个无货 → 只下 2 个有货规格各 1 件
+  it('总库存不足上限时循环分配买满所有有货库存', async () => {
+    // [1,0,2] 要 5 件 → 循环分配 850000×1、850002×2，共 3 件（全部有货库存）
     const adapter = createAdapter({
       getOrderProductSkus: vi.fn().mockResolvedValue(skuResult([1, 0, 2])),
       prepareCheckout: vi.fn().mockResolvedValue(
         checkoutReady({
           items: [
             { sku: '850000', num: 1 },
-            { sku: '850002', num: 1 },
+            { sku: '850002', num: 2 },
           ],
-          num: 2,
+          num: 3,
         })
       ),
     })
@@ -380,9 +381,9 @@ describe('placeAutoOrder', () => {
     expect(result.success).toBe(true)
     expect(prepareArgs(adapter).lines).toEqual([
       { sku: '850000', num: 1 },
-      { sku: '850002', num: 1 },
+      { sku: '850002', num: 2 },
     ])
-    expect(result.num).toBe(2)
+    expect(result.num).toBe(3)
     expect(result.numReduced).toBe(true)
   })
 
@@ -525,5 +526,74 @@ describe('precheckAutoOrder', () => {
     expect(result.success).toBe(false)
     expect(result.retryable).toBe(true)
     expect(adapter.createOrder).not.toHaveBeenCalled()
+  })
+})
+
+describe('件数分配：SKU 循环分配（自动 / 手动统一口径）', () => {
+  it('库存 [3,3,3]、要 5 件 → 循环分配 [2,2,1]', async () => {
+    const adapter = createAdapter({
+      getOrderProductSkus: vi.fn().mockResolvedValue(skuResult([3, 3, 3])),
+      prepareCheckout: vi.fn().mockResolvedValue(
+        checkoutReady({
+          items: [
+            { sku: '850000', num: 2 },
+            { sku: '850001', num: 2 },
+            { sku: '850002', num: 1 },
+          ],
+          num: 5,
+        })
+      ),
+    })
+    const result = await placeAutoOrder(adapter, { ...params, config: { enabled: true, num: 5 } })
+
+    expect(result.success).toBe(true)
+    expect(prepareArgs(adapter).lines).toEqual([
+      { sku: '850000', num: 2 },
+      { sku: '850001', num: 2 },
+      { sku: '850002', num: 1 },
+    ])
+    expect(result.num).toBe(5)
+    expect(result.numReduced).toBe(false)
+  })
+
+  it('库存 [2,1,1]、要 5 件 → 买满全部库存 [2,1,1]', async () => {
+    const adapter = createAdapter({
+      getOrderProductSkus: vi.fn().mockResolvedValue(skuResult([2, 1, 1])),
+      prepareCheckout: vi.fn().mockResolvedValue(
+        checkoutReady({
+          items: [
+            { sku: '850000', num: 2 },
+            { sku: '850001', num: 1 },
+            { sku: '850002', num: 1 },
+          ],
+          num: 4,
+        })
+      ),
+    })
+    const result = await placeAutoOrder(adapter, { ...params, config: { enabled: true, num: 5 } })
+
+    expect(result.success).toBe(true)
+    expect(prepareArgs(adapter).lines).toEqual([
+      { sku: '850000', num: 2 },
+      { sku: '850001', num: 1 },
+      { sku: '850002', num: 1 },
+    ])
+    expect(result.num).toBe(4)
+    expect(result.numReduced).toBe(true)
+  })
+
+  it('单规格库存充足时一单按库存吃满', async () => {
+    const adapter = createAdapter({
+      getOrderProductSkus: vi.fn().mockResolvedValue(skuResult([5])),
+      prepareCheckout: vi.fn().mockResolvedValue(
+        checkoutReady({ items: [{ sku: '850000', num: 5 }], num: 5 })
+      ),
+    })
+    const result = await placeAutoOrder(adapter, { ...params, config: { enabled: true, num: 5 } })
+
+    expect(result.success).toBe(true)
+    expect(prepareArgs(adapter).lines).toEqual([{ sku: '850000', num: 5 }])
+    expect(result.num).toBe(5)
+    expect(result.numReduced).toBe(false)
   })
 })

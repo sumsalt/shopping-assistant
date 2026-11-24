@@ -12,7 +12,12 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
-    include: ['src/**/*.test.ts', 'web/server/**/*.test.ts', 'web/composables/**/*.test.ts'],
+    include: [
+      'src/**/*.test.ts',
+      'web/server/**/*.test.ts',
+      'web/composables/**/*.test.ts',
+      'web/utils/**/*.test.ts',
+    ],
     coverage: {
       reporter: ['text', 'json', 'html'],
     },

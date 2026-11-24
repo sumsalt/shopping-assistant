@@ -26,7 +26,12 @@ import {
   createAutoOrderTemplate,
   createAutoOrderFailedTemplate,
 } from './email';
-import { placeAutoOrder } from './auto-order';
+import {
+  placeAutoOrder,
+  normalizeNum,
+  orderNumForRound,
+  isFullNumReached,
+} from './auto-order';
 
 /** 检测间隔硬下限（秒），需求要求大于 1 分钟一次 */
 export const MIN_PRICE_MONITOR_INTERVAL = 60;
@@ -197,6 +202,8 @@ export interface PriceMonitorConfig {
   initialCheckCount?: number;
   /** 续跑时的已通知次数 */
   initialDetectedCount?: number;
+  /** 续跑时已累计买到的件数（requireFullNum 模式下接着买） */
+  initialOrderedNum?: number;
   /** 任务 ID（用于全局请求闸门的公平调度） */
   taskId?: string;
 }
@@ -239,8 +246,12 @@ export interface PriceMonitorResult {
   orderSkuLabel?: string;
   /** 下单明细 */
   orderItems?: AutoOrderItem[];
-  /** 实际下单件数 */
+  /** 实际下单件数（本单） */
   orderNum?: number;
+  /** 累计已下单件数（requireFullNum 模式下跨轮累加） */
+  orderedNum?: number;
+  /** 是否买够设定件数、任务可以结束 */
+  fullNumReached?: boolean;
   /** 下单失败原因 */
   orderError?: string;
   /** 本轮因商品无货跳过了下单（没有真正发起下单请求） */
@@ -456,6 +467,7 @@ export const createCancellablePriceMonitor = (
         initialSnapshot,
         initialCheckCount = 0,
         initialDetectedCount = 0,
+        initialOrderedNum = 0,
       } = config;
 
       // 校验参数
@@ -490,8 +502,12 @@ export const createCancellablePriceMonitor = (
 
       /** 建单失败会触发一手「订单支付中」临时锁，冷却期内只检测不建单 */
       let orderCooldownUntil = 0;
-      /** 已成功下单：结束监控，避免同一任务重复建单 */
+      /** 累计已成功买到的件数（requireFullNum 模式下跨轮累加） */
+      let orderedNum = Math.max(0, Math.floor(initialOrderedNum) || 0);
+      /** 是否已买够设定件数（累计模式）或已下过一单（默认模式） */
       let orderPlaced = false;
+      const requireFull = Boolean(autoOrder?.requireFullNum);
+      const targetNum = normalizeNum(autoOrder?.num);
 
       /** 基线快照，首次检测只建立基线不通知 */
       let snapshot: PriceSnapshot | undefined = initialSnapshot;
@@ -544,6 +560,9 @@ export const createCancellablePriceMonitor = (
           // 每轮重置，避免上一轮的下单失败原因一直挂在卡片上
           result.orderError = undefined;
           result.orderSkipped = undefined;
+          // 累计件数每轮回填，供服务端落盘进度
+          result.orderedNum = orderedNum;
+          result.fullNumReached = requireFull && orderedNum >= targetNum;
 
           // 触发条件：券后最优价 ≤ 目标价（price 模式）或 券后折扣 ≤ 目标折扣（discount 模式）。
           // 与「涨跌通知」相互独立；首次检测也参与判断——创建任务时已满足条件就该立刻买。
@@ -574,6 +593,10 @@ export const createCancellablePriceMonitor = (
             current.shopPrice > 0 &&
             (triggerByPrice || triggerByDiscount)
           ) {
+            // 累计模式：按「目标件数 - 已买件数」下单，避免一轮买超；默认模式维持原样。
+            const roundAutoOrder = requireFull
+              ? { ...autoOrder, num: orderNumForRound(autoOrder, orderedNum) }
+              : autoOrder;
             // 商品详情这一次响应本身就带库存状态，无货时直接跳过整条下单链路：
             // 省掉查规格、加购、结算、清购物车四个请求，也不用把「买不到」记成下单失败。
             // 只有明确 inStock === false 才跳过，旧快照缺这个字段时仍按原逻辑尝试。
@@ -587,7 +610,7 @@ export const createCancellablePriceMonitor = (
               const orderResult = await placeAutoOrder(orderAdapter, {
                 goodsId: current.productId,
                 goodsNo: current.productNo,
-                config: autoOrder,
+                config: roundAutoOrder,
                 skus: autoOrder.skus ?? [],
               });
 
@@ -599,7 +622,12 @@ export const createCancellablePriceMonitor = (
               }
 
               if (orderResult.success) {
-                orderPlaced = true;
+                // 累计买到的件数（本单实际件数）
+                orderedNum += orderResult.num || 0;
+                result.orderedNum = orderedNum;
+                // 累计模式：买够目标件数才结束；默认模式：下一单即结束
+                result.fullNumReached = requireFull && orderedNum >= targetNum;
+                orderPlaced = !requireFull || result.fullNumReached;
                 result.orderTriggered = true;
                 result.orderSn = orderResult.orderSn;
                 result.orderAmount = orderResult.orderAmount;

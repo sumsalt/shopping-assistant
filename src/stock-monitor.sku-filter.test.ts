@@ -29,11 +29,13 @@ vi.mock('./email', () => ({
   loadEmailConfigFromEnv: () => undefined,
 }))
 
-vi.mock('./auto-order', () => ({
-  placeAutoOrder: mocks.placeAutoOrder,
-  DEFAULT_AUTO_ORDER_PAY_TOOL: '4',
-  MAX_AUTO_ORDER_NUM: 99,
-}))
+vi.mock('./auto-order', async importOriginal => {
+  const actual = await importOriginal<typeof import('./auto-order')>()
+  return {
+    ...actual,
+    placeAutoOrder: mocks.placeAutoOrder,
+  }
+})
 
 vi.mock('./adapters', () => ({
   getOrderAdapter: mocks.getOrderAdapter,

@@ -15,9 +15,13 @@ vi.mock('./email', () => ({
   createAutoOrderFailedTemplate: () => 'auto-order-failed-email',
 }))
 
-vi.mock('./auto-order', () => ({
-  placeAutoOrder: (...args: unknown[]) => placeAutoOrder(...args),
-}))
+vi.mock('./auto-order', async importOriginal => {
+  const actual = await importOriginal<typeof import('./auto-order')>()
+  return {
+    ...actual,
+    placeAutoOrder: (...args: unknown[]) => placeAutoOrder(...args),
+  }
+})
 
 let currentPrice = 99
 const priceInfo = vi.fn()

@@ -54,6 +54,9 @@ export interface StockTaskState {
     emailSent?: boolean
     error?: string
     order?: OrderBrief
+    /** 买够才结束模式下：累计买到的件数与全部订单 */
+    orderedNum?: number
+    orders?: OrderBrief[]
     orderError?: string
     orderStage?: string
     orderUncertain?: boolean
@@ -97,6 +100,9 @@ export interface PriceTaskState {
     couponsNew?: Array<{ couponId: string; threshold: number; reduce: number }>
   }
   order?: OrderBrief
+  /** 买够才结束模式下：累计买到的件数与全部订单 */
+  orderedNum?: number
+  orders?: OrderBrief[]
   orderError?: string
   orderSkipped?: 'no_stock'
   lastError?: string

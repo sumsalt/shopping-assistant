@@ -4,7 +4,12 @@
 
 import { checkStock, getProductSkus } from './stock-check';
 import { getOrderAdapter } from './adapters';
-import { placeAutoOrder } from './auto-order';
+import {
+  placeAutoOrder,
+  normalizeNum,
+  orderNumForRound,
+  isFullNumReached,
+} from './auto-order';
 import type {
   AutoOrderConfig,
   AutoOrderItem,
@@ -45,6 +50,8 @@ export interface StockMonitorConfig {
   initialCheckCount?: number;
   /** 续跑时的已出错次数 */
   initialErrorCount?: number;
+  /** 续跑时已累计买到的件数（requireFullNum 模式下接着买） */
+  initialOrderedNum?: number;
   /** 任务 ID（用于全局请求闸门的公平调度） */
   taskId?: string;
   /**
@@ -113,6 +120,10 @@ export interface MonitorResult {
   orderItems?: AutoOrderItem[];
   /** 实际下单件数（库存不足时小于配置件数） */
   orderNum?: number;
+  /** 累计已下单件数（requireFullNum 模式下跨轮累加） */
+  orderedNum?: number;
+  /** 是否买够设定件数、任务可以结束 */
+  fullNumReached?: boolean;
   /** 自动下单失败原因 */
   orderError?: string;
   /** 自动下单失败所处阶段 */
@@ -229,6 +240,7 @@ export const createCancellableMonitor = (
         adapterConfig = {},
         initialCheckCount = 0,
         initialErrorCount = 0,
+        initialOrderedNum = 0,
         autoOrder,
       } = config;
 
@@ -264,6 +276,10 @@ export const createCancellableMonitor = (
 
       // 建单失败后的冷却截止时间：一手会给「订单支付中」临时锁，冷却期内只检测不重复下单
       let orderCooldownUntil = 0;
+      // 累计已成功买到的件数（requireFullNum 模式下跨轮累加）
+      let orderedNum = Math.max(0, Math.floor(initialOrderedNum) || 0);
+      const requireFull = Boolean(autoOrder?.requireFullNum);
+      const targetNum = normalizeNum(autoOrder?.num);
 
       // 主监控循环
       while (true) {
@@ -279,7 +295,7 @@ export const createCancellableMonitor = (
           break;
         }
 
-        // 已检测到有货，任务完成
+        // 已检测到有货（且累计模式下已买够件数），任务完成
         if (result.detected) {
           break;
         }
@@ -336,11 +352,15 @@ export const createCancellableMonitor = (
               const waitSeconds = Math.ceil((orderCooldownUntil - Date.now()) / 1000);
               result.orderError = `上次建单失败，冷却中（约 ${waitSeconds} 秒后重试）`;
             } else if (autoOrderEnabled && orderAdapter) {
-              // 自动下单：成功才算「检测到」，失败但可重试时继续盯下一轮
+              // 自动下单：成功才算「检测到」，失败但可重试时继续盯下一轮。
+              // 累计模式：按「目标件数 - 已买件数」下单，没买够就继续下一轮。
+              const roundAutoOrder = requireFull
+                ? { ...(autoOrder || { enabled: true }), num: orderNumForRound(autoOrder || { enabled: true }, orderedNum) }
+                : autoOrder || { enabled: true };
               const orderResult = await placeAutoOrder(orderAdapter, {
                 goodsId: checkResult.productId,
                 goodsNo: checkResult.productNo,
-                config: autoOrder || { enabled: true },
+                config: roundAutoOrder,
                 skus: monitorSkus,
               });
 
@@ -353,7 +373,11 @@ export const createCancellableMonitor = (
               }
 
               if (orderResult.success) {
-                result.detected = true;
+                orderedNum += orderResult.num || 0;
+                result.orderedNum = orderedNum;
+                result.fullNumReached = requireFull && orderedNum >= targetNum;
+                // 默认模式：下一单即完成；累计模式：买够才算检测到、任务结束
+                result.detected = !requireFull || result.fullNumReached;
                 result.orderSn = orderResult.orderSn;
                 result.orderAmount = orderResult.orderAmount;
                 result.orderExpireAt = orderResult.expireAt;

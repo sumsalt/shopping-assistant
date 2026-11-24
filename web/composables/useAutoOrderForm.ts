@@ -92,6 +92,8 @@ export const useAutoOrderForm = (options: AutoOrderFormOptions) => {
   // 下单参数（价格监控默认 5 件；到货监控沿用 1 件）
   const num = ref(defaultNum)
   const payTool = ref<'1' | '4'>('4')
+  /** 是否买够设定件数才结束任务（默认关闭：下一单成功即结束） */
+  const requireFullNum = ref(false)
 
   // 收货地址
   const addresses = ref<AddressItem[]>([])
@@ -292,6 +294,7 @@ export const useAutoOrderForm = (options: AutoOrderFormOptions) => {
     targetDiscountError.value = ''
     num.value = defaultNum
     payTool.value = '4'
+    requireFullNum.value = false
     addresses.value = []
     addressId.value = ''
     addressError.value = ''
@@ -369,6 +372,7 @@ export const useAutoOrderForm = (options: AutoOrderFormOptions) => {
     // 下单参数
     num,
     payTool,
+    requireFullNum,
     addresses,
     addressId,
     isLoadingAddress,

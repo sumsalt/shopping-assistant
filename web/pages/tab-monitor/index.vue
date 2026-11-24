@@ -217,11 +217,6 @@
                 >
                   无图
                 </span>
-                <!-- 无货商品遮罩：视觉上明显区别于在售商品 -->
-                <span
-                  v-if="item.inStock === false"
-                  class="pointer-events-none absolute inset-0 bg-gray-900/25"
-                />
                 <span
                   class="absolute bottom-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white"
                 >
@@ -241,9 +236,6 @@
                   :title="formatSeenTitle(item)"
                 >
                   {{ formatSeenName(item) }}
-                </p>
-                <p v-if="item.inStock === false" class="mt-0.5 text-[11px] leading-4 text-gray-500">
-                  抓取时无货 · 可能已下架或售罄
                 </p>
                 <StockProductQuickActions
                   show-order
@@ -614,7 +606,7 @@ const openSeenStockMonitor = (item: TabSeenProductItem) => {
 }
 
 /**
- * 一键下单：所有有货规格各 1 件（最多 5 件），建单后到一手 App 付款
+ * 一键下单：按规格库存循环分配（最多 5 件），建单后到一手 App 付款
  *
  * 列表里的库存是抓取时的快照（甚至没有库存字段），不能作为下单依据。
  * 因此先按商品 ID 拉一次详情接口：停售 / 下架 / 全规格无货直接提示，

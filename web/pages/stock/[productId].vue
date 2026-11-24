@@ -451,7 +451,7 @@ const collectionBusy = computed(() => {
   return Boolean(no) && (addingNo.value === no || removingNo.value === no)
 })
 
-// 手动一键下单：所有有货规格各 1 件，合计不超过 5 件
+// 手动一键下单：按规格库存循环分配，合计不超过 5 件
 const toast = useToast()
 const { confirm: confirmDialog } = useConfirmDialog()
 const isOrdering = ref(false)
@@ -625,7 +625,7 @@ const openPriceMonitor = () => {
   showPriceDialog.value = true
 }
 
-// 一键下单：不选规格，所有有货 SKU 各 1 件（最多 5 件），建单后去一手 App 付款
+// 一键下单：不选规格，按规格库存循环分配（最多 5 件），建单后去一手 App 付款
 const handleManualOrder = async () => {
   const result = skuResult.value
   if (!result || isOrdering.value) {

@@ -45,6 +45,8 @@ export interface PriceAutoOrderOptions {
   addressId?: string
   /** 只在这些规格里下单，空表示全部 */
   skus?: string[]
+  /** 是否买够设定件数才结束任务（默认关闭：下一单成功即结束） */
+  requireFullNum?: boolean
 }
 
 /** 创建价格监控的参数 */

@@ -31,6 +31,8 @@ export interface StockMonitorFormValues {
   addressId?: string
   /** 只监控这些规格（skuId）；空表示全部规格 */
   skus?: string[]
+  /** 是否买够设定件数才结束任务（默认关闭） */
+  requireFullNum?: boolean
 }
 
 /** 提交给 useMonitor / 创建接口的配置 */
@@ -43,6 +45,7 @@ export interface StockMonitorPayload {
     num: number
     payTool: '1' | '4'
     addressId?: string
+    requireFullNum?: boolean
   }
 }
 
@@ -73,6 +76,7 @@ export const buildStockMonitorConfig = (
       num: Math.max(1, Math.min(99, Math.floor(values.num) || 1)),
       payTool: values.payTool === '1' ? '1' : '4',
       ...(values.addressId ? { addressId: values.addressId } : {}),
+      ...(values.requireFullNum ? { requireFullNum: true } : {}),
     }
   }
 

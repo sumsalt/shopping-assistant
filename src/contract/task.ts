@@ -154,6 +154,9 @@ export interface TaskSummary {
   /** 最近事件（列表默认 5 条，详情返回全部） */
   events: TaskEvent[]
   order?: OrderBrief | null
+  /** 买够才结束模式下：全部订单与累计件数 */
+  orders?: OrderBrief[] | null
+  orderedNum?: number
   notice?: TaskNotice | null
   lastError?: string
   /** 绑定的请求账号；未选账号（匿名）或无凭证时为 undefined */

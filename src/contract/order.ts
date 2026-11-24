@@ -16,6 +16,8 @@ export interface AutoOrderView {
   targetDiscount?: number
   /** 指定规格（为空表示全部） */
   skus?: string[]
+  /** 是否要求累计买够 num 件才结束任务（默认关闭：下一单成功即结束） */
+  requireFullNum?: boolean
 }
 
 /**
@@ -37,6 +39,8 @@ export interface AutoOrderPolicy {
   targetDiscount?: number
   /** 指定规格（多选） */
   skus?: string[]
+  /** 是否要求累计买够 num 件才结束任务（默认关闭：下一单成功即结束） */
+  requireFullNum?: boolean
 }
 
 /** 订单摘要（下单成功后展示） */

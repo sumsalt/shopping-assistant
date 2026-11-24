@@ -14,13 +14,16 @@ import {
   createAutoOrderTemplate,
   createAutoOrderFailedTemplate,
   MAX_AUTO_ORDER_NUM,
+  orderNumForRound,
+  isFullNumReached,
+  normalizeNum,
   type AutoOrderConfig,
   type CollectionStockResult,
   type MonitorResult,
   type MonitorTask,
   type StockMonitorConfig,
 } from '@core'
-import type { TaskKind, TaskSummary, Tone } from '@core/contract'
+import type { OrderBrief, TaskKind, TaskSummary, Tone } from '@core/contract'
 import { ErrorCode } from '../../utils/response'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
@@ -81,6 +84,8 @@ const readAutoOrder = (
     num: Math.floor(count),
     payTool: raw.payTool === '1' ? '1' : '4',
     ...(raw.addressId ? { addressId: String(raw.addressId) } : {}),
+    // 买够指定件数才结束（默认关闭）
+    ...(raw.requireFullNum ? { requireFullNum: true } : {}),
   }
 }
 
@@ -93,6 +98,7 @@ const toCoreAutoOrder = (state: StockTaskState): AutoOrderConfig | undefined => 
     payTool: policy.payTool ?? '4',
     ...(policy.addressId ? { addressId: policy.addressId } : {}),
     ...(policy.sku ? { sku: policy.sku } : {}),
+    ...(policy.requireFullNum ? { requireFullNum: true } : {}),
   }
 }
 
@@ -239,6 +245,7 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
       ...(toCoreAutoOrder(state) ? { autoOrder: toCoreAutoOrder(state) } : {}),
       initialCheckCount: state.result.checkCount,
       initialErrorCount: state.result.errorCount,
+      initialOrderedNum: state.result.orderedNum,
       taskId: record.id,
     }
 
@@ -296,6 +303,16 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
           value: state.result.errorCount,
           tone: state.result.errorCount > 0 ? 'danger' : 'neutral',
         },
+        ...(policy?.requireFullNum
+          ? [
+              {
+                key: 'ordered',
+                label: '已买件数',
+                value: `${state.result.orderedNum ?? 0}/${policy.num ?? 1}`,
+                tone: 'warning' as Tone,
+              },
+            ]
+          : []),
       ],
       config: {
         interval: state.config.interval,
@@ -309,11 +326,15 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
               num: policy.num ?? 1,
               payTool: policy.payTool ?? '4',
               ...(policy.addressId ? { addressId: policy.addressId } : {}),
+              ...(policy.requireFullNum ? { requireFullNum: true } : {}),
             }
           : { enabled: false },
       },
       events,
       order: state.result.order ?? null,
+      ...(policy?.requireFullNum
+        ? { orders: state.result.orders ?? [], orderedNum: state.result.orderedNum ?? 0 }
+        : {}),
       notice: buildNotice(state),
       ...(state.result.error ? { lastError: state.result.error } : {}),
     } satisfies TaskSummary
@@ -375,8 +396,15 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
   },
 
   restore(record) {
-    // 已经下过单 / 下单结果未知：重启后重跑会再下一单
-    if (record.state.result.order || record.state.result.orderUncertain) {
+    const policy = record.state.config.autoOrder
+    // 买够才结束模式：没买够就续跑接着买；买够了 / 下单结果未知 / 默认模式已下单：判定完成
+    if (policy?.requireFullNum && !record.state.result.orderUncertain) {
+      const reached = (record.state.result.orderedNum ?? 0) >= (policy.num ?? 1)
+      if (reached) {
+        record.status = 'completed'
+        return false
+      }
+    } else if (record.state.result.order || record.state.result.orderUncertain) {
       record.status = 'completed'
       return false
     }
@@ -420,8 +448,11 @@ const applyResult = (
   state.result.orderUncertain = result.orderUncertain
   state.result.orderAttempts = result.orderAttempts
 
-  if (result.detected && result.orderSn) {
-    state.result.order = {
+  // 累计件数（买够才结束模式）：每轮结果都回填，供进度展示与续跑
+  if (result.orderedNum !== undefined) state.result.orderedNum = result.orderedNum
+
+  if (result.orderSn && !state.result.orders?.some(item => item.orderSn === result.orderSn)) {
+    const order: OrderBrief = {
       orderSn: result.orderSn,
       ...(result.orderAmount !== undefined ? { amount: result.orderAmount } : {}),
       ...(result.orderSkuLabel ? { skuLabel: result.orderSkuLabel } : {}),
@@ -430,11 +461,13 @@ const applyResult = (
       ...(result.orderExpireAt !== undefined ? { expireAt: result.orderExpireAt } : {}),
       placedAt: Date.now(),
     }
+    state.result.order = order
+    state.result.orders = [...(state.result.orders ?? []), order]
     pushEvent(
       state,
       makeEvent('order.created', {
         title: '有货已自动下单',
-        detail: `订单 ${result.orderSn}`,
+        detail: `订单 ${result.orderSn}${state.result.orders.length > 1 ? `（第 ${state.result.orders.length} 单）` : ''}`,
         tone: 'success',
         orderSn: result.orderSn,
         ...(result.orderAmount !== undefined ? { amount: result.orderAmount } : {}),
@@ -556,6 +589,9 @@ const runCollectionStockMonitor = (
         })()
       : null
     let orderCooldownUntil = 0
+    const requireFull = Boolean(orderPolicy?.requireFullNum)
+    const targetNum = normalizeNum(orderPolicy?.num)
+    let orderedNum = state.result.orderedNum ?? 0
 
     const handler = async (item: CollectionStockResult) => {
       if (settled || controller.signal.aborted || state.result.detected) return
@@ -593,10 +629,14 @@ const runCollectionStockMonitor = (
           })
           result.emailSent = email.success
         } else if (orderAdapter && orderPolicy && Date.now() >= orderCooldownUntil) {
+          const coreAutoOrder = toCoreAutoOrder(state) || { enabled: true }
+          const roundAutoOrder = requireFull
+            ? { ...coreAutoOrder, num: orderNumForRound(coreAutoOrder, orderedNum) }
+            : coreAutoOrder
           const orderResult = await placeAutoOrder(orderAdapter, {
             goodsId: item.productId,
             goodsNo: item.productNo,
-            config: toCoreAutoOrder(state) || { enabled: true },
+            config: roundAutoOrder,
             skus: [],
           })
           result.orderAttempts = (result.orderAttempts || 0) + 1
@@ -605,7 +645,11 @@ const runCollectionStockMonitor = (
             orderCooldownUntil = Date.now() + orderResult.cooldownMs
           }
           if (orderResult.success) {
-            result.detected = true
+            orderedNum += orderResult.num || 0
+            result.orderedNum = orderedNum
+            result.fullNumReached = requireFull && orderedNum >= targetNum
+            // 默认模式下一单即完成；累计模式买够才检测到
+            result.detected = !requireFull || result.fullNumReached
             result.orderSn = orderResult.orderSn
             result.orderAmount = orderResult.orderAmount
             result.orderExpireAt = orderResult.expireAt
@@ -655,8 +699,8 @@ const runCollectionStockMonitor = (
 
         applyResult(record, state, result, ctx)
         ctx.save()
-        // 命中到货：任务完成，注销订阅并结束
-        finish()
+        // 命中到货且（累计模式下）已买够：任务完成，注销订阅并结束
+        if (result.detected) finish()
       } catch (error) {
         result.error = error instanceof Error ? error.message : String(error)
         applyResult(record, state, result, ctx)

@@ -119,7 +119,7 @@ export const DEFAULT_AUTO_ORDER_PAY_TOOL = '4';
 /** 单次最多购买件数（防止配置错误一下买一堆） */
 export const MAX_AUTO_ORDER_NUM = 99;
 
-/** 手动「一键下单」的件数上限：所有有货规格各 1 件，合计不超过此数 */
+/** 手动「一键下单」的件数上限：按规格循环分配，合计不超过此数 */
 export const MANUAL_ORDER_MAX_NUM = 5;
 
 /**
@@ -178,8 +178,8 @@ const resolvePayTool = (configured: string, available: string[]): string => {
   return available[0];
 };
 
-/** 规范化购买件数 */
-const normalizeNum = (num?: number): number => {
+/** 规范化购买件数（导出供累计件数判断复用） */
+export const normalizeNum = (num?: number): number => {
   const value = Math.floor(Number(num ?? 1));
   if (!Number.isFinite(value) || value < 1) {
     return 1;
@@ -187,34 +187,65 @@ const normalizeNum = (num?: number): number => {
   return Math.min(value, MAX_AUTO_ORDER_NUM);
 };
 
+/**
+ * 本轮应当下单的件数
+ *
+ * - 非累计模式：始终按配置件数买。
+ * - 累计模式（requireFullNum）：只买还差的数量，避免一轮买超导致凑不满或浪费。
+ */
+export const orderNumForRound = (
+  config: AutoOrderConfig,
+  orderedNum: number
+): number => {
+  const target = normalizeNum(config.num);
+  if (!config.requireFullNum) return target;
+  return Math.max(1, target - Math.max(0, Math.floor(orderedNum)));
+};
+
+/** 累计模式下是否已买够设定件数 */
+export const isFullNumReached = (
+  config: AutoOrderConfig,
+  orderedNum: number
+): boolean => Boolean(config.requireFullNum) && orderedNum >= normalizeNum(config.num);
+
 /** 规格文案：蓝色 / L */
 const skuLabelOf = (sku: SkuInfo): string =>
   [sku.color, sku.size].filter(Boolean).join(' / ') || sku.skuId;
 
 /**
- * 按规格顺序分配件数
+ * 按规格循环分配件数（round-robin）
  *
- * 每个有货规格各取 1 件，直到凑满 requestedNum（件数上限）：
- * 自动下单与手动一键下单统一走这一种分配——把有货的规格都铺上，但总量不超过 requestedNum。
+ * 每一轮在所有有货规格上各取 1 件，重复多轮直到凑满 requestedNum 或库存耗尽：
+ * - 库存 [2,1,1]、要 5 件 → 买满全部 4 件（[2,1,1]）
+ * - 库存 [3,3,3]、要 5 件 → [2,2,1]
+ *
+ * 自动下单与手动下单统一走这一套口径，不区分链路。
  */
 const allocateItems = (
   candidates: SkuInfo[],
   requestedNum: number
 ): Array<{ sku: SkuInfo; num: number }> => {
-  const allocation: Array<{ sku: SkuInfo; num: number }> = [];
+  // 每个规格的可售库存（向下取整、负数视为 0）
+  const stock = candidates.map(item => Math.max(0, Math.floor(Number(item.saleStock) || 0)));
+  const take = candidates.map(() => 0);
   let remaining = requestedNum;
 
-  for (const item of candidates) {
-    if (remaining <= 0) break;
-    const available = Math.floor(Number(item.saleStock) || 0);
-    if (available <= 0) continue;
-    // 每个规格最多取 1 件
-    const take = Math.min(1, available, remaining);
-    allocation.push({ sku: item, num: take });
-    remaining -= take;
+  // 循环分配：一轮给每个还有库存的规格各加 1 件，直到凑满或无货可加
+  while (remaining > 0) {
+    let addedThisRound = false;
+    for (let i = 0; i < candidates.length && remaining > 0; i++) {
+      if (stock[i] <= 0) continue;
+      stock[i] -= 1;
+      take[i] += 1;
+      remaining -= 1;
+      addedThisRound = true;
+    }
+    if (!addedThisRound) break;
   }
 
-  return allocation;
+  return candidates
+    .map((sku, i) => ({ sku, num: take[i] }))
+    .filter(item => item.num > 0);
 };
 
 /** 结算明细 → 下单明细（规格文案用本次查到的 SKU 列表补齐） */
