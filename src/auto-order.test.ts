@@ -461,15 +461,27 @@ describe('placeAutoOrder', () => {
     expect(adapter.createOrder).not.toHaveBeenCalled()
   })
 
-  it('指定地址不存在时直接失败', async () => {
+  it('指定地址不存在时回退到列表第一个地址，照常下单', async () => {
     const adapter = createAdapter()
     const result = await placeAutoOrder(adapter, {
       ...params,
       config: { enabled: true, addressId: 'not-exist' },
     })
 
+    expect(result.success).toBe(true)
+    expect(adapter.getAddresses).toHaveBeenCalled()
+    // 回退用了第一个地址（默认地址），而不是报错中断
+    expect(prepareArgs(adapter).address).toEqual(address)
+    expect(adapter.createOrder).toHaveBeenCalled()
+  })
+
+  it('账号完全没有收货地址时仍在 address 阶段失败', async () => {
+    const adapter = createAdapter({ getAddresses: vi.fn().mockResolvedValue([]) })
+    const result = await placeAutoOrder(adapter, params)
+
     expect(result.success).toBe(false)
     expect(result.stage).toBe('address')
+    expect(result.message).toContain('没有收货地址')
     expect(adapter.prepareCheckout).not.toHaveBeenCalled()
   })
 

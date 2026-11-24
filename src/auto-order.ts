@@ -302,20 +302,17 @@ const prepareOrder = async (
   let stage: AutoOrderStage = 'address';
 
   try {
-    // ① 地址：优先用指定地址，否则取第一个（账号默认地址排在最前）
+    // ① 地址：优先用指定地址；指定地址已被删除/改 ID 时回退到第一个，
+    //    避免账号地址变动就让自动下单整个失败。仅当账号完全无地址才报错。
     const addresses = await adapter.getAddresses();
-    const address = config.addressId
+    const address = (config.addressId
       ? addresses.find(item => item.addressId === config.addressId)
-      : addresses[0];
+      : undefined) ?? addresses[0];
 
     if (!address) {
       return {
         ok: false,
-        result: failure(
-          'address',
-          config.addressId ? '指定的收货地址不存在，请重新选择' : '一手账号没有收货地址，请先在 App 中添加',
-          { num: requestedNum }
-        ),
+        result: failure('address', '一手账号没有收货地址，请先在 App 中添加', { num: requestedNum }),
       };
     }
 

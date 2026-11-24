@@ -114,16 +114,14 @@ export const mergeOrders = async (
   // ① 地址
   let address: YishouAddress;
   try {
+    // 指定地址已不存在时回退到第一个，不因账号地址变动而中断合并；
+    // 只有账号完全没有地址才失败。
     const addresses = await adapter.getAddresses();
-    const picked = params.addressId
+    const picked = (params.addressId
       ? addresses.find(item => item.addressId === params.addressId)
-      : addresses[0];
+      : undefined) ?? addresses[0];
     if (!picked) {
-      return fail(
-        'address',
-        params.addressId ? '指定的收货地址不存在' : '一手账号没有收货地址，请先在 App 中添加',
-        []
-      );
+      return fail('address', '一手账号没有收货地址，请先在 App 中添加', []);
     }
     address = picked;
   } catch (error) {
