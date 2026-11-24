@@ -119,6 +119,8 @@ export type {
 export {
   monitorTabList,
   createCancellableTabMonitor,
+  tabDedupeKey,
+  reconcileSeenStock,
   MAX_TAB_FULL_SCAN_PAGE_COUNT,
   MAX_TAB_SEEN_PRODUCTS,
 } from './tab-list-monitor';
@@ -129,6 +131,7 @@ export type {
   TabMonitorProgress,
   TabChangeInfo,
   TabSeenProduct,
+  TabSeenStockUpdate,
   TabProgressCallback,
   TabResultCallback,
 } from './tab-list-monitor';

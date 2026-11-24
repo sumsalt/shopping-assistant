@@ -174,6 +174,50 @@ export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 100;
 export const MAX_TAB_SEEN_PRODUCTS = 5000;
 
 /**
+ * 商品去重键：优先用一手货号 goods_no（productNo），缺失时退回商品 ID。
+ *
+ * 一手商品重新上架会换 goods_id（productId），但 goods_no 不变；若按 productId 去重，
+ * 重新上架的同款会被当成新商品重复记录。用命名空间前缀区分两类键，避免某商品的
+ * productNo 恰好等于另一商品的 productId 时误合并。
+ */
+export const tabDedupeKey = (item: { productId: string; productNo?: string }): string => {
+  const no = String(item.productNo ?? '').trim();
+  return no ? `no:${no}` : `id:${item.productId}`;
+};
+
+/**
+ * 全量抓取后的在售状态对账（纯函数，便于单测）
+ *
+ * Tab/优惠券列表接口只返回有货商品，因此单条数据恒为有货，无法据此判断下架；
+ * 但一次成功的「全量」抓取等价于当前在售商品的完整快照：历史见过、本次全量
+ * 未出现的商品即视为下架/无货，本次重新出现的恢复有货（自愈反复上下架）。
+ *
+ * 注意：调用方必须保证传入的是「全量」结果；只抓第一页时对账会把后续页的
+ * 在售商品误标为无货，所以部分页抓取不得调用本函数。
+ *
+ * @param seenProducts 历史已见商品（会被原地更新 inStock）
+ * @param presentKeys 本次全量商品的去重键集合
+ * @returns 发生状态变化的商品增量更新（未变化的不会产生）
+ */
+export const reconcileSeenStock = (
+  seenProducts: TabSeenProduct[],
+  presentKeys: Set<string>
+): TabSeenStockUpdate[] => {
+  const updates: TabSeenStockUpdate[] = [];
+
+  for (const record of seenProducts) {
+    const inStock = presentKeys.has(tabDedupeKey(record));
+    if (record.inStock === inStock) {
+      continue;
+    }
+    record.inStock = inStock;
+    updates.push({ key: tabDedupeKey(record), inStock });
+  }
+
+  return updates;
+};
+
+/**
  * Tab 新商品提醒信息（累计模式）
  *
  * 任务内按商品 ID 去重累积：同一商品反复上下架只会被记一次，不会重复提醒。
@@ -251,6 +295,15 @@ export interface TabMonitorProgress {
   /** 本轮首次出现的商品（用于落盘到任务的已见集合，含首次发现时间） */
   newlySeenProducts?: TabSeenProduct[];
   /**
+   * 全量抓取后在售状态对账产生的增量更新
+   *
+   * Tab/优惠券列表接口只返回有货商品，无法从单条数据判断下架；
+   * 一次成功的全量抓取等价于「当前在售全量快照」，历史见过但本次全量
+   * 未出现的商品视为无货，重新出现的恢复有货。持久化层按 key 更新
+   * seenProducts 里对应记录的 inStock，前端据此显示无货标记。
+   */
+  stockUpdates?: TabSeenStockUpdate[];
+  /**
    * 是否以本轮结果整体替换已见集合（每日重建基线时为 true）
    *
    * 持久化层收到 true 要先清空旧的 seenProductIds / seenProducts，
@@ -262,6 +315,16 @@ export interface TabMonitorProgress {
 /**
  * 进度回调函数类型
  */
+/**
+ * 全量对账后单条商品的在售状态更新（增量，供上层落盘到 seenProducts）
+ */
+export interface TabSeenStockUpdate {
+  /** 商品去重键（dedupeKey 结果：no:货号 / id:商品ID） */
+  key: string;
+  /** 对账后的有货状态 */
+  inStock: boolean;
+}
+
 export type TabProgressCallback = (progress: TabMonitorProgress) => void;
 
 /**
@@ -494,17 +557,8 @@ export const createCancellableTabMonitor = (
 
     // 任务内已见过的商品（仅累计模式使用）：同一商品反复上下架只记一次，不会重复提醒
     // 续跑时优先用带时间的 initialSeenProducts；老任务只有 ID，按任务启动时间补齐
-    /**
-     * 商品去重键：优先用一手货号 goods_no（productNo），缺失时退回商品 ID。
-     *
-     * 一手商品重新上架会换 goods_id（productId），但 goods_no 不变；若按 productId 去重，
-     * 重新上架的同款会被当成新商品重复记录。用命名空间前缀区分两类键，避免某商品的
-     * productNo 恰好等于另一商品的 productId 时误合并。
-     */
-    const dedupeKey = (item: { productId: string; productNo?: string }): string => {
-      const no = String(item.productNo ?? '').trim();
-      return no ? `no:${no}` : `id:${item.productId}`;
-    };
+    // 复用模块级去重键（全量对账与命中共用同一套口径）
+    const dedupeKey = tabDedupeKey;
 
     const seenProducts: TabSeenProduct[] = [...(config.initialSeenProducts ?? [])];
     // 去重键集合：优先 goods_no，老记录没 productNo 时退回 productId
@@ -594,10 +648,11 @@ export const createCancellableTabMonitor = (
     /** 已运行时长（秒） */
     const getElapsedSeconds = (): number => Math.floor((Date.now() - startTime) / 1000);
 
-    /** 上报进度（newlySeenProducts 用于把本轮新记住的商品落盘到任务上） */
+    /** 上报进度（newlySeenProducts 落盘新商品，stockUpdates 落盘全量对账的在售状态变化） */
     const reportProgress = (
       newlySeenProducts?: TabSeenProduct[],
-      resetSeen = false
+      resetSeen = false,
+      stockUpdates?: TabSeenStockUpdate[]
     ): void => {
       if (!progressCallback) {
         return;
@@ -613,6 +668,7 @@ export const createCancellableTabMonitor = (
         currentTotal: previousList.length,
         seenTotal: mode === 'accumulate' ? seenKeys.size : 0,
         ...(newlySeenProducts && newlySeenProducts.length > 0 ? { newlySeenProducts } : {}),
+        ...(stockUpdates && stockUpdates.length > 0 ? { stockUpdates } : {}),
         ...(resetSeen ? { resetSeen } : {}),
       });
     };
@@ -953,6 +1009,7 @@ export const createCancellableTabMonitor = (
       let changeInfo: TabChangeInfo | undefined;
       let errorStr: string | undefined;
       let newlySeenProducts: TabSeenProduct[] | undefined;
+      let stockUpdates: TabSeenStockUpdate[] | undefined;
 
       try {
         // 每轮先只抓第一页（一次请求）：
@@ -1054,6 +1111,25 @@ export const createCancellableTabMonitor = (
           // 累计模式：只认「从没出现过的商品」，反复上下架的老商品不会重复计入
           const { items: newlySeen, records: newlySeenRecords } = markSeen(currentList);
 
+          // 全量抓取后对账在售状态：列表接口只返回有货商品，单条看恒为有货，
+          // 只有「本次全量 vs 历史已见」才能判定下架。仅在本轮确实翻页抓全时执行，
+          // 否则只抓了第一页，会把后面页的已见商品误标成无货。
+          if (didFullScan) {
+            const presentKeys = new Set(currentList.map(dedupeKey));
+            const updates = reconcileSeenStock(seenProducts, presentKeys);
+            if (updates.length > 0) {
+              stockUpdates = updates;
+              const gone = updates.filter(item => !item.inStock).length;
+              console.log(
+                `[Tab监控] 全量对账在售状态：标记无货 ${gone} 个，恢复有货 ${
+                  updates.length - gone
+                } 个，${
+                  source === 'coupon' ? `优惠券 ID: ${couponId}` : `Tab ID: ${tabId}`
+                }`
+              );
+            }
+          }
+
           if (newlySeen.length > 0) {
             newlySeenProducts = newlySeenRecords;
             pendingNewProducts.push(...newlySeen);
@@ -1150,8 +1226,8 @@ export const createCancellableTabMonitor = (
         }
       }
 
-      // 触发进度回调（同时把本轮新记住的商品 ID 交给上层落盘）
-      reportProgress(newlySeenProducts);
+      // 触发进度回调（新记住的商品 + 全量对账的在售状态变化交给上层落盘）
+      reportProgress(newlySeenProducts, false, stockUpdates);
 
       // 检查是否被取消
       if (signal.aborted) {

@@ -7,6 +7,7 @@
 
 import {
   createCancellableTabMonitor,
+  tabDedupeKey,
   MAX_TAB_SEEN_PRODUCTS,
   type TabMonitorConfig,
   type TabMonitorTask,
@@ -162,6 +163,19 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           }
 
           state.seenProductIds = [...seen]
+          state.seenProducts = products
+        }
+
+        // 全量对账的在售状态增量：按去重键找到已见记录更新 inStock，供前端无货标记。
+        // 与上面的新增/重建分开处理——对账轮次可能没有任何新商品。
+        if (progress.stockUpdates?.length) {
+          const inStockByKey = new Map(progress.stockUpdates.map(item => [item.key, item.inStock]))
+          // 这里用数组副本再整体写回，避免原地改到 state 里被 ctx.save() 前的共享引用
+          const products = (state.seenProducts ?? []).map(item => {
+            const key = tabDedupeKey(item)
+            const next = inStockByKey.get(key)
+            return next === undefined || item.inStock === next ? item : { ...item, inStock: next }
+          })
           state.seenProducts = products
         }
 
