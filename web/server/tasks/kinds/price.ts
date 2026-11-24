@@ -15,6 +15,9 @@ import {
   sendEmail,
   createAutoOrderTemplate,
   createAutoOrderFailedTemplate,
+  comparePrice,
+  shouldNotifyPriceChange,
+  createPriceChangeTemplate,
   type AutoOrderConfig,
   type CollectionStockResult,
   type PriceMonitorConfig,
@@ -712,15 +715,44 @@ const runCollectionPriceMonitor = (
 
       state.checkCount++
       const price = item.price
+      const checkedAt = Date.now()
+
+      // 比价：用上一轮落盘的 shopPrice 作基线（create 时已预取，后续每轮由 applyPriceResult 更新），
+      // 必须在覆盖 state.snapshot 之前取旧价。收藏夹无优惠券字段，只比拿货价。
+      const previousPrice = state.snapshot?.shopPrice
+      const currentSnapshot: PriceSnapshot = {
+        platform: 'yishou',
+        productId: item.productId,
+        productName: item.productName || state.product.productName || item.productId,
+        productNo: state.product.productNo || item.productNo || '',
+        productImage: item.productImage || state.product.productImage || '',
+        productUrl: item.productUrl || '',
+        shopPrice: price,
+        authState: 'logged_in',
+        coupons: [],
+        couponsNew: [],
+        capturedAt: checkedAt,
+        ...(item.inStock !== undefined ? { inStock: item.inStock } : {}),
+        ...(item.message ? { stockMessage: item.message } : {}),
+      }
+      const change =
+        previousPrice !== undefined
+          ? comparePrice(
+              { ...currentSnapshot, shopPrice: previousPrice },
+              currentSnapshot,
+              state.config.minPriceDelta
+            )
+          : null
+      const notifyPrice = Boolean(change && shouldNotifyPriceChange(change, state.config.notifyOn))
 
       // 更新基线快照（用收藏夹的拿货价，无券/折扣）
       state.snapshot = {
         productId: item.productId,
-        productName: item.productName || state.product.productName || item.productId,
+        productName: currentSnapshot.productName,
         ...(state.product.productNo ? { productNo: state.product.productNo } : {}),
         ...(state.product.productImage ? { productImage: state.product.productImage } : {}),
         shopPrice: price,
-        checkedAt: Date.now(),
+        checkedAt,
         ...(item.inStock !== undefined ? { inStock: item.inStock } : {}),
         ...(item.message ? { stockMessage: item.message } : {}),
       }
@@ -735,6 +767,33 @@ const runCollectionPriceMonitor = (
         // 不带就会把刚写进去的 inStock/stockMessage 抹掉，导致卡片不显示有货/无货。
         ...(item.inStock !== undefined ? { inStock: item.inStock } : {}),
         ...(item.message ? { stockMessage: item.message } : {}),
+      }
+      // 命中涨跌通知：回填变化信息与计数（前端事件由 result.changeInfo 生成）
+      if (change && notifyPrice) {
+        result.detected = true
+        result.changeInfo = change
+        state.detectedCount++
+      }
+
+      // 价格变化邮件；下单成功那轮跳过（下单邮件已说明价格与订单），与普通通道一致
+      const sendPriceChangeNotice = async (): Promise<void> => {
+        if (!change || !notifyPrice || result.orderSn) return
+        const direction = change.direction === 'down' ? '降价' : '涨价'
+        const email = await sendEmail({
+          to: record.userEmail,
+          subject: `【${direction} ${Math.abs(change.deltaPercent).toFixed(2)}%】${result.productName}（收藏夹监控）`,
+          html: createPriceChangeTemplate(
+            result.productName,
+            change,
+            item.productImage || state.product.productImage || '',
+            item.productUrl || ''
+          ),
+        })
+        result.emailSent = email.success
+        if (!email.success) {
+          result.error = email.error
+          ctx.log(`收藏夹通道价格变化通知发送失败：${email.error}`, 'warn')
+        }
       }
 
       try {
@@ -802,6 +861,8 @@ const runCollectionPriceMonitor = (
                   }),
                 })
               ).success
+              // 涨价等通知与下单失败相互独立：下单失败邮件不覆盖价格变化通知
+              await sendPriceChangeNotice()
               applyPriceResult(record, state, result, ctx)
               ctx.save()
               return
@@ -809,6 +870,7 @@ const runCollectionPriceMonitor = (
           }
         }
 
+        await sendPriceChangeNotice()
         applyPriceResult(record, state, result, ctx)
         ctx.save()
 
