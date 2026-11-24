@@ -20,6 +20,7 @@ vi.mock('./request-gate', async (importOriginal) => {
   };
 });
 
+import { configureRequestGate, resetRequestGate } from './request-gate';
 import {
   recordOutbound,
   recordFailure,
@@ -60,6 +61,7 @@ afterEach(() => {
   vi.useRealTimers();
   resetAudit();
   resetEnv();
+  resetRequestGate();
 });
 
 describe('request-audit 窗口计数', () => {
@@ -149,6 +151,35 @@ describe('统计性规则', () => {
     const subjects = mocks.sendEmail.mock.calls.map((c) => c[0].subject as string);
     expect(subjects.some((s) => s.includes('流量突刺'))).toBe(true);
     vi.restoreAllMocks();
+  });
+
+  it('闸门间隔变化后重置基线：时段提速不误报突刺', () => {
+    process.env.AUDIT_SPIKE_MIN_SAMPLES = '5';
+    process.env.AUDIT_SPIKE_FACTOR = '4';
+    process.env.AUDIT_FAIL_STORM_LIMIT = '100000'; // 关掉确定性规则干扰
+    process.env.AUDIT_GLOBAL_LIMIT = '100000';
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+
+    // 先建立低基线：过去 9 个窗口每窗口 2 次（模拟夜间 5s 时段的慢速）
+    vi.setSystemTime(Date.now() - 9 * 60_000);
+    for (let w = 0; w < 9; w++) {
+      for (let i = 0; i < 2; i++) recordOutbound(identity('collection.sync'), 'https://x/a');
+      vi.setSystemTime(Date.now() + 60_000);
+    }
+
+    // 闸门间隔变化（模拟夜间 5s → 白天 1s）：应清空 flow 基线并打日志
+    configureRequestGate({ ipIntervalMs: 1_000, uidIntervalMs: 1_000 });
+    expect(logSpy.mock.calls.some((c) => String(c[0]).includes('已重置'))).toBe(true);
+
+    // 切换后当前窗口流量放大到 40（符合新节奏），但基线已清空 → 不应告警
+    for (let i = 0; i < 40; i++) recordOutbound(identity('collection.sync'), 'https://x/a');
+    mocks.sendEmail.mockClear();
+    runAuditSummary();
+    const subjects = mocks.sendEmail.mock.calls.map((c) => c[0].subject as string);
+    expect(subjects.some((s) => s.includes('流量突刺'))).toBe(false);
+
+    vi.restoreAllMocks();
+    resetRequestGate();
   });
 
   it('statAlertEnabled=false：突刺只进观测，不发邮件', () => {

@@ -167,6 +167,35 @@ const normalizeWindows = (raw: unknown): GateWindow[] => {
   return result;
 };
 
+// ==================== 闸门间隔变更通知 ====================
+
+/**
+ * 闸门节奏变化监听。
+ *
+ * 用途：让「事后审计」在闸门间隔变化时重置突刺基线。分时段自动切换（如夜间 5s → 白天 1s）
+ * 或设置页改间隔后，请求速率会按预期跳变；若仍拿切换前的低基线去比，就会把预期提速误报成
+ * 流量突刺。依赖方向保持单向——gate 不 import audit，只发通知，audit 自己订阅。
+ */
+type GateIntervalChangeListener = () => void;
+const gateIntervalListeners = new Set<GateIntervalChangeListener>();
+
+/** 订阅闸门间隔变化，返回取消订阅函数 */
+export const onGateIntervalChange = (listener: GateIntervalChangeListener): (() => void) => {
+  gateIntervalListeners.add(listener);
+  return () => gateIntervalListeners.delete(listener);
+};
+
+/** 通知所有监听者；单个监听异常绝不影响闸门放行 */
+const notifyGateIntervalChange = (): void => {
+  for (const listener of gateIntervalListeners) {
+    try {
+      listener();
+    } catch {
+      // 吞掉监听异常，审计/订阅方的故障不影响限流本身
+    }
+  }
+};
+
 /** 记录上一次解析出的两层间隔，跨时段时据此触发重排 */
 let activeIpMs = options.ipIntervalMs;
 let activeUidMs = options.uidIntervalMs;
@@ -182,6 +211,8 @@ const refreshForTimeWindow = (): void => {
     bucket.intervalMs = bucket.intervalMsFor();
     schedule(bucket);
   }
+  // 间隔变了（时段切换或设置页改间隔）：通知监听方（审计据此重置突刺基线）。
+  notifyGateIntervalChange();
 };
 
 /**

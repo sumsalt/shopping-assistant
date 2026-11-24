@@ -15,7 +15,7 @@
  */
 
 import { getAuditPolicy, type AuditPolicy } from './audit-policy';
-import { getGateStats, type GateIdentity, type GateFlow } from './request-gate';
+import { getGateStats, onGateIntervalChange, type GateIdentity, type GateFlow } from './request-gate';
 import { isGateBypassed } from './rate-policy';
 import { ensureEmailServiceConfigured, sendEmail } from '../email';
 
@@ -97,6 +97,27 @@ const windows = new Map<string, EventWindow>();
 const lastAlertAt = new Map<string, number>();
 let reporterTimer: ReturnType<typeof setInterval> | null = null;
 let observations: AuditEvent[] = [];
+
+/**
+ * 闸门间隔一旦变化（分时段自动切换 / 设置页改间隔），请求速率会按预期跳变，
+ * 切换前的低基线不再可比。清空各 flow 的历史窗口，让突刺基线从零重新积累：
+ * 这样「夜间 5s → 白天 1s」这类预期提速不会被误判成流量突刺。
+ *
+ * 只清 flow 维度——确定性规则（闸门超时 / bypass / 失败风暴）不走基线，无需重置；
+ * 全局窗口同理保留。订阅在模块加载时完成，依赖方向单向 audit → gate。
+ */
+onGateIntervalChange(() => {
+  let cleared = 0;
+  for (const key of [...windows.keys()]) {
+    if (key.startsWith('flow:')) {
+      windows.delete(key);
+      cleared++;
+    }
+  }
+  if (cleared > 0) {
+    console.log(`[请求审计] 闸门间隔变化，已重置 ${cleared} 个 flow 的突刺基线`);
+  }
+});
 
 const getWindow = (key: string, historyMs: number): EventWindow => {
   let w = windows.get(key);
