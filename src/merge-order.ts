@@ -9,10 +9,14 @@
  * 与 placeAutoOrder（自动下单）不同：这里没有加购环节，商品来自订单退回购物车；
  * selected 形态、cart_id 缺省、create 独有参数都由适配器协议层处理，本层不感知。
  *
- * 重要：edit 是写操作，会真实关闭订单，且不可回滚。因此：
- *   - 必须串行、失败即停，绝不并发；
- *   - 一旦某笔 edit 失败，前面的订单已被关闭、商品已回购物车，需如实告诉调用方
- *     （通过 editedSns 字段），由调用方提示用户手动处理残留购物车商品。
+ * 重要：edit 是写操作，会真实关闭订单，且不可回滚，因此必须串行、绝不并发。
+ *
+ * edit 失败的容错（2026-11-25 真机探测确认）：
+ *   一手服务端在 confirm/create 阶段会静默忽略无货商品——rec_ids 里带无货商品、
+ *   selected 混入无货 SKU 都能正常建单，订单只含有货明细。因此单笔 edit 失败
+ *   （订单可能已支付/关闭）不再中断整批：跳过它，用已成功 edit 的商品继续合并。
+ *   仅当一笔都没成功时才真正失败。跳过的订单号通过 skippedSns 回传，提示用户：
+ *   失败订单仍保持原状（待支付/已关闭），可能有商品残留在购物车需手动清理。
  */
 
 import { StockCheckError, StockCheckErrorType } from './types';
@@ -61,6 +65,8 @@ export interface MergeOrderResult {
   goodsCount?: number;
   /** 成功 edit（已关闭、商品已回购物车）的原订单号；失败时用于提示残留 */
   editedSns?: string[];
+  /** edit 失败被跳过的原订单号（订单仍待支付/已关闭，未参与本次合并） */
+  skippedSns?: string[];
   /** 失败阶段 */
   stage?: 'validate' | 'address' | 'edit' | 'checkout' | 'create';
   message?: string;
@@ -80,13 +86,16 @@ const resolvePayTool = (configured: string, available: string[]): string => {
 const fail = (
   stage: NonNullable<MergeOrderResult['stage']>,
   message: string,
-  editedSns: string[]
-): MergeOrderResult => ({ success: false, stage, message, editedSns });
+  editedSns: string[],
+  skippedSns: string[] = []
+): MergeOrderResult => ({ success: false, stage, message, editedSns, skippedSns });
 
 /**
  * 合并多笔待支付订单为一笔新订单
  *
- * 串行执行：逐笔 edit → 汇总 goods_no → 结算 → 建单。edit 失败即停（不可回滚）。
+ * 串行执行：逐笔 edit → 汇总 goods_no → 结算 → 建单。
+ * 单笔 edit 失败会跳过、继续处理其余订单（服务端 confirm/create 会忽略无货商品）；
+ * 只有一笔都没成功时才整体失败。
  */
 export const mergeOrders = async (
   adapter: MergeOrderAdapter,
@@ -121,21 +130,33 @@ export const mergeOrders = async (
     return fail('address', `获取收货地址失败：${messageOf(error)}`, []);
   }
 
-  // ② 逐笔 edit（串行、失败即停；写操作不可回滚）
+  // ② 逐笔 edit（串行、不可回滚）
+  // 单笔失败不再中断：跳过该订单，用已成功 edit 的商品继续合并。
+  // 真机探测证明 confirm/create 会静默忽略无货/缺失商品，剩余订单照常建单。
   const goodsNos: string[] = [];
   const editedSns: string[] = [];
+  const skippedSns: string[] = [];
+  const skipReasons: string[] = [];
   for (const sn of sns) {
     try {
       const nos = await adapter.editPendingOrderGoods(sn);
       goodsNos.push(...nos);
       editedSns.push(sn);
     } catch (error) {
-      return fail(
-        'edit',
-        `订单 ${sn} 重新编辑失败（可能已支付/关闭）：${messageOf(error)}。前面已退回的商品可能需要手动清理购物车。`,
-        editedSns
-      );
+      // 该订单 edit 失败：记录后继续下一笔，不回滚已成功的订单
+      skippedSns.push(sn);
+      skipReasons.push(`${sn}（${messageOf(error)}）`);
     }
+  }
+
+  // 一笔都没成功：没有可合并的商品，如实返回
+  if (editedSns.length === 0) {
+    return fail(
+      'edit',
+      `所选订单全部重新编辑失败（可能已支付/关闭）：${skipReasons.join('、')}。没有可合并的商品。`,
+      editedSns,
+      skippedSns
+    );
   }
   const uniqueNos = Array.from(new Set(goodsNos.map(n => String(n).trim()).filter(Boolean)));
 
@@ -147,7 +168,8 @@ export const mergeOrders = async (
     return fail(
       'checkout',
       `合并结算失败：${messageOf(error)}。已退回购物车的商品需要手动处理。`,
-      editedSns
+      editedSns,
+      skippedSns
     );
   }
 
@@ -164,18 +186,23 @@ export const mergeOrders = async (
         // 回查失败不影响建单结果，忽略
       }
     }
+    const skipNote = skippedSns.length
+      ? `。${skippedSns.length} 笔订单（${skippedSns.join('、')}）编辑失败被跳过，仍保持原状，可能残留在购物车`
+      : '';
     return {
       success: true,
       orderSn: created.orderSn,
       orderAmount: created.orderAmount ?? ready.goodsAmount,
       payTool: created.payTool || payTool,
       ...(expireAt ? { expireAt } : {}),
-      mergedCount: sns.length,
+      mergedCount: editedSns.length,
       goodsCount: uniqueNos.length,
       editedSns,
+      skippedSns,
+      message: `成功合并 ${editedSns.length} 笔${skipNote}`,
     };
   } catch (error) {
-    return fail('create', `合并建单失败：${messageOf(error)}`, editedSns);
+    return fail('create', `合并建单失败：${messageOf(error)}`, editedSns, skippedSns);
   }
 };
 

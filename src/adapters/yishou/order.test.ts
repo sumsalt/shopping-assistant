@@ -196,6 +196,42 @@ describe('YishouAdapter 下单链路（对齐抓包）', () => {
     expect(confirmBody).not.toHaveProperty('is_df')
   })
 
+  it('结算按服务端实际有货明细为准：请求多SKU但confirm只回部分，也照常继续', async () => {
+    // 真机探测（2026-11-25）：一手 confirm 会把无货/超量的 SKU 静默剔除，
+    // stock 只含有货明细、out_stock 为空；建单必须用这份结算认可的明细。
+    const partialConfirm = {
+      ...confirmResp,
+      data: {
+        ...confirmResp.data,
+        stock: [{ sku: '82357192', color: '米色', size: '均码', num: '1',
+          goods_id: '339696422', is_stock_now: '0', ys_instock_num: '1' }],
+        num_total: '1', price_tolal: '37.19',
+      },
+    }
+    mocks.httpPost.mockImplementation((url: string) =>
+      Promise.resolve(url.includes('/order/confirm_order_v4') ? partialConfirm : route(url))
+    )
+    const adapter = new YishouAdapter(config)
+    const ready = await adapter.prepareCheckout({
+      goodsId: '339696422', goodsNo: '1373604156',
+      // 请求两个规格各 2 件，但服务端只会结算一个规格 1 件
+      lines: [{ sku: '82357192', num: 2 }, { sku: '82357193', num: 2 }], address,
+    })
+
+    // 结算明细与件数完全以 confirm 返回的 stock 为准，不按请求量
+    expect(ready.items).toEqual([{ sku: '82357192', num: 1 }])
+    expect(ready.num).toBe(1)
+
+    // 建单 selected 用结算返回的 stock（ys_instock_num 取结算值），不回传被剔除的 SKU
+    mocks.httpPost.mockClear()
+    mocks.httpPost.mockImplementation((url: string) => Promise.resolve(route(url)))
+    await adapter.createOrder(ready.protocol, '1')
+    const selected = JSON.parse(bodyOf(0).selected)
+    expect(selected).toHaveLength(1)
+    expect(selected[0]).toMatchObject({ sku: '82357192', num: '1', group_id: '' })
+    expect(selected.some((s: { sku: string }) => s.sku === '82357193')).toBe(false)
+  })
+
   it('createOrder 严格按 Android create_order_v4 抓包发参数，去掉多余字段', async () => {
     const adapter = new YishouAdapter(config)
     const ready = await adapter.prepareCheckout({

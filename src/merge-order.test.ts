@@ -3,7 +3,7 @@
  *
  * 锁定三条关键行为：
  *   1. 成功链路：逐笔 edit → 汇总 goods_no → 结算 → 建单，回传新订单号
- *   2. edit 失败即停（写操作不可回滚），如实回传已关闭的 editedSns
+ *   2. edit 单笔失败跳过、用剩余订单继续合并（服务端 confirm/create 会忽略缺货商品）
  *   3. 入参校验：少于两笔 / 重复 SN 去重
  */
 
@@ -58,6 +58,7 @@ describe('mergeOrders 合并订单编排', () => {
     expect(result.mergedCount).toBe(2)
     expect(result.goodsCount).toBe(2)
     expect(result.editedSns).toEqual(['A', 'B'])
+    expect(result.skippedSns).toEqual([])
     expect(adapter.editPendingOrderGoods).toHaveBeenCalledTimes(2)
     expect(adapter.prepareMergedCheckout).toHaveBeenCalledWith(
       ['1380503459', '1375202425'],
@@ -66,21 +67,61 @@ describe('mergeOrders 合并订单编排', () => {
     expect(adapter.createMergedOrder).toHaveBeenCalledWith(ready.protocol, '4')
   })
 
-  it('edit 失败即停：回传已关闭的订单号，不进入结算/建单', async () => {
+  it('单笔 edit 失败跳过：用剩余订单继续合并，回传跳过的订单号', async () => {
+    const adapter = makeAdapter({
+      editPendingOrderGoods: vi.fn().mockImplementation(async (sn: string) => {
+        if (sn === 'B') throw new Error('订单已关闭')
+        return sn === 'A' ? ['1380503459'] : ['1375202425']
+      }),
+    })
+    const result = await mergeOrders(adapter, { orderSns: ['A', 'B', 'C'] })
+
+    expect(result.success).toBe(true)
+    expect(result.orderSn).toBe('12642716187445')
+    // 只有成功 edit 的 A、C 参与合并，B 被跳过
+    expect(result.editedSns).toEqual(['A', 'C'])
+    expect(result.skippedSns).toEqual(['B'])
+    expect(result.mergedCount).toBe(2)
+    expect(result.message).toContain('B')
+    expect(result.message).toContain('跳过')
+    // 三笔都尝试过 edit，但只用成功的商品结算
+    expect(adapter.editPendingOrderGoods).toHaveBeenCalledTimes(3)
+    expect(adapter.prepareMergedCheckout).toHaveBeenCalledWith(
+      ['1380503459', '1375202425'],
+      address
+    )
+    expect(adapter.createMergedOrder).toHaveBeenCalled()
+  })
+
+  it('全部 edit 失败：整体失败，不进入结算/建单', async () => {
+    const adapter = makeAdapter({
+      editPendingOrderGoods: vi.fn().mockRejectedValue(new Error('订单已关闭')),
+    })
+    const result = await mergeOrders(adapter, { orderSns: ['A', 'B'] })
+
+    expect(result.success).toBe(false)
+    expect(result.stage).toBe('edit')
+    expect(result.editedSns).toEqual([])
+    expect(result.skippedSns).toEqual(['A', 'B'])
+    expect(result.message).toContain('全部')
+    expect(adapter.prepareMergedCheckout).not.toHaveBeenCalled()
+    expect(adapter.createMergedOrder).not.toHaveBeenCalled()
+  })
+
+  it('只剩一笔 edit 成功也允许合并（跳过另一笔）', async () => {
     const adapter = makeAdapter({
       editPendingOrderGoods: vi.fn().mockImplementation(async (sn: string) => {
         if (sn === 'B') throw new Error('订单已关闭')
         return ['1380503459']
       }),
     })
-    const result = await mergeOrders(adapter, { orderSns: ['A', 'B', 'C'] })
+    const result = await mergeOrders(adapter, { orderSns: ['A', 'B'] })
 
-    expect(result.success).toBe(false)
-    expect(result.stage).toBe('edit')
+    expect(result.success).toBe(true)
     expect(result.editedSns).toEqual(['A'])
-    expect(result.message).toContain('B')
-    expect(adapter.prepareMergedCheckout).not.toHaveBeenCalled()
-    expect(adapter.createMergedOrder).not.toHaveBeenCalled()
+    expect(result.skippedSns).toEqual(['B'])
+    expect(result.mergedCount).toBe(1)
+    expect(adapter.prepareMergedCheckout).toHaveBeenCalledWith(['1380503459'], address)
   })
 
   it('结算失败：如实返回阶段，已关闭订单号保留', async () => {

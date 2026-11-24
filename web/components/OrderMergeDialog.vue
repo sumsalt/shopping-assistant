@@ -111,6 +111,7 @@ const submit = async () => {
         orderSn?: string
         message?: string
         editedSns?: string[]
+        skippedSns?: string[]
       }
       error?: { message?: string }
     }>('/api/order/merge', {
@@ -123,7 +124,17 @@ const submit = async () => {
 
     const payload = response.data
     if (response.success && payload?.success && payload.orderSn) {
-      toast.success(`合并成功，新订单 ${payload.orderSn}，请到一手 App 付款`)
+      const skipped = payload.skippedSns ?? []
+      const base = `合并成功，新订单 ${payload.orderSn}，请到一手 App 付款`
+      if (skipped.length > 0) {
+        // 有订单 edit 失败被跳过：仍保持原状（待支付/已关闭），提醒用户
+        toast.warning(
+          `${base}。${skipped.length} 笔订单（${skipped.join('、')}）编辑失败被跳过，仍待支付，可能残留在购物车`,
+          { duration: 8000 }
+        )
+      } else {
+        toast.success(base)
+      }
       emit('merged', payload.orderSn)
       emit('update:open', false)
       return

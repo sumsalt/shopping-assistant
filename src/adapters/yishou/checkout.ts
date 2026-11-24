@@ -15,6 +15,13 @@
  * 这些协议细节全部收敛在本文件的纯函数里，order-api.ts 只负责「发请求 + 调用构造器」，
  * auto-order.ts（编排层）完全不接触 selected / express，只表达「买哪些规格、几件」。
  *
+ * 【部分缺货的容错（2026-11-25 真机探测）】
+ * 一手服务端在加购层就会处理缺货：请求的 num 超过库存会 clamp 到 sale_stock，
+ * 无货 SKU 会被静默丢弃；confirm 返回的 stock 只含有货明细、out_stock 恒为空。
+ * 因此本链路不需要自己剔除缺货 SKU——把 allocation（已过滤 sale_stock=0）原样加购，
+ * 结算/建单一律以 confirm 的 stock 为准（buildOrderCreateSelected 的输入）。
+ * 唯一会中断的是整单商品全无货：加购返回「商品已售罄」或购物车明细为空。
+ *
  * 【对齐抓包的接口取舍】
  * 必要：add_cart_goods_info → add_goods_to_cart → get_carts_by_supply
  *       → confirm_order_v4 → create_order_v4
