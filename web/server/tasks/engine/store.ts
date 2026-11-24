@@ -107,6 +107,7 @@ export const saveTask = (row: StoredTaskRow): void => {
         user_id = excluded.user_id,
         user_email = excluded.user_email,
         status = excluded.status,
+        created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         version = excluded.version,
         payload = excluded.payload,
