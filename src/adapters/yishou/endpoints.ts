@@ -45,6 +45,15 @@ export const CART_ACTIVITIES = `${BASE}/cart/activities`;
 export const TAB_GOODS_LIST = `${BASE}/template/getNewTemplateH5Tab`;
 
 /**
+ * 优惠券商品列表（App 通道）
+ *
+ * 抓包：POST /coupon/getGoodsList，入参 coupon_id + 分页；
+ * 登录态返回真实 shop_price，匿名态返回完整商品列表但价格降级为 "??.??"。
+ * 商品字段与 Tab 接口同源，复用 mapTabItemToResult。
+ */
+export const COUPON_GOODS_LIST = `${BASE}/coupon/getGoodsList`;
+
+/**
  * 关键词搜索商品列表（抓包来自 iOS App，路径首字母大写）
  *
  * 带 uid/token 时返回真实 shop_price（拿货价）；不带登录信息也能返回

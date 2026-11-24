@@ -116,6 +116,8 @@ export interface TabSeenItem {
   supplyId?: string
   shopName?: string
   marketName?: string
+  /** 抓取时的有货状态；老记录没有该字段，按未知处理 */
+  inStock?: boolean
   /** ISO 字符串 */
   firstSeenAt: string
 }
@@ -124,6 +126,10 @@ export interface TabSeenItem {
 export interface TabTaskState {
   tab: TabRef
   config: {
+    /** 监控来源，老任务缺省视为 tab */
+    source?: 'tab' | 'coupon'
+    /** 优惠券 ID（source=coupon 时必填） */
+    couponId?: string
     mode: 'accumulate' | 'diff'
     interval: number
     duration: number

@@ -94,4 +94,14 @@ describe('请求 flow 归属', () => {
     expect(flowOf(0)).toBe('monitor.tab')
     expect(flowOf(0)).not.toBe('manual')
   })
+
+  it('getCouponGoodsList：优惠券监控显式走 monitor.tab，绝不落到 bypass 的 manual', async () => {
+    mocks.httpPost.mockResolvedValue({ code: '200', msg: 'success', data: { goods: [] } })
+    const adapter = new YishouAdapter(config)
+
+    await adapter.getCouponGoodsList('281914', 1, 40)
+
+    expect(flowOf(0)).toBe('monitor.tab')
+    expect(flowOf(0)).not.toBe('manual')
+  })
 })

@@ -187,6 +187,14 @@
               >
                 {{ seenDiscount(item) }}
               </span>
+              <span
+                v-if="item.inStock === false"
+                class="absolute z-10 rounded-md bg-gray-700/90 px-1.5 py-0.5 text-[11px] font-semibold text-white shadow-sm backdrop-blur-sm"
+                :class="seenDiscount(item) ? 'right-1.5 top-8' : 'right-1.5 top-1.5'"
+                title="抓取时该商品无货（缺货 / 停售 / 下架）"
+              >
+                无货
+              </span>
               <a
                 :href="seenDetailPath(item) || undefined"
                 :target="seenDetailPath(item) ? '_blank' : undefined"
@@ -209,10 +217,15 @@
                 >
                   无图
                 </span>
+                <!-- 无货商品遮罩：视觉上明显区别于在售商品 -->
+                <span
+                  v-if="item.inStock === false"
+                  class="pointer-events-none absolute inset-0 bg-gray-900/25"
+                />
                 <span
                   class="absolute bottom-1.5 left-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[11px] font-medium text-white"
                 >
-                  ¥{{ formatSeenPrice(item.price) }}
+                  {{ item.price > 0 ? `¥${formatSeenPrice(item.price)}` : '登录可见' }}
                 </span>
                 <span
                   class="absolute bottom-1.5 right-1.5 rounded bg-black/55 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-white"
@@ -228,6 +241,9 @@
                   :title="formatSeenTitle(item)"
                 >
                   {{ formatSeenName(item) }}
+                </p>
+                <p v-if="item.inStock === false" class="mt-0.5 text-[11px] leading-4 text-gray-500">
+                  抓取时无货 · 可能已下架或售罄
                 </p>
                 <StockProductQuickActions
                   show-order

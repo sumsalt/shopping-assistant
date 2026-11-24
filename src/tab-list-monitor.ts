@@ -35,6 +35,14 @@ export interface TabMonitorConfig {
   duration?: number;
   /** 平台认证配置 */
   adapterConfig?: AdapterConfig;
+  /**
+   * 监控来源：
+   * - tab（默认）：H5 Tab 商品列表接口
+   * - coupon：App 优惠券商品列表接口（按 couponId 拉取）
+   */
+  source?: 'tab' | 'coupon';
+  /** 优惠券 ID（source === 'coupon' 时必填） */
+  couponId?: string;
   /** Tab ID */
   tabId: string;
   /** 页码，默认为1 */
@@ -124,6 +132,13 @@ export interface TabSeenProduct {
   shopName?: string;
   /** 市场名称（辅助识别店铺） */
   marketName?: string;
+  /**
+   * 抓取时的有货状态（一手 is_stockout / is_on_sale / goods_status 判定）
+   *
+   * 老记录没有该字段，按「未知」展示，不做补查——列表接口本身带这些字段，
+   * 后续新抓的条目自然就有。
+   */
+  inStock?: boolean;
   /**
    * 抓取时的收藏状态（一手 collect_id 原样）
    *
@@ -415,6 +430,8 @@ export const createCancellableTabMonitor = (
       interval = 60,
       duration = 7 * 24 * 60 * 60,
       adapterConfig = {},
+      source = 'tab',
+      couponId,
       tabId,
       page = 1,
       pageSize = 20,
@@ -432,6 +449,11 @@ export const createCancellableTabMonitor = (
     // 校验参数
     if (!tabId) {
       throw new Error('Tab ID 不能为空');
+    }
+
+    // 优惠券来源必须带券 ID；tabId 在 coupon 模式下由调用方填成券 ID 作标识，仍不能空
+    if (source === 'coupon' && !couponId) {
+      throw new Error('优惠券 ID 不能为空');
     }
 
     if (!task.recipient) {
@@ -524,6 +546,8 @@ export const createCancellableTabMonitor = (
           ...(item.supplyId ? { supplyId: item.supplyId } : {}),
           ...(item.brandName ? { shopName: item.brandName } : {}),
           ...(item.marketName ? { marketName: item.marketName } : {}),
+          // 有货状态随抓取快照一起落盘：历史记录没有就是未知，不做回填
+          ...(item.inStock !== undefined ? { inStock: item.inStock } : {}),
           // 收藏状态随抓取快照一起落盘：历史记录没有就是未知，不做回填
           ...(item.collectId ? { collectId: String(item.collectId) } : {}),
           firstSeenAt: now,
@@ -661,14 +685,12 @@ export const createCancellableTabMonitor = (
 
       for (let offset = 0; offset < pages; offset++) {
         const currentPage = startPage + offset;
-        const result: CollectionStockCheckResult = await adapter.getTabGoodsList(
-          tabId,
-          currentPage,
-          pageSize,
-          sort,
-          minPrice,
-          maxPrice
-        );
+        // 按来源选接口：coupon 走 App 优惠券列表，tab 走原 H5 Tab 列表。
+        // 两者都返回 CollectionStockCheckResult，后续去重 / 黑名单 / 比对逻辑完全复用。
+        const result: CollectionStockCheckResult =
+          source === 'coupon'
+            ? await adapter.getCouponGoodsList(couponId!, currentPage, pageSize, sort)
+            : await adapter.getTabGoodsList(tabId, currentPage, pageSize, sort, minPrice, maxPrice);
         pagesFetched++;
 
         const items = [...result.inStockItems, ...result.outOfStockItems];
@@ -688,7 +710,9 @@ export const createCancellableTabMonitor = (
         // 全量抓取页数多，每 10 页打一条进度，避免日志刷屏
         if (pages > 1 && pagesFetched % 10 === 0) {
           console.log(
-            `[Tab监控] 全量翻页中：已抓 ${pagesFetched} 页 / ${merged.length} 个商品，Tab ID: ${tabId}`
+            `[Tab监控] 全量翻页中：已抓 ${pagesFetched} 页 / ${merged.length} 个商品，${
+              source === 'coupon' ? `优惠券 ID: ${couponId}` : `Tab ID: ${tabId}`
+            }`
           );
         }
       }
@@ -702,7 +726,9 @@ export const createCancellableTabMonitor = (
 
       if (list.length !== merged.length) {
         console.log(
-          `[Tab监控] 已过滤 ${merged.length - list.length} 个黑名单店铺商品，Tab ID: ${tabId}`
+          `[Tab监控] 已过滤 ${merged.length - list.length} 个黑名单店铺商品，${
+            source === 'coupon' ? `优惠券 ID: ${couponId}` : `Tab ID: ${tabId}`
+          }`
         );
       }
 

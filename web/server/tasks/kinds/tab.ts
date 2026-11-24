@@ -50,15 +50,29 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   },
 
   create({ body, user }) {
-    if (!body?.tabId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, 'Tab ID 不能为空')
+    const source: 'tab' | 'coupon' = body?.config?.source === 'coupon' ? 'coupon' : 'tab'
+    const couponId =
+      source === 'coupon' ? String(body?.config?.couponId ?? body?.couponId ?? '').trim() : ''
+
+    if (source === 'coupon') {
+      if (!couponId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '优惠券 ID 不能为空')
+    } else if (!body?.tabId) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, 'Tab ID 不能为空')
+    }
     if (!body?.tabName) throw new TaskApiError(ErrorCode.INVALID_PARAMS, 'Tab 名称不能为空')
 
     void user
 
     return {
       state: {
-        tab: { id: String(body.tabId), name: String(body.tabName) },
+        // coupon 模式下 tab.id 复用券 ID 作标识，保留 tab.name 作为显示名
+        tab: {
+          id: source === 'coupon' ? couponId : String(body.tabId),
+          name: String(body.tabName),
+        },
         config: {
+          source,
+          ...(source === 'coupon' ? { couponId } : {}),
           mode: body?.config?.mode === 'diff' ? 'diff' : 'accumulate',
           interval: num(body?.config?.interval, 60),
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
@@ -208,9 +222,15 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         type: 'tab',
         id: state.tab.id,
         name: state.tab.name,
-        subtitle: `Tab ID：${state.tab.id}`,
+        subtitle:
+          state.config.source === 'coupon'
+            ? `优惠券 ID：${state.config.couponId ?? state.tab.id}`
+            : `Tab ID：${state.tab.id}`,
       },
       badges: [
+        ...(state.config.source === 'coupon'
+          ? [{ text: '优惠券', tone: 'warning' as Tone }]
+          : []),
         {
           text: state.config.mode === 'diff' ? '逐轮对比' : '累计新商品',
           tone: state.config.mode === 'diff' ? 'info' : 'success',
@@ -226,6 +246,9 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         interval: state.config.interval,
         duration: state.config.duration,
         mode: state.config.mode,
+        ...(state.config.source === 'coupon' && state.config.couponId
+          ? { couponId: state.config.couponId }
+          : {}),
       },
       events,
       order: null,

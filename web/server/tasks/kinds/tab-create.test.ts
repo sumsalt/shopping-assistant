@@ -1,0 +1,53 @@
+/**
+ * tab.create：Tab / 优惠券两种来源的入参校验与 state 落盘
+ */
+import { describe, expect, it } from 'vitest'
+import { tabDefinition } from './tab'
+import { TaskApiError } from '../engine/types'
+import type { TabTaskState } from './state'
+
+const user = { username: 'u1', email: 'a@b.c' } as const
+
+const create = (body: Record<string, unknown>) =>
+  tabDefinition.create({ body, user, accountId: '' })
+
+/** create 返回可能是 Promise，测试里统一 await 并取 state */
+const createdState = async (body: Record<string, unknown>): Promise<TabTaskState> => {
+  const result = await create(body)
+  return result.state as TabTaskState
+}
+
+describe('tabDefinition.create 来源校验', () => {
+  it('tab 模式：tabId 必填，落盘 tab 标识', async () => {
+    const state = await createdState({ tabId: '146453', tabName: '女装', config: { mode: 'accumulate' } })
+    expect(state.tab).toEqual({ id: '146453', name: '女装' })
+    expect(state.config.source).toBe('tab')
+    expect(state.config.couponId).toBeUndefined()
+  })
+
+  it('tab 模式缺 tabId 抛错', () => {
+    expect(() => create({ tabName: '女装', config: {} })).toThrow(TaskApiError)
+  })
+
+  it('coupon 模式：couponId 必填，tab.id 复用券 ID', async () => {
+    const state = await createdState({
+      tabId: '281914',
+      tabName: '夏季券',
+      config: { source: 'coupon', couponId: '281914', sort: 0 },
+    })
+    expect(state.config.source).toBe('coupon')
+    expect(state.config.couponId).toBe('281914')
+    expect(state.tab.id).toBe('281914')
+    expect(state.tab.name).toBe('夏季券')
+  })
+
+  it('coupon 模式缺 couponId 抛错', () => {
+    expect(() => create({ tabName: '夏季券', config: { source: 'coupon' } })).toThrow(TaskApiError)
+  })
+
+  it('coupon 模式：couponId 可从 body 顶层读取（兼容前端直传）', async () => {
+    const state = await createdState({ tabName: '夏季券', couponId: '281914', config: { source: 'coupon' } })
+    expect(state.config.couponId).toBe('281914')
+    expect(state.tab.id).toBe('281914')
+  })
+})

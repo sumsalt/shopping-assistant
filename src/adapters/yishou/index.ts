@@ -263,6 +263,36 @@ export class YishouAdapter extends BaseAdapter {
   }
 
   /**
+   * 优惠券商品列表（App 通道，抓包 POST /coupon/getGoodsList）
+   *
+   * - 登录态返回真实 shop_price；匿名态返回完整列表但价格降级为 "??.??"，
+   *   因此这里不调 requireAuth，未配置账号的用户也能监控上新。
+   * - 响应数组是 data.goods（与 Tab 的 data.list 不同），字段同源，复用 mapTabItemToResult。
+   * - 分页参数按抓包带全（page / pageindex / pageSize / pagesize / psize），
+   *   服务端以哪个为准取决于版本，全部同值最稳。
+   * - 走 monitor.tab 闸门限流，不能落 manual（bypass）。
+   */
+  async getCouponGoodsList(
+    couponId: string,
+    page: number = 1,
+    pageSize: number = 40,
+    sort: number = 0
+  ): Promise<CollectionStockCheckResult> {
+    return this.client
+      .post<{ goods: YishouTabGoodsData[] }>(EP.COUPON_GOODS_LIST, {
+        coupon_id: couponId,
+        sort: `${sort}`,
+        page: `${page}`,
+        pageindex: `${page}`,
+        pageSize: `${pageSize}`,
+        pagesize: `${pageSize}`,
+        psize: `${pageSize}`,
+      }, 'monitor.tab')
+      .then(data => splitByStock((data?.goods || []).map(mapTabItemToResult)))
+      .catch(withErrorContext('获取优惠券商品列表失败'));
+  }
+
+  /**
    * 关键词搜索商品列表
    *
    * 登录态由 AdapterConfig 决定：带 uid/token 时 shop_price 是拿货价；匿名

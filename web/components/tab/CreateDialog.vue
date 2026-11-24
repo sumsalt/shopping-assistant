@@ -2,8 +2,32 @@
   <UiDialog :open="open" title="新增 Tab 监控" size="lg" @update:open="emit('update:open', $event)">
     <form id="tabMonitorForm" @submit.prevent="handleSubmit">
       <div class="space-y-5">
-        <!-- Tab 选择（快速选择） -->
+        <!-- 监控来源：Tab 商品 / 优惠券 -->
         <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">监控类型</label>
+          <div class="grid grid-cols-2 gap-3">
+            <label
+              v-for="option in SOURCES"
+              :key="option.value"
+              class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors"
+              :class="form.source === option.value ? 'border-blue-500 bg-blue-50/60' : 'border-gray-200 hover:border-gray-300'"
+            >
+              <input
+                v-model="form.source"
+                type="radio"
+                :value="option.value"
+                class="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500"
+              />
+              <span>
+                <span class="block text-sm font-medium text-gray-900">{{ option.label }}</span>
+                <span class="block mt-1 text-xs text-gray-500 leading-relaxed">{{ option.desc }}</span>
+              </span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Tab 选择（快速选择，仅 Tab 类型） -->
+        <div v-if="form.source === 'tab'">
           <label class="block text-sm font-medium text-gray-700 mb-1.5">快速选择</label>
           <UiSelect
             v-model="selectedTabOption"
@@ -13,32 +37,40 @@
           />
         </div>
 
-        <!-- Tab ID 和 Tab 名称 -->
+        <!-- ID 和名称 -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1.5">
-              Tab ID <span class="text-red-500">*</span>
+              {{ form.source === 'coupon' ? '优惠券 ID' : 'Tab ID' }} <span class="text-red-500">*</span>
             </label>
             <input
               v-model="form.tabId"
               type="text"
-              placeholder="请输入 Tab ID"
+              :placeholder="form.source === 'coupon' ? '例如：281914' : '请输入 Tab ID'"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
               required
             />
           </div>
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1.5">
-              Tab 名称 <span class="text-red-500">*</span>
+              {{ form.source === 'coupon' ? '优惠券名称' : 'Tab 名称' }} <span class="text-red-500">*</span>
             </label>
             <input
               v-model="form.tabName"
               type="text"
-              placeholder="例如：羽绒服专区"
+              :placeholder="form.source === 'coupon' ? '例如：夏季上新券' : '例如：羽绒服专区'"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
               required
             />
           </div>
+        </div>
+
+        <!-- 优惠券匿名提示 -->
+        <div
+          v-if="form.source === 'coupon'"
+          class="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-relaxed text-amber-800"
+        >
+          未配置账户时也能监控优惠券上新（商品名 / 图片 / 店铺正常），但价格显示为「登录可见」、部分券商品不可见；配置账户后可获取真实拿货价。
         </div>
 
         <!-- 检测间隔、监控时长 -->
@@ -171,6 +203,19 @@ const TAB_OPTIONS = [
   { id: '91613', name: '周三秒杀' },
 ]
 
+const SOURCES = [
+  {
+    value: 'tab' as const,
+    label: 'Tab 商品',
+    desc: '监控 H5 Tab 页面的商品列表上新。',
+  },
+  {
+    value: 'coupon' as const,
+    label: '优惠券',
+    desc: '监控某张优惠券下的商品上新（App 券列表）。',
+  },
+]
+
 const MODES = [
   {
     value: 'accumulate' as const,
@@ -185,6 +230,7 @@ const MODES = [
 ]
 
 const defaultForm = () => ({
+  source: 'tab' as 'tab' | 'coupon',
   tabId: '',
   tabName: '',
   interval: 60,
@@ -222,13 +268,31 @@ const handleSelectTabFromDropdown = () => {
 const handleSubmit = async () => {
   if (!form.value.tabId.trim() || !form.value.tabName.trim()) return
 
-  const taskId = await createTabMonitorTask({ ...form.value })
+  const isCoupon = form.value.source === 'coupon'
+  const taskId = await createTabMonitorTask({
+    ...form.value,
+    // coupon 模式下 tabId 即券 ID，同时透传 couponId；排序按抓包默认 0
+    ...(isCoupon
+      ? { couponId: form.value.tabId.trim(), sort: 0 }
+      : {}),
+  })
   if (!taskId) return
 
   form.value = defaultForm()
   selectedTabOption.value = ''
   emit('created')
 }
+
+// 切换监控类型时清空 ID/名称与快捷选择，避免 Tab 与券参数互相残留
+watch(
+  () => form.value.source,
+  () => {
+    form.value.tabId = ''
+    form.value.tabName = ''
+    form.value.sort = form.value.source === 'coupon' ? 0 : 1
+    selectedTabOption.value = ''
+  }
+)
 
 // 每次打开都回到干净状态，避免上次的残留参数
 watch(

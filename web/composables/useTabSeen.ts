@@ -23,6 +23,8 @@ export interface TabSeenProductItem {
   marketName?: string
   /** 抓取时的收藏状态：'0' 未收藏、非 0 已收藏、undefined 未知（老记录） */
   collectId?: string
+  /** 抓取时的有货状态；false 无货、true 有货、undefined 未知（老记录，不显示标记） */
+  inStock?: boolean
   firstSeenAt: string
 }
 

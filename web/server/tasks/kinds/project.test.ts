@@ -145,6 +145,36 @@ describe('任务视图投影', () => {
     expect(summary.stats.find(s => s.key === 'seen')?.value).toBe(1)
   })
 
+  it('tab：优惠券来源显示「优惠券」徽标与券 ID 副标题', () => {
+    const state: TabTaskState = {
+      tab: { id: '281914', name: '夏季券' },
+      config: {
+        source: 'coupon',
+        couponId: '281914',
+        mode: 'accumulate',
+        interval: 60,
+        duration: 3600,
+      },
+      checkCount: 3,
+      detectedCount: 1,
+      currentTotal: 40,
+      seenProducts: [
+        {
+          productId: 'a',
+          productName: 'A',
+          price: 0,
+          inStock: false,
+          firstSeenAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+      events: [],
+    }
+    const summary = tabDefinition.project(base({ kind: 'tab', state }))
+    expect(summary.target.subtitle).toContain('优惠券 ID：281914')
+    expect(summary.badges.some(b => b.text === '优惠券')).toBe(true)
+    expect((summary.config as { couponId?: string }).couponId).toBe('281914')
+  })
+
   it('tab：拉黑店铺后统计数与「累计商品」口径一致', () => {
     blacklist.ids = ['s1']
     const seen = (productId: string, supplyId?: string) => ({

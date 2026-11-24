@@ -18,6 +18,10 @@ interface TabMonitorConfig {
   minChangeCount?: number
   /** 监控模式：accumulate 累计新商品 / diff 逐轮对比 */
   mode?: 'accumulate' | 'diff'
+  /** 监控来源：tab（默认）/ coupon 优惠券 */
+  source?: 'tab' | 'coupon'
+  /** 优惠券 ID（source=coupon 时必填） */
+  couponId?: string
 }
 
 // 创建任务响应类型
@@ -67,6 +71,8 @@ export const useTabMonitor = () => {
       return null
     }
 
+    const isCoupon = config.source === 'coupon'
+
     // 构建监控配置
     const monitorConfig: TabMonitorConfig = {
       tabId: config.tabId,
@@ -74,12 +80,14 @@ export const useTabMonitor = () => {
       interval: config.interval || 60, // 默认 1 分钟
       duration: config.duration || 7 * 24 * 60 * 60, // 默认 7 天
       page: config.page || 1,
-      pageSize: config.pageSize || 20,
-      sort: config.sort || 1,
+      // 优惠券接口抓包每页 40 条，默认按 40；Tab 维持 20
+      pageSize: config.pageSize || (isCoupon ? 40 : 20),
+      sort: config.sort ?? (isCoupon ? 0 : 1),
       minPrice: config.minPrice || 0,
       maxPrice: config.maxPrice || 0,
       minChangeCount: config.minChangeCount || 2,
       mode: config.mode ?? 'accumulate',
+      ...(isCoupon ? { source: 'coupon' as const, couponId: config.couponId ?? config.tabId } : {}),
     }
 
     const data = await submit<CreateTabTaskResponse>(
