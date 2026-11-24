@@ -10,12 +10,14 @@
         <UiButton
           v-if="waitPayCount >= 2"
           variant="outline"
+          size="sm"
           :disabled="isLoading || selectedSns.length < 2"
           @click="openMerge"
         >
           合并订单<span v-if="selectedSns.length >= 2">（{{ selectedSns.length }}）</span>
         </UiButton>
         <UiButton
+          size="sm"
           :loading="isLoading"
           :disabled="isLoading"
           @click="refresh"
@@ -122,7 +124,7 @@
           >
             <input
               type="checkbox"
-              class="w-4 h-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+              class="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
               :checked="selectedSns.includes(order.orderSn)"
               :disabled="mergeOpen"
               @change="toggleSelect(order.orderSn, ($event.target as HTMLInputElement).checked)"

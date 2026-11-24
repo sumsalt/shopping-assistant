@@ -122,8 +122,8 @@
         <TaskEventList :events="task.events" />
       </div>
 
-      <!-- 操作 -->
-      <div class="flex items-center gap-2 pt-4 mt-4 border-t border-gray-100">
+      <!-- 操作：按钮多时（如 Tab 监控的「累计商品」）自动换行，避免溢出卡片 -->
+      <div class="flex flex-wrap items-center gap-2 pt-4 mt-4 border-t border-gray-100 [&>*]:shrink-0">
         <UiButton
           v-if="task.status === 'running'"
           variant="outline"
