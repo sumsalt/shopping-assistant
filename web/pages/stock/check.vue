@@ -81,8 +81,7 @@
           v-for="item in keywordResults.items"
           :key="item.productNo || item.productId"
           :href="keywordDetailHref(item)"
-          target="_blank"
-          rel="noopener noreferrer"
+          @click="onKeywordDetailClick($event, item)"
           class="block bg-white rounded-lg border border-gray-200 p-2 cursor-pointer hover:shadow-md hover:border-blue-300 transition-all"
         >
           <div class="aspect-square bg-gray-100 rounded overflow-hidden">
@@ -208,7 +207,7 @@
         <li>输入单个纯数字商品 ID / 货号按原有方式查库存；一次只能查询一个</li>
         <li>输入含文字的关键词会搜索商品列表，点击商品进详情页查看实时库存与价格</li>
         <li>两种查询都按当前账号原样发起，不强制要求登录态；账号没有登录态时也能查，价格可能显示为「游客参考价」或暂不可用</li>
-        <li>关键词搜索点击卡片在新窗口打开详情页，搜索结果保留在原标签页</li>
+        <li>点击卡片在当前页面打开详情页，返回后自动恢复搜索条件与结果；按住 Ctrl / Cmd 点击可在新标签页打开</li>
         <li>点击商品卡片或「查看 SKU 详情」可查看所有颜色尺码的库存</li>
         <li>到货监控、价格监控统一在商品详情页创建</li>
       </ul>
@@ -237,6 +236,7 @@ const {
 } = useStock()
 
 const toast = useToast()
+const router = useRouter()
 
 // 搜索关键词
 const searchQuery = ref('')
@@ -355,7 +355,24 @@ const handleProductClick = (item: any) => {
   }
 }
 
-/** 关键词结果卡片用新窗口打开详情，保留原标签页的搜索列表 */
+/** 关键词结果卡片详情页地址；保留 href 让中键 / Ctrl+点击仍可新标签页打开 */
 const keywordDetailHref = (item: KeywordSearchItem): string | undefined =>
   item.productId ? `/stock/${encodeURIComponent(item.productId)}` : undefined
+
+/**
+ * 关键词结果卡片：普通左键走 SPA 同窗口跳转，列表页由 keep-alive 缓存，
+ * 返回后 onActivated 复用搜索条件刷新结果；中键 / Ctrl / Meta 点击交给浏览器新标签页打开。
+ */
+const onKeywordDetailClick = (event: MouseEvent, item: KeywordSearchItem) => {
+  const path = keywordDetailHref(item)
+  if (!path) {
+    event.preventDefault()
+    return
+  }
+  if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) {
+    return
+  }
+  event.preventDefault()
+  void router.push(path)
+}
 </script>
