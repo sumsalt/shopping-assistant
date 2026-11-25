@@ -207,7 +207,7 @@
         <li>输入单个纯数字商品 ID / 货号按原有方式查库存；一次只能查询一个</li>
         <li>输入含文字的关键词会搜索商品列表，点击商品进详情页查看实时库存与价格</li>
         <li>两种查询都按当前账号原样发起，不强制要求登录态；账号没有登录态时也能查，价格可能显示为「游客参考价」或暂不可用</li>
-        <li>点击卡片在当前页面打开详情页，返回后自动恢复搜索条件与结果；按住 Ctrl / Cmd 点击可在新标签页打开</li>
+        <li>点击卡片在当前页面打开详情页，返回后原样恢复搜索结果与浏览位置（不重新请求）；按住 Ctrl / Cmd 点击可在新标签页打开</li>
         <li>点击商品卡片或「查看 SKU 详情」可查看所有颜色尺码的库存</li>
         <li>到货监控、价格监控统一在商品详情页创建</li>
       </ul>
@@ -336,17 +336,8 @@ const handleRetry = () => {
   }
 }
 
-// keepalive 页面从详情页切回时，复用上次的搜索条件刷新一次结果；
-// 没搜过（关键词为空）时 handleRetry 内部的 handleSearch 会直接返回，不会发请求。
-// 首次挂载时 onActivated 也会触发，跳过以免页面刚进来就重查。
-let isFirstActivation = true
-onActivated(() => {
-  if (isFirstActivation) {
-    isFirstActivation = false
-    return
-  }
-  handleRetry()
-})
+// keep-alive 只缓存组件状态，不主动刷新：从详情页返回时原样恢复上次的查询结果与滚动位置，
+// 不重新发请求、不重置「加载更多」的分页进度。
 
 // 点击商品卡片（库存查询结果），按 goods_id 跳详情
 const handleProductClick = (item: any) => {
@@ -361,7 +352,7 @@ const keywordDetailHref = (item: KeywordSearchItem): string | undefined =>
 
 /**
  * 关键词结果卡片：普通左键走 SPA 同窗口跳转，列表页由 keep-alive 缓存，
- * 返回后 onActivated 复用搜索条件刷新结果；中键 / Ctrl / Meta 点击交给浏览器新标签页打开。
+ * 返回时原样恢复查询结果与滚动位置；中键 / Ctrl / Meta 点击交给浏览器新标签页打开。
  */
 const onKeywordDetailClick = (event: MouseEvent, item: KeywordSearchItem) => {
   const path = keywordDetailHref(item)
