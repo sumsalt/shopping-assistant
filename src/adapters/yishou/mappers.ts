@@ -422,8 +422,6 @@ export interface YishouOrderGoodsRaw {
   /** 规格可读文本：粉色：M/1件，\n灰色：均码/2件， */
   selected?: string;
   shop_price?: string | number;
-  /** 划线原价（高于 shop_price 时才算折扣，与详情/库存页口径一致） */
-  original_price?: string | number;
   num?: string | number;
   goods_status?: string | number;
 }
@@ -492,24 +490,16 @@ export const formatOrderSpec = (attribute?: string, selected?: string): string =
   formatOrderAttribute(attribute) || formatOrderSelected(selected);
 
 /** 订单商品 → 内部结构 */
-export const mapOrderGoodsItem = (raw: YishouOrderGoodsRaw): OrderGoodsItem => {
-  const price = toOptionalNumber(raw.shop_price) ?? 0;
-  const originalPrice = toOptionalNumber(raw.original_price);
-  return {
-    goodsId: String(raw.goods_id ?? ''),
-    goodsNo: raw.goods_no ?? '',
-    goodsName: raw.goods_name ?? '',
-    goodsImage: raw.goods_thumb ?? '',
-    specText: formatOrderSpec(raw.attribute, raw.selected),
-    price,
-    // 只有原价高于现价才算折扣，与详情页 / 库存页口径一致；10 折（相等）不下发，避免噪音
-    ...(originalPrice !== undefined && price > 0 && originalPrice > price
-      ? { originalPrice }
-      : {}),
-    num: Number.parseInt(String(raw.num ?? ''), 10) || 0,
-    goodsStatus: String(raw.goods_status ?? ''),
-  };
-};
+export const mapOrderGoodsItem = (raw: YishouOrderGoodsRaw): OrderGoodsItem => ({
+  goodsId: String(raw.goods_id ?? ''),
+  goodsNo: raw.goods_no ?? '',
+  goodsName: raw.goods_name ?? '',
+  goodsImage: raw.goods_thumb ?? '',
+  specText: formatOrderSpec(raw.attribute, raw.selected),
+  price: toOptionalNumber(raw.shop_price) ?? 0,
+  num: Number.parseInt(String(raw.num ?? ''), 10) || 0,
+  goodsStatus: String(raw.goods_status ?? ''),
+});
 
 /** 订单列表项 → 内部结构 */
 export const mapOrderListItem = (raw: YishouOrderRaw): OrderListItem => {

@@ -176,11 +176,6 @@
               <div class="mt-1 flex items-center justify-between gap-2 text-sm">
                 <span class="text-gray-500">
                   ¥{{ formatAmount(item.price) }} × {{ item.num }}
-                  <span
-                    v-if="formatDiscount(item.price, item.originalPrice)"
-                    class="ml-1 inline-block rounded bg-red-50 px-1 py-px text-xs font-medium text-red-600"
-                    :title="`原价 ¥${formatAmount(item.originalPrice)}`"
-                  >{{ formatDiscount(item.price, item.originalPrice) }}</span>
                 </span>
                 <span v-if="item.num > 1" class="font-medium text-gray-900">
                   ¥{{ formatAmount(item.price * item.num) }}
@@ -248,7 +243,6 @@
 import type { OrderStatusTab } from '@core'
 import { accountDisplayName } from '@/utils/accountName'
 import { formatRemaining } from '@/utils/taskFormat'
-import { formatDiscount } from '@/utils/discount'
 
 definePageMeta({
   title: '订单',
@@ -337,17 +331,6 @@ const goToProduct = (productId: string) => {
 }
 
 onMounted(() => {
-  refresh()
-})
-
-// keepalive 页面从详情页等切回时不会重新 onMounted，激活时补拉一次保持列表新鲜。
-// 首次挂载时 onActivated 紧跟 onMounted 触发，跳过以免重复请求。
-let isFirstActivation = true
-onActivated(() => {
-  if (isFirstActivation) {
-    isFirstActivation = false
-    return
-  }
   refresh()
 })
 
