@@ -301,6 +301,7 @@
 
 <script setup lang="ts">
 import { taskEndpoint } from '@/utils/taskApi'
+import { formatDiscount } from '@/utils/discount'
 import type { TaskSummary } from '@core/contract'
 import type { AutoOrderResult, ProductSkuResult } from '@core'
 import type { ApiResponse } from '@/types'
@@ -573,12 +574,8 @@ onActivated(() => {
   })
 })
 
-// 折扣：现价 ÷ 原价 × 10，保留一位小数并去掉多余的 .0；没有原价或原价不高于现价时不展示
-const seenDiscount = (item: TabSeenProductItem): string => {
-  const original = item.originalPrice
-  if (!original || original <= 0 || item.price <= 0 || original <= item.price) return ''
-  return `${Number(((item.price / original) * 10).toFixed(1))}折`
-}
+// 折扣口径统一走 formatDiscount：现价 ÷ 原价 × 10，保留一位小数去 .0；无折扣返回空串
+const seenDiscount = (item: TabSeenProductItem): string => formatDiscount(item.price, item.originalPrice)
 
 // 图片悬浮提示：完整商品名 + 首次发现时间
 const formatSeenTitle = (item: TabSeenProductItem): string => {

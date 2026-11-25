@@ -413,6 +413,7 @@
 <script setup lang="ts">
 import type { AutoOrderResult } from '@core'
 import type { ApiResponse } from '@/types'
+import { formatDiscount } from '@/utils/discount'
 
 // 页面元信息
 definePageMeta({
@@ -693,14 +694,12 @@ const handleManualOrder = async () => {
 const discountInfo = computed(() => {
   const result = skuResult.value
   const originalPrice = result?.originalPrice
-  if (!result || !originalPrice || result.price <= 0 || originalPrice <= result.price) {
-    return null
-  }
-  // 折数 = 现价 / 原价 × 10，保留一位小数并去掉多余的 .0（5.0 → 5折）
-  const discount = (result.price / originalPrice) * 10
+  if (!result || !originalPrice) return null
+  const label = formatDiscount(result.price, originalPrice)
+  if (!label) return null
   return {
     originalPrice,
-    label: `${Number(discount.toFixed(1))}折`,
+    label,
     saved: originalPrice - result.price,
   }
 })

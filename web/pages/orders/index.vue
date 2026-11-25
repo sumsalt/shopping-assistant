@@ -176,6 +176,11 @@
               <div class="mt-1 flex items-center justify-between gap-2 text-sm">
                 <span class="text-gray-500">
                   ¥{{ formatAmount(item.price) }} × {{ item.num }}
+                  <span
+                    v-if="formatDiscount(item.price, item.originalPrice)"
+                    class="ml-1 inline-block rounded bg-red-50 px-1 py-px text-xs font-medium text-red-600"
+                    :title="`原价 ¥${formatAmount(item.originalPrice)}`"
+                  >{{ formatDiscount(item.price, item.originalPrice) }}</span>
                 </span>
                 <span v-if="item.num > 1" class="font-medium text-gray-900">
                   ¥{{ formatAmount(item.price * item.num) }}
@@ -243,6 +248,7 @@
 import type { OrderStatusTab } from '@core'
 import { accountDisplayName } from '@/utils/accountName'
 import { formatRemaining } from '@/utils/taskFormat'
+import { formatDiscount } from '@/utils/discount'
 
 definePageMeta({
   title: '订单',

@@ -686,6 +686,8 @@ export interface OrderGoodsItem {
   specText: string;
   /** 拿货价单价 */
   price: number;
+  /** 划线原价（高于现价时才下发，前端据此展示折扣） */
+  originalPrice?: number;
   /** 件数 */
   num: number;
   /** 商品状态（一手原值：1 正常 / 2 已下架 等） */

@@ -179,6 +179,28 @@ describe('YishouAdapter 订单列表', () => {
     })
   })
 
+  it('订单明细映射划线原价：高于现价才下发 originalPrice', async () => {
+    const base = order()
+    const withOriginal = {
+      ...base,
+      purchased: [
+        { ...base.purchased![0], shop_price: '13.43', original_price: '18.43' }, // 有折扣
+        { ...base.purchased![0], shop_price: '18.43', original_price: '18.43' }, // 10 折，不下发
+        { ...base.purchased![0], shop_price: '18.43', original_price: '12.00' }, // 原价更低，不下发
+        { ...base.purchased![0], shop_price: '18.43' }, // 无原价字段，不下发
+      ],
+    }
+    mocks.httpPost.mockResolvedValue({ code: '200', msg: 'success', data: { list: [withOriginal] } })
+
+    const result = await new YishouAdapter(config).getOrderList(1, 10)
+    const items = result.items[0].items
+    expect(items[0].price).toBe(13.43)
+    expect(items[0].originalPrice).toBe(18.43)
+    expect(items[1].originalPrice).toBeUndefined()
+    expect(items[2].originalPrice).toBeUndefined()
+    expect(items[3].originalPrice).toBeUndefined()
+  })
+
   it('满页视为可能还有下一页，不满页结束分页', async () => {
     const full = Array.from({ length: 10 }, () => order())
     mocks.httpPost.mockResolvedValueOnce({ code: '200', msg: 'success', data: { list: full } })
