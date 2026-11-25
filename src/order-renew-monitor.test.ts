@@ -98,7 +98,7 @@ const defaultConfig: OrderRenewMonitorConfig = {
   duration: 60,
   requestGapMs: 0,
   // 单测只推进 0ms，写间隔必须关掉，否则用例会挂在 sleep 上；
-  // 生产默认 1500ms 由 RENEW_WRITE_GAP_MS 提供。
+  // 生产默认 5s 由 RENEW_WRITE_GAP_MS 提供（读间隔默认已是 0）。
   writeGapMs: 0,
 }
 

@@ -17,8 +17,9 @@
  *   - 凭据失效：停止任务并告警，不无限重试。
  *
  * 续期走闸门：getRenewAdapter 返回的续期视图绑定 order.renew flow，请求按 UID/IP 桶限频。
- * 下方 300ms/5s 的间隔来自 RATE_POLICIES 的额外节流（order.renew.gapMs / writeGapMs），
- * 进一步克制写操作（reload_wait_pay_order）的频率，避免同一账号连续提交触发风控。
+ * 读请求（列表 / confirm）已受闸门限流，不再叠加额外读间隔；
+ * 仅写操作（reload_wait_pay_order）在 RATE_POLICIES.order.renew.writeGapMs 里留 5s 间隔，
+ * 进一步克制连续提交的频率，避免同一账号连续提交触发风控。
  */
 
 import type { AdapterConfig, RenewOrderAdapter } from './adapters/types';
@@ -41,13 +42,16 @@ export const RENEW_COOLDOWN_MS = 4 * 60 * 1000;
 export const RENEW_MAX_PAGES = 20;
 /** 单轮最大处理订单数 */
 export const RENEW_MAX_ORDERS_PER_ROUND = 200;
-/** 同一次扫描内相邻请求的最小间隔（毫秒）—— 真相在 RATE_POLICIES.order.renew.gapMs */
+/**
+ * 同一次扫描内读请求（翻页 / confirm）的额外最小间隔（毫秒）。
+ * 真相在 RATE_POLICIES.order.renew.gapMs：现在为 0，读请求只受闸门限流，不再叠加额外等待。
+ */
 export const RENEW_REQUEST_GAP_MS = POLICY_READ_GAP_MS;
 /**
  * 两次 reload（写操作）之间的最小间隔（毫秒）—— 真相在 RATE_POLICIES.order.renew.writeGapMs
  *
- * reload 是写操作，连续提交同一账号的多笔订单容易被服务端限流；
- * 读请求（列表 / confirm）仍按 {@link RENEW_REQUEST_GAP_MS} 走。
+ * reload 是写操作，连续提交同一账号的多笔订单容易被服务端限流，故保留 5s 间隔；
+ * 读请求无需额外间隔（由闸门限流）。写操作等待取 max(gapMs, writeGapMs)，仍为 5s。
  */
 export const RENEW_WRITE_GAP_MS = POLICY_WRITE_GAP_MS;
 /** 订单列表每页条数（一手硬上限） */
@@ -386,7 +390,7 @@ export const createCancellableOrderRenewMonitor = (
   };
 
   // 续期请求走 getRenewAdapter 返回的 order.renew 视图（绑定闸门身份与策略），
-  // 循环本身不再注入任何隐式上下文；下方 300ms/5s 间隔来自 RATE_POLICIES 的额外节流。
+  // 循环本身不再注入任何隐式上下文；下方写操作 5s 间隔来自 RATE_POLICIES 的额外节流，读请求只受闸门限流。
   const promise = (async (): Promise<OrderRenewMonitorResult> => {
     while (true) {
       if (signal.aborted) break;

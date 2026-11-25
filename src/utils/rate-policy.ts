@@ -43,8 +43,8 @@ export const RATE_POLICIES: Record<GateFlow, FlowRatePolicy> = {
   // 收藏写入：走闸门 + 全局串行 + 300ms 额外间隔（一手写接口对并发敏感）
   'collection.write': { gate: 'normal', gapMs: 300 },
 
-  // 订单续期：走闸门 + 300ms 读间隔 + 5s 写间隔
-  'order.renew': { gate: 'normal', gapMs: 300, writeGapMs: 5_000 },
+  // 订单续期：走闸门（读请求已受 IP/UID 桶限流，不再叠加额外读间隔）+ 5s 写间隔
+  'order.renew': { gate: 'normal', writeGapMs: 5_000 },
 
   // 豁免：下单抢库存（排队即失去意义）、登录（还没有身份可分桶）
   'order.checkout': { gate: 'bypass' },
@@ -68,6 +68,6 @@ export const isGateBypassed = (flow: GateFlow): boolean => getRatePolicy(flow).g
 export const COLLECTION_WRITE_GAP_MS = getRatePolicy('collection.write').gapMs ?? 0;
 /** 收藏全量索引 TTL（对应 collection.index.cacheTtlMs） */
 export const COLLECTION_INDEX_TTL_MS = getRatePolicy('collection.index').cacheTtlMs ?? 10_000;
-/** 订单续期读请求间隔 / 写请求间隔 */
-export const RENEW_REQUEST_GAP_MS = getRatePolicy('order.renew').gapMs ?? 300;
+/** 订单续期读请求间隔（已由闸门限流，无额外间隔）/ 写请求间隔（5s） */
+export const RENEW_REQUEST_GAP_MS = getRatePolicy('order.renew').gapMs ?? 0;
 export const RENEW_WRITE_GAP_MS = getRatePolicy('order.renew').writeGapMs ?? 5_000;

@@ -41,10 +41,11 @@ describe('rate-policy 中央限频策略表', () => {
     }
   });
 
-  it('额外节流与缓存参数：收藏写 300ms、索引缓存 10s、续期读 300ms 写 5s', () => {
+  it('额外节流与缓存参数：收藏写 300ms、索引缓存 10s、续期读无额外间隔写 5s', () => {
     expect(COLLECTION_WRITE_GAP_MS).toBe(300);
     expect(COLLECTION_INDEX_TTL_MS).toBe(10_000);
-    expect(RENEW_REQUEST_GAP_MS).toBe(300);
+    // 续期读请求已受闸门限流，不再叠加额外间隔；写操作仍保留 5s
+    expect(RENEW_REQUEST_GAP_MS).toBe(0);
     expect(RENEW_WRITE_GAP_MS).toBe(5_000);
   });
 
