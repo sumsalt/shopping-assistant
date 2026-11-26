@@ -64,17 +64,21 @@ export const assertOrderAddress = async (adapterConfig: AdapterConfig): Promise<
   }
 }
 
-/** 注册订阅并按需拉起共享引擎 */
+/**
+ * 注册订阅并按需拉起共享引擎。
+ * subscriberId 传任务 ID：同一货号可被多个任务订阅，按任务身份区分、互不覆盖。
+ */
 export const subscribeCollection = (
   productNo: string,
+  subscriberId: string,
   handler: (item: import('@core').CollectionStockResult) => void | Promise<void>
 ): void => {
-  getCollectionEngine().subscribe(productNo, handler)
+  getCollectionEngine().subscribe(productNo, subscriberId, handler)
   syncCollectionEngine()
 }
 
-/** 注销订阅并同步引擎（无订阅时自动停） */
-export const unsubscribeCollection = (productNo: string): void => {
-  getCollectionEngine().unsubscribe(productNo)
+/** 注销某个任务对该货号的订阅并同步引擎（无订阅时自动停） */
+export const unsubscribeCollection = (productNo: string, subscriberId: string): void => {
+  getCollectionEngine().unsubscribe(productNo, subscriberId)
   syncCollectionEngine()
 }

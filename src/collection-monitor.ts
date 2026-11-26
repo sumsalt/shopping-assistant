@@ -66,6 +66,8 @@ const sleepAbortable = (ms: number, signal: AbortSignal): Promise<void> =>
   });
 
 interface Subscription {
+  /** 订阅者身份（任务 ID）：同一货号下多个任务各自独立，互不覆盖 */
+  subscriberId: string;
   handler: CollectionItemHandler;
 }
 
@@ -84,7 +86,12 @@ const RESERVE_TTL_MS = 60_000;
  * 由 server 层持有单例；start 后常驻，stop 后清空订阅并终止循环。
  */
 export class CollectionMonitorEngine {
-  private readonly subscriptions = new Map<string, Subscription>();
+  /**
+   * 货号 → （订阅者 ID → 订阅）。
+   * 一个 goods_no 可同时被多个任务订阅（如到货 + 价格盯同一商品），
+   * 按 taskId 区分、互不覆盖；注销时只删自己那条，不影响同货号其他任务。
+   */
+  private readonly subscriptions = new Map<string, Map<string, Subscription>>();
   /** 最近一次扫描到的 goods_no → collect_id（供外部按商品移除收藏） */
   private readonly collectIds = new Map<string, string>();
   /** 连续多少轮「在收藏夹里但没有订阅」；达到阈值才当脏数据清理，避免恢复期误删 */
@@ -101,11 +108,19 @@ export class CollectionMonitorEngine {
   private config: CollectionMonitorConfig = {};
   private account: CollectionAccountConfig | null = null;
 
-  /** 注册一个商品的监听；同一 goods_no 只能有一个订阅（重复注册覆盖） */
-  subscribe(productNo: string, handler: CollectionItemHandler): void {
+  /**
+   * 注册一个商品的监听；同一 goods_no 可被多个任务订阅，按 subscriberId 区分。
+   * 同一任务重复订阅同一货号只会覆盖自己那条，不影响其他任务。
+   */
+  subscribe(productNo: string, subscriberId: string, handler: CollectionItemHandler): void {
     const key = String(productNo || '').trim();
     if (!key) return;
-    this.subscriptions.set(key, { handler });
+    let subs = this.subscriptions.get(key);
+    if (!subs) {
+      subs = new Map();
+      this.subscriptions.set(key, subs);
+    }
+    subs.set(subscriberId, { subscriberId, handler });
     // 任务已接管，占位使命结束；刚订阅的商品重新开始计缺失轮数
     this.reserved.delete(key);
     this.missingCounts.delete(key);
@@ -126,26 +141,36 @@ export class CollectionMonitorEngine {
     this.reserved.delete(String(productNo || '').trim());
   }
 
-  /** 注销一个商品的监听 */
-  unsubscribe(productNo: string): void {
+  /**
+   * 注销一个任务对该商品的监听；只删该任务那条，不影响同货号的其他任务。
+   * 该货号最后一个订阅被移除后，缺失计数失去意义，清掉避免下次重新订阅残留旧计数。
+   */
+  unsubscribe(productNo: string, subscriberId: string): void {
     const key = String(productNo || '').trim();
-    this.subscriptions.delete(key);
-    // 不再订阅后，缺失计数没有意义；清掉避免下次重新订阅时残留旧计数
-    this.missingCounts.delete(key);
+    const subs = this.subscriptions.get(key);
+    if (!subs) return;
+    subs.delete(subscriberId);
+    if (subs.size === 0) {
+      this.subscriptions.delete(key);
+      // 不再有订阅后，缺失计数没有意义；清掉避免下次重新订阅时残留旧计数
+      this.missingCounts.delete(key);
+    }
   }
 
-  /** 该商品是否已被订阅 */
+  /** 该商品是否至少被一个任务订阅 */
   has(productNo: string): boolean {
-    return this.subscriptions.has(String(productNo || '').trim());
+    return (this.subscriptions.get(String(productNo || '').trim())?.size ?? 0) > 0;
   }
 
   get isRunning(): boolean {
     return this.running;
   }
 
-  /** 当前订阅数 */
+  /** 当前订阅数（按任务计；同一货号被多个任务订阅会分别计数） */
   get size(): number {
-    return this.subscriptions.size;
+    let total = 0;
+    for (const subs of this.subscriptions.values()) total += subs.size;
+    return total;
   }
 
   /**
@@ -265,13 +290,22 @@ export class CollectionMonitorEngine {
         seen.add(no);
         if (item.collectId) this.collectIds.set(no, item.collectId);
 
-        const sub = this.subscriptions.get(no);
-        if (sub) {
+        const subs = this.subscriptions.get(no);
+        if (subs && subs.size > 0) {
           this.missCounts.delete(no);
-          try {
-            await sub.handler(item);
-          } catch (error) {
-            log(`分发商品 ${no} 失败: ${error instanceof Error ? error.message : String(error)}`, 'error');
+          // 同货号可能被多个任务订阅（到货 + 价格），逐个回调，互不覆盖。
+          // 单个 handler 抛错不影响其他订阅者，也不影响整轮扫描。
+          for (const sub of subs.values()) {
+            try {
+              await sub.handler(item);
+            } catch (error) {
+              log(
+                `分发商品 ${no} 给订阅者 ${sub.subscriberId} 失败: ${
+                  error instanceof Error ? error.message : String(error)
+                }`,
+                'error'
+              );
+            }
           }
           continue;
         }

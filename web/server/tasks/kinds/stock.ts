@@ -434,9 +434,9 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
     const productNo = String(state.product.productNo || state.collection?.productNo || '').trim()
     if (!productNo) return
 
-    // 只注销订阅：收藏由引擎对账清理（扫到且无订阅 → onDirty → releaseCollected）。
-    // 任务不再直接删收藏，漏删也能在下一轮自愈。
-    unsubscribeCollection(productNo)
+    // 只注销本任务的订阅：收藏由引擎对账清理（扫到且无订阅 → onDirty → releaseCollected）。
+    // 同货号若有其他任务订阅，不受影响；任务不再直接删收藏，漏删也能在下一轮自愈。
+    unsubscribeCollection(productNo, record.id)
   },
 }
 
@@ -587,17 +587,17 @@ const runCollectionStockMonitor = (
       if (settled) return
       settled = true
       clearTimeout(durationTimer)
-      // 自然结束 / 删除都走这里：只注销订阅，收藏交给引擎对账清理，任务不直接操作收藏夹
-      unsubscribeCollection(productNo)
+      // 自然结束 / 删除都走这里：只注销本任务订阅，收藏交给引擎对账清理，任务不直接操作收藏夹
+      unsubscribeCollection(productNo, record.id)
       resolve()
     }
-    // 不可重试的下单失败：同样注销订阅，但以 reject 结束，
+    // 不可重试的下单失败：同样注销本任务订阅，但以 reject 结束，
     // 让任务引擎把任务标记为 stopped（lastError 落到 state）。
     const fail = (message: string) => {
       if (settled) return
       settled = true
       clearTimeout(durationTimer)
-      unsubscribeCollection(productNo)
+      unsubscribeCollection(productNo, record.id)
       reject(new Error(message))
     }
 
@@ -749,7 +749,7 @@ const runCollectionStockMonitor = (
     // 直接订阅即可：收藏完全交给引擎对账托管——有订阅但收藏夹里没有的商品会在下一轮
     // 由 onMissing 自动补收藏，无需任务在订阅前后 ensure/release。订阅已建立，
     // 若 await/启动期间任务已被删除（abort），abort 监听会走 finish 注销订阅。
-    subscribeCollection(productNo, handler)
+    subscribeCollection(productNo, record.id, handler)
 
     controller.signal.addEventListener('abort', () => finish())
 

@@ -26,7 +26,7 @@ vi.mock('@core', async importOriginal => {
 })
 
 vi.mock('./collection-support', () => ({
-  subscribeCollection: (no: string, handler: (item: any) => Promise<void>) => {
+  subscribeCollection: (no: string, _subscriberId: string, handler: (item: any) => Promise<void>) => {
     subscribeHandlers.set(no, handler)
   },
   unsubscribeCollection: () => {},

@@ -71,12 +71,61 @@ describe('CollectionMonitorEngine', () => {
   it('订阅 / 注销 / has / size', () => {
     const engine = new CollectionMonitorEngine()
     const handler = vi.fn()
-    engine.subscribe('no1', handler)
+    engine.subscribe('no1', 'task1', handler)
     expect(engine.has('no1')).toBe(true)
     expect(engine.size).toBe(1)
-    engine.unsubscribe('no1')
+    engine.unsubscribe('no1', 'task1')
     expect(engine.has('no1')).toBe(false)
     expect(engine.size).toBe(0)
+  })
+
+  it('同一货号可被多个任务订阅：互不覆盖，分别注销', () => {
+    const engine = new CollectionMonitorEngine()
+    const h1 = vi.fn()
+    const h2 = vi.fn()
+    // 到货任务 taskStock 与价格任务 taskPrice 盯同一货号
+    engine.subscribe('shared', 'taskStock', h1)
+    engine.subscribe('shared', 'taskPrice', h2)
+    expect(engine.has('shared')).toBe(true)
+    expect(engine.size).toBe(2)
+
+    // 注销其中一个，另一个仍在
+    engine.unsubscribe('shared', 'taskStock')
+    expect(engine.has('shared')).toBe(true)
+    expect(engine.size).toBe(1)
+
+    engine.unsubscribe('shared', 'taskPrice')
+    expect(engine.has('shared')).toBe(false)
+    expect(engine.size).toBe(0)
+  })
+
+  it('同一货号多个订阅：扫描时逐个回调，单个 handler 抛错不影响其他订阅者', async () => {
+    const engine = new CollectionMonitorEngine()
+    const h1 = vi.fn().mockRejectedValue(new Error('下单失败'))
+    const h2 = vi.fn()
+    const log = vi.fn()
+    let calls = 0
+
+    mocks.checkCollectionStock.mockImplementation(async () => {
+      await yieldTurn()
+      calls += 1
+      if (calls > 2) {
+        engine.stop()
+        return pageResult([])
+      }
+      return pageResult([item('shared')])
+    })
+
+    engine.subscribe('shared', 'taskStock', h1)
+    engine.subscribe('shared', 'taskPrice', h2)
+    engine.start(account, { log })
+    await tick()
+
+    // 两个订阅者都被回调（即使其中一个抛错）
+    expect(h1).toHaveBeenCalled()
+    expect(h2).toHaveBeenCalled()
+    expect(h2.mock.calls.length).toBe(h1.mock.calls.length)
+    expect(log.mock.calls.some(([msg, level]) => level === 'error' && String(msg).includes('分发商品'))).toBe(true)
   })
 
   it('没有 uid 时拒绝启动', () => {
@@ -97,7 +146,7 @@ describe('CollectionMonitorEngine', () => {
       return page === 1 ? pageResult(firstPage) : pageResult(secondPage)
     })
 
-    engine.subscribe('p1_0', vi.fn())
+    engine.subscribe('p1_0', 'task_p1_0', vi.fn())
     engine.start(account)
     await tick()
 
@@ -123,7 +172,7 @@ describe('CollectionMonitorEngine', () => {
       return pageResult([item('subscribed'), item('dirty')])
     })
 
-    engine.subscribe('subscribed', handler)
+    engine.subscribe('subscribed', 'task_subscribed', handler)
     engine.start(account)
     await tick()
 
@@ -215,7 +264,7 @@ describe('CollectionMonitorEngine', () => {
       return pageResult([])
     })
 
-    engine.subscribe('missing', vi.fn())
+    engine.subscribe('missing', 'task_missing', vi.fn())
     engine.start(account, { onMissing })
     await tick()
 
@@ -240,7 +289,7 @@ describe('CollectionMonitorEngine', () => {
       return calls === 1 ? pageResult([]) : pageResult([item('flaky')])
     })
 
-    engine.subscribe('flaky', vi.fn())
+    engine.subscribe('flaky', 'task_flaky', vi.fn())
     engine.start(account, { onMissing })
     await tick()
 
@@ -262,7 +311,7 @@ describe('CollectionMonitorEngine', () => {
       return pageResult([item('present')])
     })
 
-    engine.subscribe('present', vi.fn())
+    engine.subscribe('present', 'task_present', vi.fn())
     engine.start(account, { onMissing })
     await tick()
 
@@ -285,7 +334,7 @@ describe('CollectionMonitorEngine', () => {
       return pageResult([])
     })
 
-    engine.subscribe('failadd', vi.fn())
+    engine.subscribe('failadd', 'task_failadd', vi.fn())
     engine.start(account, { onMissing, log, errorRetryDelayMs: 0 })
     await tick()
 
@@ -315,7 +364,7 @@ describe('CollectionMonitorEngine', () => {
       return pageResult([item('heal')])
     })
 
-    engine.subscribe('heal', vi.fn())
+    engine.subscribe('heal', 'task_heal', vi.fn())
     engine.start(account, { onError, log, errorRetryDelayMs: 0 })
     await tick(20)
 
@@ -336,7 +385,7 @@ describe('CollectionMonitorEngine', () => {
       return pageResult([item('forgot')])
     })
 
-    engine.subscribe('forgot', vi.fn())
+    engine.subscribe('forgot', 'task_forgot', vi.fn())
     engine.start(account)
     await tick()
 
