@@ -133,24 +133,17 @@
               @change="changeSeenMarket"
             />
           </label>
-          <div class="inline-flex shrink-0 rounded-lg bg-gray-100 p-0.5 text-xs">
-            <button
-              type="button"
-              class="rounded-md px-3 py-1.5 font-medium transition-colors"
-              :class="seenSort === 'recent' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'"
-              @click="changeSeenSort('recent')"
-            >
-              最近发现
-            </button>
-            <button
-              type="button"
-              class="rounded-md px-3 py-1.5 font-medium transition-colors"
-              :class="seenSort === 'discount' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500'"
-              @click="changeSeenSort('discount')"
-            >
-              折扣优先
-            </button>
-          </div>
+          <label class="flex shrink-0 items-center gap-1.5 text-xs text-gray-500">
+            <span class="shrink-0">排序</span>
+            <UiSelect
+              v-model="seenSort"
+              :options="sortOptions"
+              size="sm"
+              :block="false"
+              aria-label="商品排序方式"
+              @change="changeSeenSort"
+            />
+          </label>
         </div>
 
         <!-- 搜索/筛选刷新的轻量提示：不清空列表、不卸载输入框，只显示一行状态 -->
@@ -364,8 +357,16 @@ const handleRestart = async (task: TaskSummary) => {
 
 const seenDialogOpen = ref(false)
 const seenTaskId = ref('')
-/** 累计商品排序方式：最近发现（首次发现时间倒序）/ 折扣优先（折数低在前） */
-const seenSort = ref<'recent' | 'discount'>('recent')
+/** 累计商品排序方式：最近发现 / 折扣优先 / 价格升序 / 价格降序 */
+type SeenSort = 'recent' | 'discount' | 'priceAsc' | 'priceDesc'
+const seenSort = ref<SeenSort>('recent')
+/** 排序下拉选项 */
+const sortOptions: Array<{ value: SeenSort; label: string }> = [
+  { value: 'recent', label: '最近发现' },
+  { value: 'discount', label: '折扣优先' },
+  { value: 'priceAsc', label: '价格从低到高' },
+  { value: 'priceDesc', label: '价格从高到低' },
+]
 /** 累计商品市场筛选：'all' 表示全部，否则为具体市场名 */
 const seenMarket = ref('all')
 /** 累计商品关键词搜索：商品名 / 货号 / 店铺，服务端过滤 */
@@ -470,10 +471,8 @@ const reloadSeenFromStart = async () => {
   await fillSeenList()
 }
 
-/** 切换排序：重置到第一页重新拉，排序在服务端全局做完再分页 */
-const changeSeenSort = async (sort: 'recent' | 'discount') => {
-  if (seenSort.value === sort) return
-  seenSort.value = sort
+/** 切换排序（v-model 已更新 seenSort）：重置到第一页重新拉，排序在服务端全局做完再分页 */
+const changeSeenSort = async () => {
   await reloadSeenFromStart()
 }
 

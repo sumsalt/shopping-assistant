@@ -49,7 +49,7 @@ export const useTabSeen = () => {
     taskId: string,
     offset = 0,
     limit = 50,
-    sort: 'recent' | 'discount' = 'recent',
+    sort: 'recent' | 'discount' | 'priceAsc' | 'priceDesc' = 'recent',
     market = 'all',
     keyword = ''
   ): Promise<TabSeenListResponse | null> => {

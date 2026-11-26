@@ -1,14 +1,15 @@
 /**
  * 查询 Tab 监控任务累计记录的商品 API
- * GET /api/tab-monitor/seen?taskId=xxx&offset=0&limit=50&sort=recent|discount&market=市场名&q=关键词
+ * GET /api/tab-monitor/seen?taskId=xxx&offset=0&limit=50&sort=recent|discount|priceAsc|priceDesc&market=市场名&q=关键词
  *
- * 按首次发现时间倒序返回（sort=discount 可按折扣排），支持按市场筛选、按关键词搜索。
+ * 支持四种排序：最近发现（默认）/ 折扣优先 / 价格升序 / 价格降序，
+ * 并支持按市场筛选、按关键词搜索。排序在服务端全量做完后分页，翻页顺序才连续。
  * 返回 markets 为当前任务可选的市场列表。只返回当前用户自己的任务。
  */
 
 import type { TabSeenProduct } from '@core'
 import { tabService } from '../../tasks/kinds'
-import { filterSeenByKeyword, filterVisibleSeen } from '../../tasks/kinds/tab-seen'
+import { filterSeenByKeyword, filterVisibleSeen, sortSeenProducts } from '../../tasks/kinds/tab-seen'
 import { TaskApiError } from '../../tasks/engine/types'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
@@ -84,41 +85,10 @@ export default defineEventHandler(async (event) => {
     const keyword = String(query.q || '').trim()
     const filteredProducts = filterSeenByKeyword(marketFiltered, keyword)
 
-    // 排序必须在服务端做：全量数据都在内存里，按折扣排完再分页，翻页顺序才连续。
-    // 默认按首次发现时间倒序（同一轮发现的保持原有顺序）。
+    // 排序必须在服务端做：全量数据都在内存里，排完再分页，翻页顺序才连续。
+    // 四种排序（最近发现 / 折扣优先 / 价格升序 / 价格降序）统一由 sortSeenProducts 处理。
     const sort = String(query.sort || '').trim()
-    const byTimeDesc = (a: TabSeenProduct, b: TabSeenProduct) =>
-      new Date(b.firstSeenAt).getTime() - new Date(a.firstSeenAt).getTime()
-
-    const sorted = [...filteredProducts]
-    if (sort === 'discount') {
-      // 折扣比率 = 现价 / 原价（0~1，越小折扣越低、力度越大）。
-      // 没有原价或原价不高于现价时视为「无折扣」，排在有折扣商品之后。
-      const discountRatio = (item: TabSeenProduct): number | null => {
-        if (
-          !item.originalPrice ||
-          item.originalPrice <= 0 ||
-          item.price <= 0 ||
-          item.originalPrice <= item.price
-        ) {
-          return null
-        }
-        return item.price / item.originalPrice
-      }
-      sorted.sort((a, b) => {
-        const da = discountRatio(a)
-        const db = discountRatio(b)
-        // 有折扣的排在无折扣前面
-        if (da === null && db !== null) return 1
-        if (da !== null && db === null) return -1
-        // 都有折扣：折数低的（力度大的）在前
-        if (da !== null && db !== null && da !== db) return da - db
-        // 折扣相同、或都无折扣：按首次发现时间倒序，保证顺序稳定
-        return byTimeDesc(a, b)
-      })
-    } else {
-      sorted.sort(byTimeDesc)
-    }
+    const sorted = sortSeenProducts(filteredProducts, sort)
 
     const rawOffset = Number(query.offset)
     const rawLimit = Number(query.limit)

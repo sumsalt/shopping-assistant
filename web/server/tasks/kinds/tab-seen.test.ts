@@ -4,7 +4,7 @@
  * 保证弹窗翻页顺序连续、total 准确。
  */
 import { describe, expect, it } from 'vitest'
-import { filterSeenByKeyword, filterVisibleSeen } from './tab-seen'
+import { filterSeenByKeyword, filterVisibleSeen, sortSeenProducts } from './tab-seen'
 
 const items = [
   {
@@ -68,5 +68,51 @@ describe('filterSeenByKeyword', () => {
     const keywordMatched = filterSeenByKeyword(items, '市场')
     expect(keywordMatched.map(i => i.productId)).toEqual(['1', '2'])
     expect(filterVisibleSeen(keywordMatched, ['s1']).map(i => i.productId)).toEqual(['2'])
+  })
+})
+
+describe('sortSeenProducts', () => {
+  const priceItems = [
+    { id: 'a', price: 100, originalPrice: 150, firstSeenAt: '2026-01-03T00:00:00Z' },
+    { id: 'b', price: 50, originalPrice: 200, firstSeenAt: '2026-01-01T00:00:00Z' },
+    { id: 'c', price: 80, firstSeenAt: '2026-01-02T00:00:00Z' },
+    { id: 'd', price: 80, firstSeenAt: '2026-01-04T00:00:00Z' },
+    { id: 'legacy', price: 0, firstSeenAt: '2026-01-05T00:00:00Z' },
+  ]
+  const ids = (rows: typeof priceItems) => rows.map(r => r.id)
+
+  it('recent（默认/未知值）：按首次发现时间倒序', () => {
+    expect(ids(sortSeenProducts(priceItems, 'recent'))).toEqual([
+      'legacy', 'd', 'a', 'c', 'b',
+    ])
+    expect(ids(sortSeenProducts(priceItems, ''))).toEqual(ids(sortSeenProducts(priceItems, 'recent')))
+  })
+
+  it('priceAsc：价格从低到高，无价格置后，同价按时间倒序', () => {
+    // 80 元的 c/d 同价：d(01-04) 比 c(01-02) 晚，倒序时 d 在前
+    expect(ids(sortSeenProducts(priceItems, 'priceAsc'))).toEqual([
+      'b', 'd', 'c', 'a', 'legacy',
+    ])
+  })
+
+  it('priceDesc：价格从高到低，无价格置后，同价按时间倒序', () => {
+    expect(ids(sortSeenProducts(priceItems, 'priceDesc'))).toEqual([
+      'a', 'd', 'c', 'b', 'legacy',
+    ])
+  })
+
+  it('discount：折扣力度大的在前，无折扣置后', () => {
+    // b=50/200=0.25，a=100/150≈0.667；c/d 无原价、legacy 无价格，均属无折扣，
+    // 组内按时间倒序 → legacy(01-05)、d(01-04)、c(01-02)
+    expect(ids(sortSeenProducts(priceItems, 'discount'))).toEqual([
+      'b', 'a', 'legacy', 'd', 'c',
+    ])
+  })
+
+  it('不改原数组（返回新数组）', () => {
+    const original = ids(priceItems)
+    sortSeenProducts(priceItems, 'priceAsc')
+    sortSeenProducts(priceItems, 'priceDesc')
+    expect(ids(priceItems)).toEqual(original)
   })
 })

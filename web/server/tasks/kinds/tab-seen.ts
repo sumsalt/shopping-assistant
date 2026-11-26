@@ -46,3 +46,69 @@ export const filterSeenByKeyword = <T extends SeenSearchableLike>(
     )
   )
 }
+
+/** 累计商品排序所需的最小字段 */
+export interface SeenSortableLike {
+  price: number
+  originalPrice?: number
+  firstSeenAt: string
+}
+
+/** 累计商品支持的四种排序方式 */
+export type SeenSortMode = 'recent' | 'discount' | 'priceAsc' | 'priceDesc'
+
+/**
+ * 对累计商品排序（不改原数组，返回新数组）。
+ * 排序在服务端全量做完后分页，翻页顺序才连续。四种方式：
+ * - recent（默认）：首次发现时间倒序
+ * - discount：折扣力度大的在前（现价/原价，比值越小力度越大），无折扣置后
+ * - priceAsc / priceDesc：价格升 / 降，无价格（老记录 price=0）统一置后
+ * 各组内部同值按首次发现时间倒序，保证顺序稳定。
+ */
+export const sortSeenProducts = <T extends SeenSortableLike>(
+  items: T[],
+  sort: string
+): T[] => {
+  const byTimeDesc = (a: T, b: T) =>
+    new Date(b.firstSeenAt).getTime() - new Date(a.firstSeenAt).getTime()
+
+  const sorted = [...items]
+  if (sort === 'discount') {
+    // 折扣比率 = 现价 / 原价（0~1，越小折扣越低、力度越大）。
+    // 没有原价或原价不高于现价时视为「无折扣」，排在有折扣商品之后。
+    const discountRatio = (item: T): number | null => {
+      if (
+        !item.originalPrice ||
+        item.originalPrice <= 0 ||
+        item.price <= 0 ||
+        item.originalPrice <= item.price
+      ) {
+        return null
+      }
+      return item.price / item.originalPrice
+    }
+    sorted.sort((a, b) => {
+      const da = discountRatio(a)
+      const db = discountRatio(b)
+      if (da === null && db !== null) return 1
+      if (da !== null && db === null) return -1
+      if (da !== null && db !== null && da !== db) return da - db
+      return byTimeDesc(a, b)
+    })
+  } else if (sort === 'priceAsc' || sort === 'priceDesc') {
+    const asc = sort === 'priceAsc'
+    sorted.sort((a, b) => {
+      const aNoPrice = !a.price || a.price <= 0
+      const bNoPrice = !b.price || b.price <= 0
+      // 无价格排在后面（升序降序一致）
+      if (aNoPrice && !bNoPrice) return 1
+      if (!aNoPrice && bNoPrice) return -1
+      if (aNoPrice && bNoPrice) return byTimeDesc(a, b)
+      if (a.price !== b.price) return asc ? a.price - b.price : b.price - a.price
+      return byTimeDesc(a, b)
+    })
+  } else {
+    sorted.sort(byTimeDesc)
+  }
+  return sorted
+}
