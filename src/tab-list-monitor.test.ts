@@ -657,7 +657,7 @@ describe('monitorTabList 每日重建基线', () => {
     // 重建后已见集合就是当天全量，3、4 不会被当成新商品推送
     expect(progresses[resetIndex].seenTotal).toBe(4)
     expect(mocks.sendEmail).toHaveBeenCalledTimes(0)
-    expect(logs.some(line => line.includes('每日 04:00/23:00 重建基线'))).toBe(true)
+    expect(logs.some(line => line.includes('每日 04:00/16:40 重建基线'))).toBe(true)
 
     // 同一天再跑一轮，不应该重复重建
     await vi.advanceTimersByTimeAsync(60_000)
@@ -666,12 +666,12 @@ describe('monitorTabList 每日重建基线', () => {
     controller.abort()
   })
 
-  it('到 23:00 也会清空已见记录并全量重建（每晚一次）', async () => {
+  it('自定义 dailyResetTimes 的单时点也会触发重建', async () => {
     vi.setSystemTime(new Date(2026, 10, 10, 8, 0, 0))
     queuePageRounds(
       [['1', '2']], // 08:00 初始化
       [['1', '2']], // 08:01 正常检测
-      [['1', '2', '3', '4']], // 23:01 每晚重建：全量抓到 3、4
+      [['1', '2', '3', '4']], // 23:01 重建：全量抓到 3、4
       [['1', '2']] // 23:02 正常检测
     )
 
@@ -683,7 +683,7 @@ describe('monitorTabList 每日重建基线', () => {
 
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, minChangeCount: 10 },
+      { tabId: '146453', interval: 60, minChangeCount: 10, dailyResetTimes: ['23:00'] },
       progress => progresses.push(progress)
     )
 
@@ -691,18 +691,63 @@ describe('monitorTabList 每日重建基线', () => {
     await vi.advanceTimersByTimeAsync(60_000) // 08:01 一轮
     expect(mocks.sendEmail).toHaveBeenCalledTimes(0)
 
-    // 跳到当天 23:00 之后，下一轮应当触发重建
+    // 跳到自定义时点 23:00 之后，下一轮应当触发重建
     vi.setSystemTime(new Date(2026, 10, 10, 23, 0, 30))
     await vi.advanceTimersByTimeAsync(60_000)
 
     const resetIndex = progresses.findIndex(item => item.resetSeen)
     expect(resetIndex).toBeGreaterThan(-1)
     expect(progresses[resetIndex].seenTotal).toBe(4)
-    expect(logs.some(line => line.includes('每日 04:00/23:00 重建基线'))).toBe(true)
+    // 自定义单时点：日志只显示该时点
+    expect(logs.some(line => line.includes('每日 23:00 重建基线'))).toBe(true)
+    expect(logs.some(line => line.includes('16:40'))).toBe(false)
 
     // 同一晚再跑一轮不重复重建
     await vi.advanceTimersByTimeAsync(60_000)
     expect(progresses.filter(item => item.resetSeen)).toHaveLength(1)
+
+    controller.abort()
+  })
+
+  it('dailyResetTimes 分钟级时点（16:40）触发重建，多时点去重排序', async () => {
+    vi.setSystemTime(new Date(2026, 10, 10, 8, 0, 0))
+    queuePageRounds(
+      [['1', '2']], // 08:00 初始化
+      [['1', '2']], // 08:01 正常检测
+      [['1', '2', '3', '4']], // 16:41 重建：全量抓到 3、4
+      [['1', '2']] // 16:42 正常检测
+    )
+
+    const progresses: TabMonitorProgress[] = []
+    const logs: string[] = []
+    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
+      logs.push(args.map(String).join(' '))
+    })
+
+    const { controller } = createCancellableTabMonitor(
+      { recipient: 'dev@example.com', tabName: '测试 Tab' },
+      {
+        tabId: '146453',
+        interval: 60,
+        minChangeCount: 10,
+        // 乱序 + 重复，验证解析后去重排序；默认时点被自定义覆盖
+        dailyResetTimes: ['16:40', '04:00', '16:40'],
+      },
+      progress => progresses.push(progress)
+    )
+
+    await vi.advanceTimersByTimeAsync(0) // 初始化
+    await vi.advanceTimersByTimeAsync(60_000) // 08:01 一轮
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(0)
+
+    // 跳到 16:40 之后，下一轮应当触发重建
+    vi.setSystemTime(new Date(2026, 10, 10, 16, 40, 30))
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    const resetIndex = progresses.findIndex(item => item.resetSeen)
+    expect(resetIndex).toBeGreaterThan(-1)
+    expect(progresses[resetIndex].seenTotal).toBe(4)
+    expect(logs.some(line => line.includes('每日 04:00/16:40 重建基线'))).toBe(true)
 
     controller.abort()
   })

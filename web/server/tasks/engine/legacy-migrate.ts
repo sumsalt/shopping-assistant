@@ -236,6 +236,13 @@ export const migrateTab = (raw: Raw): MigratedTask => {
         ...(config.dailyResetEnabled !== undefined
           ? { dailyResetEnabled: Boolean(config.dailyResetEnabled) }
           : {}),
+        ...(Array.isArray(config.dailyResetTimes) && config.dailyResetTimes.length > 0
+          ? {
+              dailyResetTimes: config.dailyResetTimes
+                .map((t: unknown) => String(t).trim())
+                .filter((t: string) => /^(\d{1,2}):([0-5]\d)$/.test(t)),
+            }
+          : {}),
         ...(config.dailyResetHour !== undefined
           ? { dailyResetHour: num(config.dailyResetHour) }
           : {}),

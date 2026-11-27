@@ -18,6 +18,8 @@ interface TabMonitorConfig {
   minChangeCount?: number
   /** 监控模式：accumulate 累计新商品 / diff 逐轮对比 */
   mode?: 'accumulate' | 'diff'
+  /** 每日重建时刻列表（HH:mm，可多个），默认 ['04:00','16:40'] */
+  dailyResetTimes?: string[]
   /** 监控来源：tab（默认）/ coupon 优惠券 */
   source?: 'tab' | 'coupon'
   /** 优惠券 ID（source=coupon 时必填） */
@@ -87,6 +89,9 @@ export const useTabMonitor = () => {
       maxPrice: config.maxPrice || 0,
       minChangeCount: config.minChangeCount || 2,
       mode: config.mode ?? 'accumulate',
+      ...(config.dailyResetTimes && config.dailyResetTimes.length > 0
+        ? { dailyResetTimes: config.dailyResetTimes }
+        : {}),
       ...(isCoupon ? { source: 'coupon' as const, couponId: config.couponId ?? config.tabId } : {}),
     }
 

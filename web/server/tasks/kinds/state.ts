@@ -146,7 +146,11 @@ export interface TabTaskState {
     maxPrice?: number
     minChangeCount?: number
     dailyResetEnabled?: boolean
+    /** 每日重建时刻（HH:mm，支持分钟粒度），默认 ['04:00','16:40'] */
+    dailyResetTimes?: string[]
+    /** 旧配置：整点列表，仅 dailyResetTimes 缺省时生效 */
     dailyResetHours?: number[]
+    /** 旧配置：单个整点，优先级最低 */
     dailyResetHour?: number
   }
   checkCount: number

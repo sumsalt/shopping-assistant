@@ -33,6 +33,24 @@ const num = (value: unknown, fallback: number): number => {
   return Number.isFinite(parsed) ? parsed : fallback
 }
 
+/**
+ * 规范化每日重建时刻列表：只接受 "HH:mm"（0-23:00-59），去重、排序、最多 10 个。
+ * 非法项丢弃；全部非法时返回 undefined（交给 core 用默认值）。
+ */
+const normalizeResetTimes = (value: unknown): string[] | undefined => {
+  if (!Array.isArray(value)) return undefined
+  const valid = value
+    .map(item => {
+      const match = /^(\d{1,2}):([0-5]\d)$/.exec(String(item ?? '').trim())
+      if (!match) return null
+      const hour = Math.min(23, Number(match[1]))
+      return `${String(hour).padStart(2, '0')}:${match[2]}`
+    })
+    .filter((item): item is string => item !== null)
+  const unique = Array.from(new Set(valid)).sort()
+  return unique.length > 0 ? unique.slice(0, 10) : undefined
+}
+
 const pushEvent = (state: TabTaskState, event: ReturnType<typeof makeEvent>): void => {
   const key = `${event.type}:${Math.floor(event.at / 1000)}`
   if (state.events.some(item => `${item.type}:${Math.floor(item.at / 1000)}` === key)) return
@@ -52,6 +70,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
 
   create({ body, user }) {
     const source: 'tab' | 'coupon' = body?.config?.source === 'coupon' ? 'coupon' : 'tab'
+    const dailyResetTimes = normalizeResetTimes(body?.config?.dailyResetTimes)
     const couponId =
       source === 'coupon' ? String(body?.config?.couponId ?? body?.couponId ?? '').trim() : ''
 
@@ -85,6 +104,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           ...(body?.config?.minChangeCount !== undefined
             ? { minChangeCount: num(body.config.minChangeCount, 2) }
             : {}),
+          ...(dailyResetTimes ? { dailyResetTimes } : {}),
           ...(body?.config?.dailyResetEnabled !== undefined
             ? { dailyResetEnabled: Boolean(body.config.dailyResetEnabled) }
             : {}),

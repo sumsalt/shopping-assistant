@@ -64,16 +64,23 @@ export interface TabMonitorConfig {
   /** 触发提醒的阈值（accumulate 下是累计新增数，diff 下是单轮变化数，默认10） */
   minChangeCount?: number;
   /**
-   * 每天重建基线的时刻列表（本地时间 0-23，默认 [4, 23]，即凌晨 4 点和晚上 11 点）
+   * 每天重建基线的时刻列表（本地时间 "HH:mm"，支持分钟粒度）。
+   * 默认 ['04:00', '16:40']（凌晨 4 点和下午 4 点 40 分）。
    *
    * 任务跨天运行时，每天到这些点会清空已见记录并重新全量抓取，
    * 以当下在售的商品作为新一轮的起点：期间已下架的商品被移出记录，
    * 之后重新上架会再次计入新商品。
+   * 可配置一个或多个时刻；优先级高于旧字段 dailyResetHour / dailyResetHours。
+   */
+  dailyResetTimes?: string[];
+  /**
+   * 每天重建基线的时刻列表（本地时间 0-23 整点，旧配置兼容）。
+   * 新任务请用 dailyResetTimes（支持分钟）；仅在未传 dailyResetTimes 时生效。
    */
   dailyResetHours?: number[];
   /**
-   * 每天重建基线的单个时刻（本地时间 0-23，旧配置兼容）。
-   * 传了它则覆盖 dailyResetHours 的默认值，退化为单时点。
+   * 每天重建基线的单个整点（本地时间 0-23，旧配置兼容）。
+   * 仅在未传 dailyResetTimes / dailyResetHours 时生效。
    */
   dailyResetHour?: number;
   /** 是否启用每日重建基线，默认开启 */
@@ -504,6 +511,7 @@ export const createCancellableTabMonitor = (
       minChangeCount = 2,
       initialCheckCount = 0,
       initialDetectedCount = 0,
+      dailyResetTimes,
       dailyResetHours,
       dailyResetHour,
       dailyResetEnabled = true,
@@ -534,17 +542,38 @@ export const createCancellableTabMonitor = (
     // 监控模式：老任务没有该字段，按累计模式处理（与线上已有行为一致）
     const mode: TabMonitorMode = config.mode === 'diff' ? 'diff' : 'accumulate';
 
-    // 每日重建时刻列表：优先用新的 multi 配置；旧的单时点配置 dailyResetHour 兼容成单元素；
-    // 都没传则用默认 [4, 23]（凌晨 4 点 + 晚上 11 点）。去重后兜底到 0-23 整数。
-    const rawResetHours: number[] =
-      dailyResetHour !== undefined
-        ? [dailyResetHour]
-        : dailyResetHours && dailyResetHours.length > 0
-          ? dailyResetHours
-          : [4, 23];
-    const resetHours = Array.from(
-      new Set(rawResetHours.map(hour => Math.min(23, Math.max(0, Math.floor(hour)))))
+    // 每日重建时刻统一换算成「当天的分钟数」（0~1439），支持 HH:mm 分钟粒度。
+    // 优先级：dailyResetTimes（新，分钟级）> dailyResetHour（旧，单整点）
+    //        > dailyResetHours（旧，多整点）> 默认 ['04:00','16:40']。
+    const parseResetTime = (value: string | number): number | null => {
+      if (typeof value === 'number') {
+        if (!Number.isFinite(value)) return null;
+        const hour = Math.min(23, Math.max(0, Math.floor(value)));
+        return hour * 60;
+      }
+      const match = /^(\d{1,2}):([0-5]\d)$/.exec(String(value).trim());
+      if (!match) return null;
+      const hour = Math.min(23, Number(match[1]));
+      return hour * 60 + Number(match[2]);
+    };
+    const rawResetTimes: Array<string | number> =
+      dailyResetTimes && dailyResetTimes.length > 0
+        ? dailyResetTimes
+        : dailyResetHour !== undefined
+          ? [dailyResetHour]
+          : dailyResetHours && dailyResetHours.length > 0
+            ? dailyResetHours
+            : ['04:00', '16:40'];
+    // 全部解析失败时回退到默认，避免空列表导致每日重建永不触发
+    const parsedMinutes = rawResetTimes
+      .map(parseResetTime)
+      .filter((minutes): minutes is number => minutes !== null);
+    const resetMinutes = Array.from(
+      new Set(parsedMinutes.length > 0 ? parsedMinutes : [4 * 60, 16 * 60 + 40])
     ).sort((a, b) => a - b);
+    /** 分钟数格式化为 HH:mm（仅用于日志展示） */
+    const formatResetTime = (minutes: number): string =>
+      `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
     // 初始化状态
     let previousList: CollectionStockResult[] = [];
@@ -622,18 +651,18 @@ export const createCancellableTabMonitor = (
     let pendingNewProducts: CollectionStockResult[] = [];
 
     /**
-     * 最近一个「每日重建时刻」的时间戳（可能有多个时点，如 04:00 / 23:00）
+     * 最近一个「每日重建时刻」的时间戳（可能有多个时点，如 04:00 / 16:40）
      *
      * 对每个时点算出「最近一次已过去的该时刻」，取其中最大的那个作为边界。
      * 只要上次重建早于该边界，就说明有重建点还没执行过。
-     * 例：04:00 重建后，当天 05:00~22:59 的边界仍是当天 04:00，不会重复触发；
-     *     到 23:00 边界变成当天 23:00，会再触发一次。
+     * 例：04:00 重建后，当天 04:01~16:39 的边界仍是当天 04:00，不会重复触发；
+     *     到 16:40 边界变成当天 16:40，会再触发一次。
      */
     const lastDailyResetBoundary = (now: Date): number => {
       let latest = 0;
-      for (const hour of resetHours) {
+      for (const minutes of resetMinutes) {
         const boundary = new Date(now);
-        boundary.setHours(hour, 0, 0, 0);
+        boundary.setHours(Math.floor(minutes / 60), minutes % 60, 0, 0);
         if (boundary.getTime() > now.getTime()) {
           boundary.setDate(boundary.getDate() - 1);
         }
@@ -990,7 +1019,7 @@ export const createCancellableTabMonitor = (
           observeFirstPageOrder(list.slice(0, pageSize), checkCount, true);
 
           console.log(
-            `[Tab监控] 每日 ${resetHours.map(hour => String(hour).padStart(2, '0') + ':00').join('/')} 重建基线：清空已见 ${clearedCount} 个，重新抓取 ${list.length} 个商品（${pagesFetched} 页），Tab ID: ${tabId}`
+            `[Tab监控] 每日 ${resetMinutes.map(formatResetTime).join('/')} 重建基线：清空已见 ${clearedCount} 个，重新抓取 ${list.length} 个商品（${pagesFetched} 页），Tab ID: ${tabId}`
           );
 
           reportProgress(records, true);

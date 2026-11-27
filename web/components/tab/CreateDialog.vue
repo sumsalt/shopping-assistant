@@ -124,8 +124,48 @@
           <p class="mt-2 text-xs text-gray-500">
             每轮先只查第一页；第一页出现新商品时，自动翻页抓取全部商品；没有新商品的轮次只看第一页。
           </p>
-          <p class="mt-1 text-xs text-gray-400">
-            任务跨天运行时，每天凌晨 04:00 和晚上 23:00 各会清空已记录商品并重新抓取一次，以当时的在售商品作为新一轮的起点。
+        </div>
+
+        <!-- 每日重建时间：可配置一个或多个时刻，到点清空已记录商品并全量重建 -->
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">每日重建时间</label>
+          <div class="space-y-2">
+            <div
+              v-for="(time, index) in form.dailyResetTimes"
+              :key="index"
+              class="flex items-center gap-2"
+            >
+              <input
+                v-model="form.dailyResetTimes[index]"
+                type="time"
+                class="w-32 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+              />
+              <button
+                type="button"
+                class="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                :disabled="form.dailyResetTimes.length <= 1"
+                title="删除该时间"
+                @click="removeResetTime(index)"
+              >
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="mt-2 inline-flex items-center gap-1 text-sm text-blue-600 hover:text-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
+            :disabled="form.dailyResetTimes.length >= 10"
+            @click="addResetTime"
+          >
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+            </svg>
+            添加时间
+          </button>
+          <p class="mt-1 text-xs text-gray-500">
+            任务跨天运行时，每天到这些时刻会清空已记录商品并重新抓取一次，以当时的在售商品作为新一轮的起点。可配置一个或多个。
           </p>
         </div>
 
@@ -238,6 +278,7 @@ const defaultForm = () => ({
   sort: 1,
   mode: 'accumulate' as 'accumulate' | 'diff',
   minChangeCount: 2,
+  dailyResetTimes: ['04:00', '16:40'] as string[],
 })
 
 const tabOptions = TAB_OPTIONS.map(tab => ({
@@ -274,12 +315,29 @@ const handleSelectFromDropdown = () => {
   form.value.tabName = selected.name
 }
 
+/** 添加一个重建时刻（默认 00:00，最多 10 个） */
+const addResetTime = () => {
+  if (form.value.dailyResetTimes.length >= 10) return
+  form.value.dailyResetTimes.push('00:00')
+}
+
+/** 删除一个重建时刻，至少保留一个 */
+const removeResetTime = (index: number) => {
+  if (form.value.dailyResetTimes.length <= 1) return
+  form.value.dailyResetTimes.splice(index, 1)
+}
+
 const handleSubmit = async () => {
   if (!form.value.tabId.trim() || !form.value.tabName.trim()) return
 
   const isCoupon = form.value.source === 'coupon'
+  // 重建时刻：去空、去重、排序后提交（服务端也会再校验一层）
+  const resetTimes = Array.from(
+    new Set(form.value.dailyResetTimes.map(t => String(t).trim()).filter(t => /^\d{1,2}:\d{2}$/.test(t)))
+  ).sort()
   const taskId = await createTabMonitorTask({
     ...form.value,
+    dailyResetTimes: resetTimes.length > 0 ? resetTimes : ['04:00', '16:40'],
     // coupon 模式下 tabId 即券 ID，同时透传 couponId；排序按抓包默认 0
     ...(isCoupon
       ? { couponId: form.value.tabId.trim(), sort: 0 }
