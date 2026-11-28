@@ -62,4 +62,5 @@ sshpass -p '<服务器密码>' ssh ubuntu@43.143.118.204 \
     - 任务生命周期：create 只调 `ensureCollected`；`resolveAccount` 对 collection 通道返回**下单账号**（创建时当前激活账号的快照 ID，不下发 secret）；run 时不启自身循环，改为订阅引擎，下单按 `record.accountId` 现取凭证（账号被删 / 掉登录态则只通知 + 告警，不下单）；自然结束（命中 / 到期）与删除都在 `finish` 里**先 `releaseCollected` 再注销订阅**，`onRemove` 同序（反了引擎会先停、没人清理）。
     - 恢复期：`restoreAllTasks` 用 `beginCollectionRestore/endCollectionRestore` 包住，所有任务订阅就绪后才统一拉起引擎；保存设置时若有在跑订阅且账号变更，直接拒绝并提示先处理任务。
     - 限制：收藏夹通道不能选 SKU、不支持券后价 / 折扣计算、价格只支持指定目标价（collection 时强制 triggerMode=price）。一商品只能有一个收藏夹监控。
-- 部署到实验机时目标地址是 `1.13.23.184`，不要误覆盖主线 `43.143.118.204`。
+- 第三台服务器：`ubuntu@1.13.184.137`（密码同主线），应用目录同为 `/var/www/shopping-assistant`，PM2 名 `shopping-assistant`。初始化时同步了 `ecosystem.config.cjs` 与账号，任务库为空（故意不同步任务）。Nginx 反代 80 → 3000，本机 80 / 3000 均返回 302 → /login。
+- **部署必须覆盖三台**：`43.143.118.204`（主线）、`1.13.23.184`（实验机）、`1.13.184.137`（第三台）。三台都用 `.output.next → .output` 原子切换 + pm2 重载的同一套流程，不要只部署前两台。
