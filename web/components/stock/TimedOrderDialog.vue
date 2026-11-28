@@ -277,7 +277,7 @@ const {
   resolveProductId: () => props.product?.productId,
   // 定时下单只有下单这一种用途，打开就要能选规格
   skusOnOpen: true,
-  defaultNum: 1,
+  defaultNum: 5,
   // 用「自动下单开关」驱动地址 / 规格预取，界面不展示这个开关
   defaultEnabled: true,
   isActive: () => props.open,
@@ -337,6 +337,9 @@ const planPresets = computed(() => {
 
   const tomorrow = new Date()
   tomorrow.setDate(tomorrow.getDate() + 1)
+  const tomorrowEarly = new Date(tomorrow)
+  tomorrowEarly.setHours(7, 5, 0, 0)
+  presets.push({ label: '明早 07:05', value: toInputMinute(tomorrowEarly) })
   tomorrow.setHours(8, 0, 0, 0)
   presets.push({ label: '明早 08:00', value: toInputMinute(tomorrow) })
 
