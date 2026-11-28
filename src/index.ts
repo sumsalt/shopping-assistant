@@ -80,6 +80,10 @@ export { httpRequest, httpPost } from './utils/http';
 
 // 导出库存查询主函数
 export { checkStock, checkCollectionStock, getProductSkus, getOrderList, addProductToCollection, removeProductFromCollection } from './stock-check';
+
+// 订单详情（地址 / 优惠 / 运费拆分 / 包裹物流）
+export { getOrderDetail } from './order-detail';
+export type { OrderDetailRequest } from './order-detail';
 export type { CheckStockOptions, CollectionStockRequest, ProductSkuRequest, OrderListRequest, AddCollectionRequest, RemoveCollectionRequest } from './stock-check';
 
 // 导出关键词商品搜索（类型 KeywordSearchItem / KeywordSearchResult 由 export * from './types' 带出）

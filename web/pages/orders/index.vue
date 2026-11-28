@@ -143,7 +143,15 @@
               {{ remainingLabel(order.cancelExpireAt) }}
             </span>
           </div>
-          <span class="ml-auto shrink-0 text-xs text-gray-500">{{ formatOrderTime(order.addTime) }}</span>
+          <span class="ml-auto shrink-0 flex items-center gap-3">
+            <span class="text-xs text-gray-500">{{ formatOrderTime(order.addTime) }}</span>
+            <NuxtLink
+              :to="detailLink(order.orderSn)"
+              class="text-xs text-blue-600 hover:text-blue-700"
+            >
+              详情 →
+            </NuxtLink>
+          </span>
         </header>
 
         <!-- 商品明细 -->
@@ -329,6 +337,12 @@ const statusVariant = (name: string): 'default' | 'success' | 'warning' | 'dange
 const goToProduct = (productId: string) => {
   navigateTo(`/stock/${productId}`)
 }
+
+/** 订单详情链接：带上指定账号，详情页查询同一账号口径 */
+const detailLink = (orderSn: string) =>
+  accountId.value
+    ? { path: `/orders/${orderSn}`, query: { accountId: accountId.value } }
+    : `/orders/${orderSn}`
 
 onMounted(() => {
   refresh()

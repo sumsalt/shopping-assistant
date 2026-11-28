@@ -20,6 +20,7 @@ import type {
   CheckoutLine,
   CheckoutReady,
   CheckoutSettledItem,
+  OrderDetail,
   OrderListResult,
   OrderStatusTab,
   RenewOrderResult,
@@ -33,10 +34,12 @@ import { StockCheckError, StockCheckErrorType } from '../../types';
 import * as EP from './endpoints';
 import { YishouClient } from './client';
 import {
+  mapOrderDetail,
   mapOrderListItem,
   mapYishouAddress,
   toOptionalNumber,
   type YishouAddressRaw,
+  type YishouOrderDetailRaw,
   type YishouOrderRaw,
 } from './mappers';
 import {
@@ -515,6 +518,26 @@ export class YishouOrderApi {
       expireAt: Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : undefined,
       orderAmount: Number.isFinite(amount) && amount > 0 ? amount : undefined,
     };
+  }
+
+  /**
+   * 订单详情（完整字段，详情页用）
+   *
+   * 与上面的精简版分工：精简版只取 expireAt / orderAmount 给下单、续期回查；
+   * 这里返回收货地址、优惠明细、运费拆分、包裹物流的完整映射结果。
+   *
+   * @param flow 业务流：人工查看传 'manual'（bypass），不占监控队列；缺省沿用实例 flow
+   */
+  async getOrderDetailFull(orderSn: string, flow?: GateFlow): Promise<OrderDetail> {
+    this.client.requireAuth(ORDER_LIST_AUTH_MESSAGE);
+
+    const data = await this.client.post<YishouOrderDetailRaw>(
+      EP.ORDER_DETAIL,
+      { order_sn: orderSn },
+      flow
+    );
+
+    return mapOrderDetail(data ?? {});
   }
 
   // ==================== 待支付订单续期（抓包 1.1 / 1.4） ====================

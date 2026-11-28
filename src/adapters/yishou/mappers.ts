@@ -7,6 +7,10 @@
 
 import type {
   CollectionStockResult,
+  OrderDetail,
+  OrderDetailDiscount,
+  OrderDetailGoods,
+  OrderDetailParcel,
   OrderGoodsItem,
   OrderListItem,
   PriceSnapshot,
@@ -535,6 +539,266 @@ export const mapOrderListItem = (raw: YishouOrderRaw): OrderListItem => {
     ...(cancelExpireAt ? { cancelExpireAt } : {}),
     message: raw.order_msg_text ?? '',
     items,
+  };
+};
+
+// ==================== 订单详情 ====================
+
+/**
+ * 订单详情里的商品
+ *
+ * 详情接口的字段口径和列表不同：件数是 `buy_num_total`（列表叫 `num`），
+ * 另带 `shop_price_real`（优惠摊到单价后的实付价）与 `shipped_num_total`。
+ * 详情不返回 attribute / selected，所以规格文案通常为空。
+ */
+export interface YishouOrderDetailGoodsRaw extends YishouOrderGoodsRaw {
+  buy_num_total?: string | number;
+  shop_price_real?: string | number;
+  shipped_num_total?: string | number;
+}
+
+/** 订单详情按供应商分组：一个订单可能来自多个发货地 */
+export interface YishouOrderDetailGroupRaw {
+  /** 发货地，如「杭州发货商品」 */
+  origin_name?: string;
+  goods?: YishouOrderDetailGoodsRaw[];
+}
+
+/** 订单包裹（一单可能拆多个包裹、多个运单号） */
+export interface YishouOrderParcelRaw {
+  /** 快递单号 */
+  shipped_num?: string;
+  /** 快递公司编码，如 yuantong */
+  shipping_name?: string;
+  /** 快递公司名称，如 圆通 */
+  shipping_conpany?: string;
+  shipping_company_telephone?: string;
+  /** 发货时间 */
+  shipping_time?: string;
+  /** 发货地，如「杭州发货」 */
+  origin_name?: string;
+  buy_num?: string | number;
+  total_num?: string | number;
+  fee?: string | number;
+  parcel_weight?: string | number;
+  /** "1" 已签收 */
+  is_complete?: string | number;
+}
+
+/** 订单详情原始响应（只声明用得到的字段） */
+export interface YishouOrderDetailRaw {
+  order_sn?: string;
+  order_status?: string | number;
+  order_status_name?: string;
+  add_time?: string;
+  /** 支付方式明细，多行文本 */
+  pay_way?: string;
+  /** 秒级时间戳 */
+  cancel_expire?: string | number;
+  goods_amount?: string | number;
+  /** 预付运费 */
+  shipping_fee?: string | number;
+  /** 实付运费 */
+  paid_shipping_fee?: string | number;
+  /** 按实际重量结算的运费 */
+  real_shipping_fee?: string | number;
+  /** 多退的运费 */
+  refund_shipping_fee?: string | number;
+  order_amount?: string | number;
+  consignee?: string;
+  mobile?: string;
+  address?: string;
+  custom_note?: string;
+  /** 发货选项，如「发货选项：全部囤货」 */
+  delivery_option_name?: string;
+  /** 红包抵扣 */
+  coupon_derate?: string | number;
+  /** 红包面额（一手给整数，如 5） */
+  cash_coupon?: string | number;
+  /** 满减 */
+  full_scale_derate?: string | number;
+  /** 单件折扣 */
+  alone_derate?: string | number;
+  /** 返利 */
+  rebate_money?: string | number;
+  /** 优惠明细，页面直接展示 title / desc */
+  derate_list?: { title?: string; desc?: string }[];
+  /** 运费详情弹窗的数据与文案 */
+  shipping_pop?: {
+    sub_title?: string;
+    /** "1" 包邮 */
+    is_pinkage?: string;
+    /** 形如「(重量1.38kg)」 */
+    weight_total?: string;
+    /** 下面三个是带「￥」前缀的展示文案 */
+    shipping_fee?: string;
+    real_shipping_fee?: string;
+    refund_shipping_fee?: string;
+    real_pay_shipping_fee?: string;
+  };
+  /** 预估重量（kg 数值字符串） */
+  weight_total?: string;
+  parcel?: YishouOrderParcelRaw[];
+  shipping_info?: {
+    buy_num?: string | number;
+    shipped_num?: string | number;
+    signed_num?: string | number;
+    stockout_num?: string | number;
+  };
+  purchased?: YishouOrderDetailGroupRaw[];
+}
+
+/** 计数字段统一成非负整数（"1" / 1 / "" → 1 / 0） */
+const toCountOrZero = (value?: string | number): number => {
+  const parsed = Number.parseInt(String(value ?? ''), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+};
+
+/** 从「(重量1.38kg)」这类文案里抠出重量数值 */
+const parseWeightText = (text?: string): number | undefined => {
+  const match = /(\d+(?:\.\d+)?)\s*kg/i.exec(String(text ?? ''));
+  return match ? Number(match[1]) : undefined;
+};
+
+/** 详情商品 → 内部结构 */
+const mapOrderDetailGoods = (
+  raw: YishouOrderDetailGoodsRaw,
+  originName: string
+): OrderDetailGoods => {
+  const realPrice = toOptionalNumber(raw.shop_price_real);
+  return {
+    goodsId: String(raw.goods_id ?? ''),
+    goodsNo: raw.goods_no ?? '',
+    goodsName: raw.goods_name ?? '',
+    goodsImage: raw.goods_thumb ?? '',
+    // 详情接口不返回规格字段，通常为空串
+    specText: formatOrderSpec(raw.attribute, raw.selected),
+    price: toOptionalNumber(raw.shop_price) ?? 0,
+    num: toCountOrZero(raw.buy_num_total ?? raw.num),
+    goodsStatus: String(raw.goods_status ?? ''),
+    ...(realPrice !== undefined ? { realPrice } : {}),
+    shippedNum: toCountOrZero(raw.shipped_num_total),
+    originName,
+  };
+};
+
+/**
+ * 优惠明细
+ *
+ * 优先用一手 derate_list（title/desc 是给用户看的现成文案）；
+ * 缺失时按四项金额兜底拼，避免有优惠却不展示。
+ */
+const mapOrderDetailDiscounts = (
+  raw: YishouOrderDetailRaw
+): { discounts: OrderDetailDiscount[]; total?: number } => {
+  const discounts: OrderDetailDiscount[] = (raw.derate_list ?? [])
+    .filter(item => Boolean(item?.title?.trim() || item?.desc?.trim()))
+    .map(item => ({
+      title: item.title?.trim() || '优惠',
+      desc: item.desc?.trim() || '',
+    }));
+
+  const amounts: { title: string; value: number }[] = [
+    { title: '红包抵扣', value: toOptionalNumber(raw.coupon_derate) ?? 0 },
+    { title: '满减优惠', value: toOptionalNumber(raw.full_scale_derate) ?? 0 },
+    { title: '单件折扣', value: toOptionalNumber(raw.alone_derate) ?? 0 },
+    { title: '返利', value: toOptionalNumber(raw.rebate_money) ?? 0 },
+  ].filter(item => item.value > 0);
+
+  if (discounts.length === 0) {
+    for (const item of amounts) {
+      discounts.push({ title: item.title, desc: `-¥${item.value.toFixed(2)}` });
+    }
+  }
+
+  const total = amounts.reduce((sum, item) => sum + item.value, 0);
+  return { discounts, ...(total > 0 ? { total } : {}) };
+};
+
+/** 订单详情 → 内部结构 */
+export const mapOrderDetail = (raw: YishouOrderDetailRaw): OrderDetail => {
+  const items = (raw.purchased ?? []).flatMap(group =>
+    (group.goods ?? []).map(goods => mapOrderDetailGoods(goods, group.origin_name ?? ''))
+  );
+
+  const { discounts, total: discountTotal } = mapOrderDetailDiscounts(raw);
+
+  const expireSeconds = Number(raw.cancel_expire);
+  const cancelExpireAt =
+    Number.isFinite(expireSeconds) && expireSeconds > 0 ? expireSeconds * 1000 : undefined;
+
+  const goodsAmount = toOptionalNumber(raw.goods_amount);
+  const orderAmount = toOptionalNumber(raw.order_amount);
+  const prepaidFee = toOptionalNumber(raw.shipping_fee);
+  const paidFee = toOptionalNumber(raw.paid_shipping_fee) ?? prepaidFee;
+  const realFee = toOptionalNumber(raw.real_shipping_fee);
+  const refundFee = toOptionalNumber(raw.refund_shipping_fee);
+  const shippingPop = raw.shipping_pop ?? {};
+  const weight =
+    parseWeightText(shippingPop.weight_total) ?? toOptionalNumber(raw.weight_total);
+
+  const parcels: OrderDetailParcel[] = (raw.parcel ?? [])
+    .map(item => ({
+      trackingNo: item.shipped_num?.trim() ?? '',
+      company: item.shipping_conpany ?? '',
+      companyCode: item.shipping_name ?? '',
+      phone: item.shipping_company_telephone ?? '',
+      shippingTime: item.shipping_time ?? '',
+      originName: item.origin_name ?? '',
+      buyNum: toCountOrZero(item.buy_num),
+      totalNum: toCountOrZero(item.total_num),
+      ...(toOptionalNumber(item.fee) !== undefined ? { fee: toOptionalNumber(item.fee) } : {}),
+      ...(toOptionalNumber(item.parcel_weight) !== undefined
+        ? { weight: toOptionalNumber(item.parcel_weight) }
+        : {}),
+      completed: String(item.is_complete ?? '') === '1',
+    }))
+    // 没有单号也没有快递公司的空包占位不展示
+    .filter(item => Boolean(item.trackingNo || item.company));
+
+  const progressRaw = raw.shipping_info;
+  const progress =
+    progressRaw && Object.keys(progressRaw).length > 0
+      ? {
+          buyNum: toCountOrZero(progressRaw.buy_num),
+          shippedNum: toCountOrZero(progressRaw.shipped_num),
+          signedNum: toCountOrZero(progressRaw.signed_num),
+          stockoutNum: toCountOrZero(progressRaw.stockout_num),
+        }
+      : undefined;
+
+  return {
+    orderSn: raw.order_sn ?? '',
+    status: String(raw.order_status ?? ''),
+    statusName: raw.order_status_name ?? '',
+    addTime: raw.add_time ?? '',
+    payWay: raw.pay_way ?? '',
+    ...(cancelExpireAt ? { cancelExpireAt } : {}),
+    ...(goodsAmount !== undefined ? { goodsAmount } : {}),
+    ...(paidFee !== undefined ? { shippingFee: paidFee } : {}),
+    ...(orderAmount !== undefined ? { orderAmount } : {}),
+    note: raw.custom_note ?? '',
+    deliveryOptionName: raw.delivery_option_name ?? '',
+    address: {
+      consignee: raw.consignee ?? '',
+      mobile: raw.mobile ?? '',
+      address: raw.address ?? '',
+    },
+    items,
+    discounts,
+    ...(discountTotal !== undefined ? { discountTotal } : {}),
+    shipping: {
+      ...(prepaidFee !== undefined ? { prepaidFee } : {}),
+      ...(paidFee !== undefined ? { paidFee } : {}),
+      ...(realFee !== undefined ? { realFee } : {}),
+      ...(refundFee !== undefined ? { refundFee } : {}),
+      ...(weight !== undefined ? { weight } : {}),
+      tips: shippingPop.sub_title ?? '',
+      // 有实付运费且大于 0 就不算包邮；否则看一手 is_pinkage
+      freeShipping: paidFee === undefined ? shippingPop.is_pinkage === '1' : paidFee === 0,
+    },
+    parcels,
+    ...(progress ? { progress } : {}),
   };
 };
 

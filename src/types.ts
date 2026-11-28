@@ -742,6 +742,142 @@ export interface OrderListResult {
   hasMore: boolean;
 }
 
+// ==================== 订单详情 ====================
+
+/** 订单收货信息 */
+export interface OrderDetailAddress {
+  /** 收件人 */
+  consignee: string;
+  /** 联系手机号 */
+  mobile: string;
+  /** 完整地址（一手给的是单行字符串，没有省市区拆分字段） */
+  address: string;
+}
+
+/** 订单优惠明细（一手 derate_list：红包 / 满减 / 单件折扣等） */
+export interface OrderDetailDiscount {
+  /** 优惠名称，如「红包抵扣」 */
+  title: string;
+  /** 一手原样文案，如「-¥5.00」 */
+  desc: string;
+}
+
+/**
+ * 订单详情里的商品
+ *
+ * 在列表字段基础上补两个详情专有字段：实付单价（优惠摊到单价后的值）、已发件数。
+ * 详情接口的 goods 里没有规格 attribute/selected，specText 通常为空串。
+ */
+export interface OrderDetailGoods extends OrderGoodsItem {
+  /** 实付单价（一手 shop_price_real；原价见 price） */
+  realPrice?: number;
+  /** 已发货件数 */
+  shippedNum: number;
+  /** 供应商发货地，如「杭州发货商品」 */
+  originName: string;
+}
+
+/**
+ * 运费明细
+ *
+ * 一手把「预付 / 实际 / 实付 / 多退」拆成四个字段，页面要分开展示：
+ * 预付按预估重量收，实际按称重结算，差额多退少不补。
+ */
+export interface OrderDetailShipping {
+  /** 预付运费（一手 shipping_fee） */
+  prepaidFee?: number;
+  /** 实付运费（一手 paid_shipping_fee，缺省回落到预付） */
+  paidFee?: number;
+  /** 按实际重量结算的运费（一手 real_shipping_fee） */
+  realFee?: number;
+  /** 多退运费（一手 refund_shipping_fee） */
+  refundFee?: number;
+  /** 总重量（kg） */
+  weight?: number;
+  /** 计费说明，如「预付运费按预估重量计费，多退少不补」 */
+  tips: string;
+  /** 是否包邮 */
+  freeShipping: boolean;
+}
+
+/** 快递包裹（一手 parcel[]，一单可能拆成多个包裹、多个单号） */
+export interface OrderDetailParcel {
+  /** 快递单号 */
+  trackingNo: string;
+  /** 快递公司名称，如「圆通」 */
+  company: string;
+  /** 快递公司编码，如「yuantong」 */
+  companyCode: string;
+  /** 快递公司客服电话，如「95554」 */
+  phone: string;
+  /** 发货时间，一手原始格式 */
+  shippingTime: string;
+  /** 发货地，如「杭州发货」 */
+  originName: string;
+  /** 本包裹件数 */
+  buyNum: number;
+  /** 订单总件数 */
+  totalNum: number;
+  /** 本包裹运费 */
+  fee?: number;
+  /** 包裹重量（kg） */
+  weight?: number;
+  /** 是否已签收 */
+  completed: boolean;
+}
+
+/** 发货进度（一手 shipping_info） */
+export interface OrderShippingProgress {
+  /** 购买件数 */
+  buyNum: number;
+  /** 已发件数 */
+  shippedNum: number;
+  /** 已签收件数 */
+  signedNum: number;
+  /** 缺货件数 */
+  stockoutNum: number;
+}
+
+/** 订单详情（详情页数据源，来自 order/get_order_detail_v2） */
+export interface OrderDetail {
+  /** 订单号 */
+  orderSn: string;
+  /** 状态码（一手原值） */
+  status: string;
+  /** 状态文案，如「已发货」 */
+  statusName: string;
+  /** 下单时间，一手原始格式：2026-11-17 23:13:53 */
+  addTime: string;
+  /** 支付方式明细（一手是多行文本，如「支付宝支付 19.43\n红包抵扣 5」） */
+  payWay: string;
+  /** 待付款的支付截止时间（毫秒时间戳） */
+  cancelExpireAt?: number;
+  /** 商品金额（不含运费） */
+  goodsAmount?: number;
+  /** 实付运费 */
+  shippingFee?: number;
+  /** 订单实付总额 */
+  orderAmount?: number;
+  /** 买家备注 */
+  note: string;
+  /** 发货选项，如「发货选项：全部囤货」 */
+  deliveryOptionName: string;
+  /** 收货信息 */
+  address: OrderDetailAddress;
+  /** 商品明细（已按供应商分组拍平） */
+  items: OrderDetailGoods[];
+  /** 优惠明细 */
+  discounts: OrderDetailDiscount[];
+  /** 优惠合计（红包 + 满减 + 单件 + 返利） */
+  discountTotal?: number;
+  /** 运费明细 */
+  shipping: OrderDetailShipping;
+  /** 已发货包裹（未发货为空数组） */
+  parcels: OrderDetailParcel[];
+  /** 发货进度（未发货时可能缺失） */
+  progress?: OrderShippingProgress;
+}
+
 // ==================== 待支付订单续期 ====================
 
 /**

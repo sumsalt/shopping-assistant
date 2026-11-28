@@ -10,6 +10,7 @@ import type {
   PriceSnapshot,
   OrderListResult,
   OrderStatusTab,
+  OrderDetail,
   RenewOrderResult,
   WaitPayConfirmData,
   KeywordSearchResult,
@@ -87,6 +88,14 @@ export interface PlatformAdapter {
    * 不是所有平台都有订单能力：未实现时调用方应提示「当前平台不支持」。
    */
   getOrderList?(page?: number, pageSize?: number, status?: OrderStatusTab): Promise<OrderListResult>;
+
+  /**
+   * 查询单笔订单详情（完整字段，必须携带登录态）
+   *
+   * 比列表多出：收货地址、优惠明细、运费拆分（预付/实付/实际/多退）、包裹与运单号。
+   * 不是所有平台都支持；未实现时调用方应提示「当前平台不支持订单详情」。
+   */
+  getOrderDetailFull?(orderSn: string): Promise<OrderDetail>;
 
   /**
    * 关键词搜索商品（匿名可用；不是所有平台都支持）

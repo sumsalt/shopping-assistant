@@ -391,6 +391,15 @@ export class YishouAdapter extends BaseAdapter {
     return this.order.getOrderDetail(orderSn);
   }
 
+  /**
+   * 订单详情（完整字段，详情页用）
+   *
+   * 人工查看属于低频操作，走 manual（bypass），不和后台监控抢闸门队列。
+   */
+  getOrderDetailFull(orderSn: string) {
+    return this.order.getOrderDetailFull(orderSn, 'manual');
+  }
+
   // ==================== 合并订单 ====================
 
   /** 编辑待支付订单：关闭并把商品退回购物车，返回 goods_no 列表（写操作） */
