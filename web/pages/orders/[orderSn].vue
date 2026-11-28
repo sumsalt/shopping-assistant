@@ -239,6 +239,7 @@
 
 <script setup lang="ts">
 import { useOrderDetail } from '@/composables/useOrderDetail'
+import { copyText } from '@/composables/useClipboard'
 
 definePageMeta({
   title: '订单详情',
@@ -325,11 +326,11 @@ const goToProduct = (productId: string) => {
 
 /** 复制运单号 */
 const copyTrackingNo = async (trackingNo: string) => {
-  try {
-    await navigator.clipboard.writeText(trackingNo)
+  const copied = await copyText(trackingNo)
+  if (copied) {
     toast.success('运单号已复制')
-  } catch {
-    toast.error('复制失败，请手动选中')
+  } else {
+    toast.error('复制失败，请长按单号手动复制')
   }
 }
 

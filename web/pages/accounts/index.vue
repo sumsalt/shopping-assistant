@@ -521,6 +521,7 @@ import {
   PROFILE_PARAM_GROUPS,
 } from '@/utils/yishou-capture'
 import { accountDisplayName } from '@/utils/accountName'
+import { copyText } from '@/composables/useClipboard'
 
 definePageMeta({
   title: '账号管理',
@@ -761,39 +762,18 @@ const toggleReveal = async (item: AccountItem, field: RevealField) => {
 /**
  * 复制到剪贴板
  *
- * 线上是 http，navigator.clipboard 不可用（非安全上下文），退回 execCommand。
+ * 线上是 http，navigator.clipboard 不可用（非安全上下文），
+ * 降级逻辑统一收在 copyText 里。
  */
 const copyValue = async (value: string) => {
   if (!value) {
     return
   }
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(value)
-      toast.success('已复制')
-      return
-    }
-  } catch {
-    // 继续走兜底方案
-  }
-
-  const textarea = document.createElement('textarea')
-  textarea.value = value
-  textarea.style.position = 'fixed'
-  textarea.style.opacity = '0'
-  document.body.appendChild(textarea)
-  textarea.select()
-  try {
-    const copied = document.execCommand('copy')
-    if (copied) {
-      toast.success('已复制')
-    } else {
-      toast.error('复制失败，请手动选择')
-    }
-  } catch {
+  const copied = await copyText(value)
+  if (copied) {
+    toast.success('已复制')
+  } else {
     toast.error('复制失败，请手动选择')
-  } finally {
-    document.body.removeChild(textarea)
   }
 }
 
