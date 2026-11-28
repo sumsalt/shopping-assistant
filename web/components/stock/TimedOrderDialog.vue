@@ -29,15 +29,18 @@
       </div>
 
       <!-- 计划时间 -->
-      <div>
+      <div class="min-w-0">
         <label class="block text-sm font-medium text-gray-700 mb-1">计划执行时间</label>
+        <!-- iOS Safari 对 datetime-local 有原生固有最小宽度，会撑破弹窗（同设置页 time 框的坑）：
+             box-border + w-full + min-w-0 压住宽度，appearance-none 去掉原生固有尺寸；
+             桌面端 sm 以上还原原生外观，保留日历图标 -->
         <input
           v-model="planAt"
           type="datetime-local"
-          step="1"
+          step="60"
           :min="minPlanAt"
           :disabled="isLoading"
-          class="block w-full rounded-lg border border-gray-300 px-3 py-2 text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+          class="box-border block w-full min-w-0 max-w-full appearance-none rounded-lg border border-gray-300 px-2.5 py-2 text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent sm:appearance-auto sm:px-3"
         >
         <div class="mt-1.5 flex flex-wrap gap-1.5">
           <button
@@ -280,40 +283,51 @@ const {
   isActive: () => props.open,
 })
 
-/** 计划时间（datetime-local 的本地时间字符串，带秒） */
+/** 计划时间（datetime-local 的本地时间字符串，精确到分钟） */
 const planAt = ref('')
 const MIN_LEAD_MS = 5_000
 const MAX_LEAD_MS = 30 * 24 * 60 * 60 * 1000
 
 const pad = (value: number) => String(value).padStart(2, '0')
 
-const toInputValue = (date: Date): string =>
-  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-
 const toInputMinute = (date: Date): string =>
   `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`
 
-/** 默认时间：5 分钟后（取整分），下单链路本身要几秒，不建议贴着当前时间 */
-const defaultPlanAt = (): string => {
-  const date = new Date(Date.now() + 5 * 60_000)
-  date.setSeconds(0, 0)
-  return toInputMinute(date)
+/**
+ * 向上取整到整分
+ *
+ * 输入框只精确到分钟（带秒会让原生控件宽出一大截，移动端撑破弹窗），
+ * 所以默认值、min、快捷项都按整分给出，避免出现「差几秒」的非法值。
+ */
+const ceilToMinute = (ms: number): Date => {
+  const date = new Date(ms)
+  if (date.getSeconds() > 0 || date.getMilliseconds() > 0) {
+    date.setSeconds(0, 0)
+    date.setMinutes(date.getMinutes() + 1)
+  } else {
+    date.setSeconds(0, 0)
+  }
+  return date
 }
 
-const minPlanAt = computed(() => toInputMinute(new Date(Date.now() + MIN_LEAD_MS)))
+/** 默认时间：5 分钟后（取整分），下单链路本身要几秒，不建议贴着当前时间 */
+const defaultPlanAt = (): string => toInputMinute(ceilToMinute(Date.now() + 5 * 60_000))
+
+const minPlanAt = computed(() => toInputMinute(ceilToMinute(Date.now() + MIN_LEAD_MS)))
 
 const planAtMs = computed(() => {
   if (!planAt.value) return Number.NaN
   return new Date(planAt.value).getTime()
 })
 
-/** 快捷时间：加分钟 / 今晚 20:00 / 明早 08:00 */
+/** 快捷时间：加分钟 / 今晚 20:00 / 明早 08:00（都以整分为基准，分钟精度下不会出现差几秒的非法值） */
 const planPresets = computed(() => {
   const now = Date.now()
+  const base = ceilToMinute(now).getTime()
   const presets: Array<{ label: string; value: string }> = [
-    { label: '+1 分钟', value: toInputMinute(new Date(now + 60_000)) },
-    { label: '+5 分钟', value: toInputMinute(new Date(now + 5 * 60_000)) },
-    { label: '+30 分钟', value: toInputMinute(new Date(now + 30 * 60_000)) },
+    { label: '+1 分钟', value: toInputMinute(new Date(base + 60_000)) },
+    { label: '+5 分钟', value: toInputMinute(new Date(base + 5 * 60_000)) },
+    { label: '+30 分钟', value: toInputMinute(new Date(base + 30 * 60_000)) },
   ]
 
   const tonight = new Date()
@@ -344,7 +358,7 @@ const planError = computed(() => {
   if (!planAt.value) return '请选择计划执行时间'
   if (!Number.isFinite(planAtMs.value)) return '时间格式不正确'
   const diff = planAtMs.value - Date.now()
-  if (diff < MIN_LEAD_MS) return '请选择 5 秒之后的时间'
+  if (diff < MIN_LEAD_MS) return '计划时间至少要在 1 分钟之后'
   if (diff > MAX_LEAD_MS) return '最多提前 30 天'
   return ''
 })
