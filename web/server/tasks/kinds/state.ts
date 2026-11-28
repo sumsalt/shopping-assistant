@@ -162,8 +162,7 @@ export interface TabTaskState {
   events: TaskEvent[]
 }
 
-/** 续期任务的落盘状态 */
-export interface RenewTaskState {
+/** 续期任务的落盘状态 */export interface RenewTaskState {
   account: AccountRef
   source: 'manual' | 'auto'
   sourceTaskId?: string
@@ -182,4 +181,34 @@ export interface RenewTaskState {
   endingSoonNotifiedForCreatedAt?: number
   /** 上次尝试发提醒的时间（毫秒），用于发信失败后的节流重试 */
   endingSoonLastAttemptAt?: number
+}
+
+/**
+ * 定时下单任务的落盘状态
+ *
+ * 只执行一次：等到 config.orderAt 后走一遍自动下单链路（加购 → 结算 → 建单），
+ * 成功或失败都结束任务；失败不重试，由邮件通知用户到 App 核对。
+ */
+export interface TimedOrderTaskState {
+  product: ProductRef
+  config: {
+    /** 计划执行时间（毫秒时间戳） */
+    orderAt: number
+    /** 购买件数 */
+    num: number
+    /** 限定规格；为空表示自动挑有货规格 */
+    skus?: string[]
+    /** 收货地址 ID；为空用账号默认地址 */
+    addressId?: string
+    /** 支付方式：1 支付宝 / 4 微信（只影响返回的支付参数，付款仍需人工完成） */
+    payTool: '1' | '4'
+  }
+  /** waiting=等待到点 / ordering=正在下单 / success / failed */
+  phase: 'waiting' | 'ordering' | 'success' | 'failed'
+  /** 实际发起下单的次数（含重启后的补偿执行） */
+  attemptCount: number
+  /** 最近一次错误 */
+  lastError?: string
+  order?: OrderBrief
+  events: TaskEvent[]
 }

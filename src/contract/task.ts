@@ -10,7 +10,7 @@ import type { AutoOrderView, OrderBrief } from './order'
 import type { TaskTarget } from './platform'
 
 /** 任务种类 */
-export type TaskKind = 'stock' | 'price' | 'tab' | 'renew'
+export type TaskKind = 'stock' | 'price' | 'tab' | 'renew' | 'timed-order'
 
 /** 任务状态 */
 export type TaskStatus = 'running' | 'stopped' | 'completed'
@@ -48,6 +48,7 @@ export type TaskEventType =
   | 'tab.new_items'
   | 'order.created'
   | 'order.failed'
+  | 'order.missed'
   | 'renew.succeeded'
   | 'renew.finished'
   | 'error'
@@ -118,6 +119,8 @@ export interface TaskConfigView {
   couponId?: string
   /** 续期任务来源 */
   source?: 'manual' | 'auto'
+  /** 定时下单：计划执行时间（毫秒时间戳） */
+  orderAt?: number
 }
 
 /**
@@ -190,6 +193,7 @@ export const TASK_EVENT_LABELS: Record<TaskEventType, string> = {
   'tab.new_items': '新商品',
   'order.created': '已下单',
   'order.failed': '下单失败',
+  'order.missed': '错过执行',
   'renew.succeeded': '已续期',
   'renew.finished': '已结束',
   error: '异常',

@@ -9,8 +9,14 @@ import { TaskService } from '../engine/service'
 import { priceDefinition } from './price'
 import { stockDefinition } from './stock'
 import { tabDefinition } from './tab'
+import { timedOrderDefinition } from './timed-order'
 import { renewService } from './renew-service'
-import type { PriceTaskState, StockTaskState, TabTaskState } from './state'
+import type {
+  PriceTaskState,
+  StockTaskState,
+  TabTaskState,
+  TimedOrderTaskState,
+} from './state'
 
 export { renewService } from './renew-service'
 
@@ -23,5 +29,14 @@ export const stockService = new TaskService(stockDefinition, stockRegistry)
 export const tabRegistry = new TaskRegistry<TabTaskState>('tab')
 export const tabService = new TaskService(tabDefinition, tabRegistry)
 
+export const timedOrderRegistry = new TaskRegistry<TimedOrderTaskState>('timed-order')
+export const timedOrderService = new TaskService(timedOrderDefinition, timedOrderRegistry)
+
 /** 已迁移到新引擎的任务类型；restore 插件按这个数组恢复 */
-export const taskServices = [stockService, priceService, tabService, renewService]
+export const taskServices = [
+  stockService,
+  priceService,
+  tabService,
+  renewService,
+  timedOrderService,
+]

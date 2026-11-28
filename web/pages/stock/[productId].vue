@@ -173,6 +173,18 @@
               </UiButton>
 
               <UiButton
+                variant="outline"
+                size="sm"
+                class="text-amber-700 border-amber-200 hover:bg-amber-50 hover:border-amber-300"
+                @click="openTimedOrder"
+              >
+                <svg class="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                定时下单
+              </UiButton>
+
+              <UiButton
                 variant="danger"
                 size="sm"
                 :loading="isOrdering"
@@ -332,6 +344,12 @@
       :product="monitorProduct"
     />
 
+    <!-- 定时下单：指定时间点自动下单一次 -->
+    <TimedOrderDialog
+      v-model:open="showTimedOrderDialog"
+      :product="monitorProduct"
+    />
+
     <!-- 店铺评分弹窗（评 1 星即拉黑该店铺） -->
     <UiDialog
       v-model:open="showShopRatingDialog"
@@ -459,6 +477,17 @@ const isOrdering = ref(false)
 
 // 到货监控配置弹窗（监控时长、是否自动下单都在弹窗里设置）
 const showStockMonitorDialog = ref(false)
+
+// 定时下单弹窗：到点自动下单一次
+const showTimedOrderDialog = ref(false)
+
+// 打开定时下单弹窗
+const openTimedOrder = () => {
+  if (!skuResult.value) {
+    return
+  }
+  showTimedOrderDialog.value = true
+}
 
 // 价格监控弹窗
 const showPriceDialog = ref(false)

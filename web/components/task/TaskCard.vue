@@ -185,6 +185,7 @@ const KIND_LABEL: Record<TaskKind, string> = {
   price: '价格监控',
   tab: 'Tab 监控',
   renew: '订单续期',
+  'timed-order': '定时下单',
 }
 
 const kindLabel = computed(() => KIND_LABEL[props.task.kind])

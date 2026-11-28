@@ -169,6 +169,15 @@ const StarIcon = defineComponent({
   }
 })
 
+/** 时钟：定时下单 */
+const ClockIcon = defineComponent({
+  render() {
+    return h('svg', { fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor' }, [
+      h('path', { 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'stroke-width': '2', d: 'M12 6v6h4.5m4.5 0a9 9 0 11-18 0 9 9 0 0118 0z' })
+    ])
+  }
+})
+
 const UserIcon = defineComponent({
   render() {
     return h('svg', { fill: 'none', viewBox: '0 0 24 24', stroke: 'currentColor' }, [
@@ -231,6 +240,11 @@ const menuItems = [
     path: '/order-renew',
     label: '订单续期',
     icon: RenewIcon,
+  },
+  {
+    path: '/timed-order',
+    label: '定时下单',
+    icon: ClockIcon,
   },
   {
     path: '/shops',

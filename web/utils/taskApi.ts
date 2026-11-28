@@ -13,6 +13,7 @@ export const TASK_ENDPOINTS: Record<TaskKind, string> = {
   price: '/api/price-monitor',
   tab: '/api/tab-monitor',
   renew: '/api/order-renew',
+  'timed-order': '/api/timed-order',
 }
 
 export const taskEndpoint = (kind: TaskKind): string => TASK_ENDPOINTS[kind]
