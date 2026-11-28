@@ -15,6 +15,7 @@ const h = vi.hoisted(() => ({
   assertOrderAddress: vi.fn(),
   resolveOrderCredentials: vi.fn(),
   resolveCurrentTaskAccount: vi.fn(),
+  ensureAutoRenewFromOrder: vi.fn(),
 }))
 
 vi.mock('@core', async importOriginal => {
@@ -31,6 +32,10 @@ vi.mock('./collection-support', () => ({
   resolveOrderAccount: h.resolveOrderAccount,
   assertOrderAddress: h.assertOrderAddress,
   resolveOrderCredentials: h.resolveOrderCredentials,
+}))
+
+vi.mock('../auto-renew', () => ({
+  ensureAutoRenewFromOrder: h.ensureAutoRenewFromOrder,
 }))
 
 vi.mock('../../utils/taskAccount', () => ({
@@ -94,6 +99,9 @@ beforeEach(() => {
     accountId: 'acc1',
     secret: { uid: 'u', token: 't' },
     hasCredential: true,
+  })
+  h.ensureAutoRenewFromOrder.mockReset().mockImplementation(async (guard: { autoRenewTriggered?: boolean }) => {
+    guard.autoRenewTriggered = true
   })
 })
 
@@ -223,6 +231,17 @@ describe('timedOrderDefinition.run', () => {
     expect(record.state.order?.orderSn).toBe('SN20261128001')
     expect(record.state.events[0].type).toBe('order.created')
     expect(record.state.events[0].emailSent).toBe(true)
+
+    // 成功后补 12 小时续期任务（与库存 / 价格自动下单一致）
+    expect(h.ensureAutoRenewFromOrder).toHaveBeenCalledTimes(1)
+    expect(h.ensureAutoRenewFromOrder.mock.calls[0][0]).toMatchObject({
+      accountId: 'acc1',
+      userId: 'u1',
+      userEmail: 'a@b.c',
+      id: 'timed_order_1',
+    })
+    await Promise.resolve()
+    expect(record.state.autoRenewTriggered).toBe(true)
   })
 
   it('下单失败时落 failed 与失败事件，不重试', async () => {
@@ -244,6 +263,7 @@ describe('timedOrderDefinition.run', () => {
     expect(record.state.lastError).toBe('库存不足')
     expect(record.state.events[0].type).toBe('order.failed')
     expect(record.state.order).toBeUndefined()
+    expect(h.ensureAutoRenewFromOrder).not.toHaveBeenCalled()
   })
 
   it('等待期间被停止：不下单', async () => {

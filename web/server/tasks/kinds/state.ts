@@ -211,4 +211,6 @@ export interface TimedOrderTaskState {
   lastError?: string
   order?: OrderBrief
   events: TaskEvent[]
+  /** 下单成功后自动续期钩子的一次性守卫 */
+  autoRenewTriggered?: boolean
 }

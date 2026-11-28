@@ -23,6 +23,7 @@ import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
 import { TaskApiError, capEvents, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
 import type { TimedOrderTaskState } from './state'
+import { ensureAutoRenewFromOrder } from '../auto-renew'
 import { assertOrderAddress, resolveOrderAccount, resolveOrderCredentials } from './collection-support'
 
 const KIND: TaskKind = 'timed-order'
@@ -351,6 +352,19 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
       state.phase = 'success'
       state.order = order
       state.lastError = undefined
+
+      // 与库存 / 价格自动下单保持一致：成功后给该账号补一个 12 小时续期任务，
+      // 已有运行中的任务则把时长重置为 12 小时。钩子失败只记日志，不影响下单结果。
+      const guard = {
+        accountId: record.accountId,
+        autoRenewTriggered: state.autoRenewTriggered,
+        userId: record.userId,
+        userEmail: record.userEmail,
+        id: record.id,
+      }
+      void ensureAutoRenewFromOrder(guard, () => ctx.save('soon')).then(() => {
+        state.autoRenewTriggered = guard.autoRenewTriggered
+      })
 
       const email = await sendEmail({
         to: record.userEmail,
