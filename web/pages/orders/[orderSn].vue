@@ -103,7 +103,7 @@
         </div>
 
         <p v-else class="px-4 py-5 text-sm text-gray-500">
-          还没有物流单号，发货后可在这里查看快递公司与运单号。
+          {{ isClosed ? '订单已关闭，没有物流信息。' : '还没有物流单号，发货后可在这里查看快递公司与运单号。' }}
         </p>
       </section>
 
@@ -172,52 +172,54 @@
           <h2 class="text-sm font-medium text-gray-900">费用与优惠</h2>
         </header>
 
-        <div class="px-4 py-3 space-y-2 text-sm">
-          <div class="flex items-center justify-between">
-            <span class="text-gray-600">商品金额</span>
-            <span class="text-gray-900 tabular-nums">¥{{ formatAmount(detail.goodsAmount) }}</span>
+        <div class="px-4 py-3 text-sm">
+          <div class="space-y-2">
+            <div class="flex items-center justify-between">
+              <span class="text-gray-600">商品金额</span>
+              <span class="text-gray-900 tabular-nums">¥{{ formatAmount(detail.goodsAmount) }}</span>
+            </div>
+
+            <div class="flex items-center justify-between">
+              <span class="text-gray-600">
+                运费
+                <span v-if="detail.shipping.freeShipping" class="ml-1 text-xs text-emerald-600">包邮</span>
+              </span>
+              <span class="text-gray-900 tabular-nums">¥{{ formatAmount(detail.shippingFee) }}</span>
+            </div>
+
+            <div
+              v-for="discount in detail.discounts"
+              :key="discount.title + discount.desc"
+              class="flex items-center justify-between"
+            >
+              <span class="text-gray-600">{{ discount.title }}</span>
+              <span class="text-emerald-600 tabular-nums">{{ discount.desc || `-¥${formatAmount(discountAmountOf(discount.desc))}` }}</span>
+            </div>
           </div>
 
-          <div class="flex items-center justify-between">
-            <span class="text-gray-600">
-              运费
-              <span v-if="detail.shipping.freeShipping" class="ml-1 text-xs text-emerald-600">包邮</span>
-            </span>
-            <span class="text-gray-900 tabular-nums">¥{{ formatAmount(detail.shippingFee) }}</span>
-          </div>
-
+          <!-- 运费明细：一手按预估重量预收、按实际重量结算，差额多退少不补 -->
           <div
-            v-for="discount in detail.discounts"
-            :key="discount.title + discount.desc"
-            class="flex items-center justify-between"
+            v-if="!detail.shipping.freeShipping && hasShippingDetail"
+            class="mt-3 rounded-md bg-gray-50 px-3 py-2.5 text-xs text-gray-600 space-y-1"
           >
-            <span class="text-gray-600">{{ discount.title }}</span>
-            <span class="text-emerald-600 tabular-nums">{{ discount.desc || `-¥${formatAmount(discountAmountOf(discount.desc))}` }}</span>
+            <p class="font-medium text-gray-700">运费明细</p>
+            <p v-if="detail.shipping.prepaidFee !== undefined">
+              预付运费 ¥{{ formatAmount(detail.shipping.prepaidFee) }}
+              <template v-if="detail.shipping.weight !== undefined">（预估重量 {{ detail.shipping.weight }}kg）</template>
+            </p>
+            <p v-if="(detail.shipping.realFee ?? 0) > 0">
+              实际运费 ¥{{ formatAmount(detail.shipping.realFee) }}
+            </p>
+            <p v-if="(detail.shipping.refundFee ?? 0) > 0" class="text-emerald-600">
+              多退 ¥{{ formatAmount(detail.shipping.refundFee) }}
+            </p>
+            <p v-if="detail.shipping.tips" class="text-gray-500">{{ detail.shipping.tips }}</p>
           </div>
 
-          <div class="flex items-center justify-between pt-2 border-t border-gray-100">
+          <div class="mt-3 flex items-center justify-between pt-2 border-t border-gray-100">
             <span class="text-gray-700">实付</span>
             <span class="text-base font-semibold text-red-600 tabular-nums">¥{{ formatAmount(detail.orderAmount) }}</span>
           </div>
-        </div>
-
-        <!-- 运费明细：一手按预估重量预收、按实际重量结算，差额多退少不补 -->
-        <div
-          v-if="!detail.shipping.freeShipping && hasShippingDetail"
-          class="mx-4 mb-3 rounded-md bg-gray-50 px-3 py-2.5 text-xs text-gray-600 space-y-1"
-        >
-          <p class="font-medium text-gray-700">运费明细</p>
-          <p v-if="detail.shipping.prepaidFee !== undefined">
-            预付运费 ¥{{ formatAmount(detail.shipping.prepaidFee) }}
-            <template v-if="detail.shipping.weight !== undefined">（预估重量 {{ detail.shipping.weight }}kg）</template>
-          </p>
-          <p v-if="detail.shipping.realFee !== undefined">
-            实际运费 ¥{{ formatAmount(detail.shipping.realFee) }}
-          </p>
-          <p v-if="detail.shipping.refundFee !== undefined && detail.shipping.refundFee > 0" class="text-emerald-600">
-            多退 ¥{{ formatAmount(detail.shipping.refundFee) }}
-          </p>
-          <p v-if="detail.shipping.tips" class="text-gray-500">{{ detail.shipping.tips }}</p>
         </div>
       </section>
 
@@ -259,6 +261,11 @@ const isWaitPay = computed(() => {
   if (!item) return false
   return item.status === 'wait_pay' || /待付款|待支付|等待付款/.test(item.statusName || '')
 })
+
+/** 已关闭 / 退款：物流区空态文案要区分，避免提示「发货后可查看」 */
+const isClosed = computed(() =>
+  /关闭|取消|退款|售后/.test(detail.value?.statusName || '')
+)
 
 /** 商品总件数 */
 const totalNum = computed(() =>
