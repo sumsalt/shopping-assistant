@@ -651,6 +651,22 @@ export const createCancellableTabMonitor = (
     let pendingNewProducts: CollectionStockResult[] = [];
 
     /**
+     * 全量翻页失败退避
+     *
+     * 限速窗口内（如夜间到上午 5 秒/请求）多个 Tab 同时「首页发现新商品 → 全量翻页」，
+     * 一次全量二三十页的请求会在闸门里排队很久；失败后若每轮立即重试，就会形成
+     * 「失败 → 重试 → 再失败」的雪崩，持续把请求挤到排队超时（maxWait 已满被丢弃）。
+     *
+     * 这里对「全量翻页失败」按 5/10/20/30 分钟指数退避（带 ±20% 抖动错开多个任务），
+     * 退避期内即使首页有新商品也只做首页检测、不再全量，避免拥堵自我放大。
+     * 首页单页请求失败属于偶发抖动，不进退避，下一轮正常重试。
+     */
+    const FULL_SCAN_BACKOFF_BASE_MS = 5 * 60_000;
+    const FULL_SCAN_BACKOFF_MAX_MS = 30 * 60_000;
+    let fullScanFailStreak = 0;
+    let fullScanBackoffUntil = 0;
+
+    /**
      * 最近一个「每日重建时刻」的时间戳（可能有多个时点，如 04:00 / 16:40）
      *
      * 对每个时点算出「最近一次已过去的该时刻」，取其中最大的那个作为边界。
@@ -1039,6 +1055,8 @@ export const createCancellableTabMonitor = (
       let errorStr: string | undefined;
       let newlySeenProducts: TabSeenProduct[] | undefined;
       let stockUpdates: TabSeenStockUpdate[] | undefined;
+      // 本轮是否因首页有新商品而做了全量翻页；catch 里据此判断要不要进入退避
+      let didFullScan = false;
 
       try {
         // 每轮先只抓第一页（一次请求）：
@@ -1054,7 +1072,18 @@ export const createCancellableTabMonitor = (
             ? !seenKeys.has(dedupeKey(entry))
             : !previousKeys.has(dedupeKey(entry))
         );
-        const didFullScan = firstPageHasNew;
+        // 退避期内不做全量：只检测首页，避免大 Tab 反复全量把闸门挤爆
+        const inFullScanBackoff = Date.now() < fullScanBackoffUntil;
+        didFullScan = firstPageHasNew && !inFullScanBackoff;
+
+        if (firstPageHasNew && inFullScanBackoff) {
+          console.log(
+            `[Tab监控] 全量翻页退避中（连续失败 ${fullScanFailStreak} 次，约 ${Math.max(
+              1,
+              Math.ceil((fullScanBackoffUntil - Date.now()) / 60_000)
+            )} 分钟后重试），本轮仅检测首页，Tab ID: ${tabId}`
+          );
+        }
 
         if (didFullScan) {
           const rest = await fetchPages(
@@ -1067,6 +1096,15 @@ export const createCancellableTabMonitor = (
           console.log(
             `[Tab监控] 首页发现新商品，执行全量抓取：翻页 ${pagesFetched} 页，抓取 ${currentList.length} 个商品，Tab ID: ${tabId}`
           );
+
+          // 全量成功：清零退避，恢复正常节奏
+          if (fullScanFailStreak > 0) {
+            console.log(
+              `[Tab监控] 全量翻页恢复正常（此前连续失败 ${fullScanFailStreak} 次），Tab ID: ${tabId}`
+            );
+            fullScanFailStreak = 0;
+            fullScanBackoffUntil = 0;
+          }
         }
 
         checkCount++;
@@ -1240,6 +1278,23 @@ export const createCancellableTabMonitor = (
         errorCount++;
         errorStr = error instanceof Error ? error.message : String(error);
         console.error('[Tab监控] 检测失败:', error);
+
+        // 只有「全量翻页」失败才退避：首页单页失败属于偶发抖动，下轮正常重试即可。
+        // 连续失败按 5/10/20/30 分钟指数退避（±20% 抖动错开多个 Tab），避免失败雪崩堵死闸门。
+        if (didFullScan) {
+          fullScanFailStreak++;
+          const base = Math.min(
+            FULL_SCAN_BACKOFF_MAX_MS,
+            FULL_SCAN_BACKOFF_BASE_MS * 2 ** (fullScanFailStreak - 1)
+          );
+          const backoffMs = Math.round(base * (0.8 + Math.random() * 0.4));
+          fullScanBackoffUntil = Date.now() + backoffMs;
+          console.warn(
+            `[Tab监控] 全量翻页失败（连续 ${fullScanFailStreak} 次），退避 ${Math.round(
+              backoffMs / 60_000
+            )} 分钟后再全量，Tab ID: ${tabId}`
+          );
+        }
 
         // 触发结果回调
         const monitorResult: TabMonitorResult = {
