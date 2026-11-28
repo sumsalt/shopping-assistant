@@ -304,29 +304,33 @@ describe('timedOrderDefinition.run', () => {
   })
 })
 
+/** 可选钩子在这里集中断言，避免测试里每处都写非空 */
+const durationOf = timedOrderDefinition.durationOf!
+const restore = timedOrderDefinition.restore!
+
 describe('timedOrderDefinition 重启与查重', () => {
   it('durationOf 包含恢复窗口，让停机重启后仍能恢复出来发通知', () => {
     const record = makeRecord(makeState())
     // 10 秒到点 + 24 小时恢复窗口
-    expect(timedOrderDefinition.durationOf(record)).toBeGreaterThan(24 * 60 * 60)
+    expect(durationOf(record)).toBeGreaterThan(24 * 60 * 60)
   })
 
   it('restore：已完成的任务不再续跑', () => {
     const record = makeRecord({ ...makeState(), phase: 'success' })
-    expect(timedOrderDefinition.restore(record, 3_600)).toBe(false)
+    expect(restore(record, 3_600)).toBe(false)
     expect(record.status).toBe('completed')
   })
 
   it('restore：下单中途重启不重下，标为结果未知', () => {
     const record = makeRecord({ ...makeState(), phase: 'ordering' })
-    expect(timedOrderDefinition.restore(record, 3_600)).toBe(false)
+    expect(restore(record, 3_600)).toBe(false)
     expect(record.state.phase).toBe('failed')
     expect(record.state.lastError).toMatch(/结果未知/)
   })
 
   it('restore：等待中的任务继续等待', () => {
     const record = makeRecord(makeState())
-    expect(timedOrderDefinition.restore(record, 3_600)).toBe(true)
+    expect(restore(record, 3_600)).toBe(true)
   })
 
   it('restart：计划时间已过则顺延 5 分钟', () => {

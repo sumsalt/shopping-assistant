@@ -432,6 +432,8 @@
 import type { AutoOrderResult } from '@core'
 import type { ApiResponse } from '@/types'
 import { formatDiscount } from '@/utils/discount'
+// stock/ 下的组件会自动加目录前缀（StockTimedOrderDialog），这里显式引入避免歧义
+import TimedOrderDialog from '@/components/stock/TimedOrderDialog.vue'
 
 // 页面元信息
 definePageMeta({
