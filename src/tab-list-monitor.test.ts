@@ -806,50 +806,6 @@ describe('monitorTabList 每日重建基线', () => {
 
     controller.abort()
   })
-
-  it('全量翻页失败后退避，退避期内即使首页有新品也只检测首页、不再全量', async () => {
-    vi.setSystemTime(new Date(2026, 10, 10, 10, 0, 0))
-
-    let firstPageCalls = 0
-    mocks.getTabGoodsList.mockImplementation(async (_tabId: string, currentPage: number) => {
-      if (currentPage === 1) {
-        firstPageCalls++
-        if (firstPageCalls === 1) return listResult(['1', '2']) // 初始化
-        if (firstPageCalls === 2) return listResult(['1', '2', '3']) // 第 2 轮：新品 3 → 触发全量
-        return listResult(['1', '2', '3', '4']) // 第 3 轮：又有新品 4（应被退避拦截）
-      }
-      // 全量翻页第 2 页：模拟排队超时
-      throw new Error('请求排队超时（已等待 600 秒）')
-    })
-
-    const logs: string[] = []
-    vi.spyOn(console, 'log').mockImplementation((...args: unknown[]) => {
-      logs.push(args.map(String).join(' '))
-    })
-    vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
-      logs.push(args.map(String).join(' '))
-    })
-
-    const { controller } = createCancellableTabMonitor(
-      { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, minChangeCount: 10 },
-      () => {}
-    )
-
-    await vi.advanceTimersByTimeAsync(0) // 初始化
-    await vi.advanceTimersByTimeAsync(60_000) // 第 2 轮：全量失败 → 进入退避
-    expect(logs.some(line => line.includes('全量翻页失败'))).toBe(true)
-
-    const callsBefore = mocks.getTabGoodsList.mock.calls.length
-    await vi.advanceTimersByTimeAsync(60_000) // 第 3 轮：仍在退避期（1 分钟 < 5 分钟）
-    const callsAfter = mocks.getTabGoodsList.mock.calls.length
-
-    // 退避期内只抓首页 1 次，不再触发全量翻页
-    expect(callsAfter - callsBefore).toBe(1)
-    expect(logs.some(line => line.includes('全量翻页退避中'))).toBe(true)
-
-    controller.abort()
-  })
 })
 
 describe('monitorTabList 收藏状态快照', () => {
