@@ -176,6 +176,41 @@ describe('request-gate 双层闸门（显式身份）', () => {
     expect(getGateStats().timedOut).toBeGreaterThanOrEqual(1);
   });
 
+  it('超时打印诊断快照：含实际排队数、队列位置与定性结论', async () => {
+    configureRequestGate({ maxWaitMs: 500 });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await acquireRequestSlot(identity({ accountKey: 'u1', localAddress: '10.0.0.2' }));
+    const pending = acquireRequestSlot(identity({ accountKey: 'u1', localAddress: '10.0.0.2' }));
+    const assertion = expect(pending).rejects.toThrow(/排队超时/);
+
+    await advance(600);
+    await assertion;
+
+    const text = warn.mock.calls.map(call => String(call[0])).join('\n');
+    expect(text).toContain('[闸门诊断] 超时定性=');
+    expect(text).toContain('实际排队=');
+    expect(text).toContain('队列内位置=0/1');
+    // interval(1s) > maxWait(0.5s)：队首仍在等最小间隔，应判为 INTERVAL 而非积压
+    expect(text).toContain('INTERVAL');
+
+    warn.mockRestore();
+  });
+
+  it('正常放行不打印诊断日志（避免噪声）', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    await acquireRequestSlot(identity({ accountKey: 'u1', localAddress: '10.0.0.2' }));
+    const pending = acquireRequestSlot(identity({ accountKey: 'u1', localAddress: '10.0.0.2' }));
+    await advance(2_100);
+    await pending;
+
+    const texts = warn.mock.calls.map(call => String(call[0]));
+    expect(texts.some(text => text.includes('闸门诊断'))).toBe(false);
+
+    warn.mockRestore();
+  });
+
   it('统计信息同时包含 ip 层和 uid 层桶，且带业务流标识', async () => {
     await acquireRequestSlot(identity({ flow: 'monitor.price', accountKey: 'u1', localAddress: '10.0.0.2' }));
     void acquireRequestSlot(identity({ flow: 'monitor.price', accountKey: 'u1', localAddress: '10.0.0.2' }));

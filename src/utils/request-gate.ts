@@ -287,6 +287,126 @@ interface Bucket {
 
 const buckets = new Map<string, Bucket>();
 
+// ==================== 超时诊断（只读快照，不参与放行决策） ====================
+
+/**
+ * 现场出现过「排队中只有 5~6 个、却持续有人等满 600 秒」的形态：按 interval 推算
+ * 队列根本压不到这个深度，说明请求不是排得久，而是没被调度到。最常见成因是
+ * `order`（调度索引）与 `queues`（真实队列）失步——队列不在 order 里，drain 永远
+ * 选不到它；而 getGateStats 只遍历 order，于是 pending 看起来一直很小。
+ *
+ * 下面只在「请求超时」和「检测到失步」时打印只读快照，用于拿现场数据定性，
+ * 不修改任何队列状态、不影响放行时序。
+ */
+const DIAG_WINDOW_MS = 60_000;
+const DIAG_MAX_PER_WINDOW = 5;
+let diagWindowStart = 0;
+let diagWindowCount = 0;
+
+/** 诊断日志限流：每 60 秒最多 5 条，避免超时洪峰把日志刷爆 */
+function allowDiagLog(): boolean {
+  const now = Date.now();
+  if (now - diagWindowStart >= DIAG_WINDOW_MS) {
+    diagWindowStart = now;
+    diagWindowCount = 0;
+  }
+  if (diagWindowCount >= DIAG_MAX_PER_WINDOW) return false;
+  diagWindowCount++;
+  return true;
+}
+
+/** 只读检查桶内调度索引与真实队列是否一致 */
+function inspectBucket(bucket: Bucket): {
+  /** order 里有、queues 里没有的 key（幽灵项） */
+  ghosts: string[];
+  /** queues 里有、order 里没有的 key（孤儿队列，永远不会被放行） */
+  orphans: string[];
+  /** 按真实队列统计的排队数（getGateStats 只数 order，会偏小） */
+  realPending: number;
+} {
+  const orderSet = new Set(bucket.order);
+  const ghosts: string[] = [];
+  for (const key of bucket.order) {
+    if (!bucket.queues.has(key)) ghosts.push(key);
+  }
+  const orphans: string[] = [];
+  let realPending = 0;
+  for (const [key, queue] of bucket.queues) {
+    realPending += queue.length;
+    if (!orderSet.has(key)) orphans.push(`${key}(${queue.length})`);
+  }
+  return { ghosts, orphans, realPending };
+}
+
+/** 桶内队列明细，形如 `monitor.tab:4 monitor.stock:1` */
+function describeQueues(bucket: Bucket): string {
+  const parts: string[] = [];
+  for (const [key, queue] of bucket.queues) {
+    parts.push(`${key}:${queue.length}`);
+  }
+  return parts.length > 0 ? parts.join(' ') : '空';
+}
+
+/** 全局失步桶清单（只读） */
+function describeBucketIssues(): string {
+  const issues: string[] = [];
+  for (const bucket of buckets.values()) {
+    const { ghosts, orphans } = inspectBucket(bucket);
+    if (ghosts.length === 0 && orphans.length === 0) continue;
+    issues.push(`${bucket.key}{幽灵:${ghosts.join(',') || '-'} 孤儿:${orphans.join(',') || '-'}}`);
+  }
+  return issues.length > 0 ? issues.join(' ') : '无';
+}
+
+/** 打印一次超时快照，并给出定性结论 */
+function logTimeoutSnapshot(bucket: Bucket, queueKey: string, waiter: Waiter): void {
+  if (!allowDiagLog()) return;
+
+  const now = Date.now();
+  const queue = bucket.queues.get(queueKey);
+  const position = queue ? queue.indexOf(waiter) : -1;
+  const orderPos = bucket.order.indexOf(queueKey);
+  const { ghosts, orphans, realPending } = inspectBucket(bucket);
+
+  // 定性：区分「正常积压」「等间隔（配置不合理）」「桶停摆」「掉出调度」四种形态
+  const nextGrantIn = Math.max(0, bucket.lastGrantAt + bucket.intervalMs - now);
+  let verdict: string;
+  if (orderPos < 0) {
+    verdict = 'DESYNC 队列不在调度索引里，drain 永远选不到';
+  } else if (position < 0) {
+    verdict = 'UNKNOWN 已不在队列中';
+  } else if (position > 0) {
+    verdict = `BACKLOG 同队列前面还有 ${position} 个请求`;
+  } else if (!bucket.timer) {
+    verdict = 'STALLED 队首且无排期定时器，桶已停止放行';
+  } else if (nextGrantIn > 0) {
+    verdict = `INTERVAL 队首在等最小间隔（还需 ${nextGrantIn}ms，间隔可能大于最长等待）`;
+  } else {
+    verdict = 'STALLED 队首、间隔已到但定时器未触发';
+  }
+
+  console.warn(
+    [
+      `[闸门诊断] 超时定性=${verdict}`,
+      `  桶=${bucket.key} 层=${bucket.scope} 间隔=${bucket.intervalMs}ms 距上次放行=${now - bucket.lastGrantAt}ms 定时器=${bucket.timer ? '已排期' : '未排期'} cursor=${bucket.cursor}`,
+      `  索引 order=${bucket.order.length} 队列 queues=${bucket.queues.size} 实际排队=${realPending} 幽灵=${ghosts.length} 孤儿=${orphans.length} 下次令牌=${nextGrantIn}ms`,
+      `  明细 ${describeQueues(bucket)}`,
+      `  本请求 queueKey=${queueKey} flow=${waiter.flow} 已等=${now - waiter.enqueuedAt}ms 队列内位置=${position}/${queue?.length ?? 0} order位置=${orderPos}`,
+      `  全局失步 ${describeBucketIssues()}`,
+    ].join('\n')
+  );
+}
+
+/** 发现调度索引失步时记录一条（只记录，不修复） */
+function logDesync(bucket: Bucket, reason: string): void {
+  if (!allowDiagLog()) return;
+  const { ghosts, orphans, realPending } = inspectBucket(bucket);
+  if (ghosts.length === 0 && orphans.length === 0) return;
+  console.warn(
+    `[闸门诊断] 调度索引失步（${reason}）桶=${bucket.key} 索引=${bucket.order.length} 队列=${bucket.queues.size} 实际排队=${realPending} 幽灵=[${ghosts.join(',')}] 孤儿=[${orphans.join(',')}] 明细 ${describeQueues(bucket)}`
+  );
+}
+
 const getBucket = (key: string, scope: GateScope): Bucket => {
   const existing = buckets.get(key);
   if (existing) {
@@ -372,6 +492,8 @@ const drain = (bucket: Bucket): void => {
 
   const waiter = shiftNext(bucket);
   if (!waiter) {
+    // 正常时序下 order 非空必然能取到 waiter；取不到说明索引与队列已失步，记录现场
+    logDesync(bucket, 'drain 取不到等待者');
     return;
   }
 
@@ -422,6 +544,7 @@ const acquireBucket = (bucket: Bucket, identity: GateIdentity, queueKey: string)
         reject(error);
       },
       timer: setTimeout(() => {
+        logTimeoutSnapshot(bucket, queueKey, waiter);
         waiter.reject(new GateTimeoutError(queueKey, Date.now() - waiter.enqueuedAt));
       }, options.maxWaitMs),
     };
@@ -430,6 +553,10 @@ const acquireBucket = (bucket: Bucket, identity: GateIdentity, queueKey: string)
     const queue = bucket.queues.get(queueKey);
     if (queue) {
       queue.push(waiter);
+      // 队列在、调度索引不在：这条请求不会被 drain 选中，只记录不修复
+      if (!bucket.order.includes(queueKey)) {
+        logDesync(bucket, `入队时 ${queueKey} 不在调度索引`);
+      }
     } else {
       bucket.queues.set(queueKey, [waiter]);
       bucket.order.push(queueKey);
