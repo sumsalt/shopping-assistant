@@ -145,11 +145,60 @@ const router = useRouter()
 const route = useRoute()
 const { login: authLogin, user, checkAuth } = useAuth()
 
+/** 登录成功后回跳的目标页 */
+const redirectTarget = (route.query.redirect as string) || '/'
+
 // 服务端检查登录状态，已登录则重定向
 await checkAuth()
 if (user.value) {
-  await navigateTo((route.query.redirect as string) || '/')
+  await navigateTo(redirectTarget)
 }
+
+/**
+ * 兜底自愈：服务端若因为请求没带上 cookie 而判成未登录，在客户端再确认一次。
+ *
+ * 触发场景：iOS Chrome 冷启动、从后台恢复或恢复标签页时，首个请求可能尚未带上
+ * session cookie，SSR 于是 302 到登录页；几秒后 cookie 恢复，手动回首页又是有登录态的。
+ * 这里自动复查（含短重试），一旦确认已登录就直接回跳，用户不用手动切换。
+ */
+let leaving = false
+let disposed = false
+
+/** 已登录则回跳；返回是否已经/正在离开登录页 */
+const leaveLoginIfAuthenticated = async (): Promise<boolean> => {
+  if (!user.value && !(await checkAuth(true))) return false
+  if (!disposed && !leaving) {
+    leaving = true
+    await navigateTo(redirectTarget)
+  }
+  return true
+}
+
+const onVisibilityChange = () => {
+  // 回到这个标签页时再确认一次：cookie 可能在后台/其它标签页里已经恢复
+  if (document.visibilityState === 'visible') void leaveLoginIfAuthenticated()
+}
+
+onMounted(async () => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
+
+  if (user.value) {
+    await leaveLoginIfAuthenticated()
+    return
+  }
+
+  // 0ms / 0.8s / 2.4s 各查一次，覆盖 cookie store 尚未就绪的窗口
+  for (const delay of [0, 800, 1600]) {
+    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
+    if (disposed) return
+    if (await leaveLoginIfAuthenticated()) return
+  }
+})
+
+onBeforeUnmount(() => {
+  disposed = true
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+})
 
 // 表单数据
 const formData = ref({
@@ -204,9 +253,9 @@ const handleSubmit = async () => {
     )
 
     if (result.success) {
-      // 登录成功，跳转到原请求页面或首页
-      const redirectTo = (route.query.redirect as string) || '/'
-      await router.push(redirectTo)
+      // 登录成功，跳转到原请求页面或首页（同时停掉自愈复查，避免重复跳转）
+      leaving = true
+      await router.push(redirectTarget)
     } else {
       errorMessage.value = result.error || '登录失败，请稍后重试'
     }

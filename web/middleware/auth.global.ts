@@ -1,11 +1,12 @@
 /**
  * 全局页面认证中间件
- * 
+ *
  * 检查用户登录状态，未登录时重定向到登录页
- * 
+ *
  * 注意：此中间件同时在服务端和客户端执行
  * - 服务端：通过 Cookie 验证会话
- * - 客户端：使用预取的数据，避免闪烁
+ * - 客户端：服务端判定未登录时会强制复查一次再决定是否跳登录
+ *   （iOS Chrome 冷启动时首个请求可能还没带上 session cookie，服务端会误判）
  */
 
 export default defineNuxtRouteMiddleware(async (to) => {
@@ -14,13 +15,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return
   }
 
-  const { user, initialized, checkAuth } = useAuth()
-  const nuxtApp = useNuxtApp()
+  const { user, checkAuth } = useAuth()
 
   // 服务端渲染时，通过 API 检查登录状态
   if (import.meta.server) {
     await checkAuth()
-    
+
     if (!user.value) {
       return navigateTo({
         path: '/login',
@@ -32,25 +32,14 @@ export default defineNuxtRouteMiddleware(async (to) => {
     return
   }
 
-  // 客户端水合时
+  // 客户端水合 / 客户端导航
   if (import.meta.client) {
-    // 如果是从服务端水合而来，状态已经同步，无需再检查
-    if (nuxtApp.isHydrating && initialized.value) {
-      // 服务端已验证过，直接使用同步的状态
-      if (!user.value) {
-        return navigateTo({
-          path: '/login',
-          query: {
-            redirect: to.fullPath,
-          },
-        })
-      }
-      return
-    }
-
-    // 客户端导航（非水合），需要检查状态
-    if (!initialized.value) {
-      await checkAuth()
+    // 关键：服务端判定「未登录」时不要直接跳登录页。
+    // iOS Chrome 冷启动、从后台恢复或恢复标签页时，首个请求可能还没带上 session cookie，
+    // 服务端因此误判为未登录（现象：停在登录页，手动回首页又不用重新登录）。
+    // 这里强制复查一次，只有复查也拿不到用户才真的跳登录。
+    if (!user.value) {
+      await checkAuth(true)
     }
 
     if (!user.value) {

@@ -4,10 +4,13 @@
  * GET /api/auth/me
  */
 
-import { defineEventHandler, createError } from 'h3'
+import { defineEventHandler, createError, setHeader } from 'h3'
 import { getCurrentUser, getSessionIdFromEvent, refreshSession } from '../../utils/session'
 
 export default defineEventHandler(async (event) => {
+  // 登录态随时可能变化，任何缓存（含浏览器启发式缓存 / 预渲染）都可能让页面误判为未登录
+  setHeader(event, 'cache-control', 'no-store')
+
   // 获取当前用户
   const user = getCurrentUser(event)
 
