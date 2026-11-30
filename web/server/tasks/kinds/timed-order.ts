@@ -2,7 +2,7 @@
  * 定时下单任务定义
  *
  * 用户在商品详情页指定一个时间点，到点自动走一遍下单链路（加购 → 结算 → 建单）。
- * 到点后「没货 / 刚被抢完 / 商品下架」这类暂时买不到的情况按分钟重试，最多 30 次；
+ * 到点后「没货 / 刚被抢完 / 商品下架」这类暂时买不到的情况每 30 秒重试，最多 120 次；
  * 登录态失效、参数错误、建单结果未知等不可重试的失败立即结束并发邮件。
  *
  * 到点精度：等待按「剩余时间切片」实现（每段最多 30 秒），最后一段直接睡到目标时刻，
@@ -44,25 +44,25 @@ export const TIMED_ORDER_MAX_LEAD_MS = 30 * 24 * 60 * 60 * 1000
  * 超过窗口则判定「错过」，只发通知不再下单（避免看到提醒时已经过时很久还去锁库存）。
  */
 export const TIMED_ORDER_LATE_TOLERANCE_MS = 60_000
+/** 等待切片上限：每 30 秒醒来一次，既能及时响应停止，也不会频繁落盘 */
+const WAIT_SLICE_MS = 30_000
 /**
  * 到点后重试的间隔与次数
  *
  * 抢购场景里「加购时有货、结算时刚好下架 / 被抢完」很常见，只试一次机会太小：
- * 到点后每分钟重试一次，最多 30 次（约 30 分钟窗口）。只对可重试错误生效——
+ * 到点后按等待切片（30 秒）重试一次，最多 120 次（约 1 小时窗口）。只对可重试错误生效——
  * 登录态失效、参数错误、建单结果未知不会重试。
  */
-export const TIMED_ORDER_RETRY_INTERVAL_MS = 60_000
-export const TIMED_ORDER_MAX_ATTEMPTS = 30
+export const TIMED_ORDER_RETRY_INTERVAL_MS = WAIT_SLICE_MS
+export const TIMED_ORDER_MAX_ATTEMPTS = 120
 /** 单次等待上限：一手建单失败会锁单 3-5 分钟，冷却没结束前重试没有意义 */
 const MAX_RETRY_GAP_MS = 5 * 60_000
-/** 重试总窗口：用于判断「停机太久，已经不值得再抢」 */
-const RETRY_WINDOW_MS = TIMED_ORDER_MAX_ATTEMPTS * MAX_RETRY_GAP_MS
+/** 重试总窗口：正常节奏下 30 秒 × 120 次 = 1 小时，用于判断「停机太久，已经不值得再抢」 */
+const RETRY_WINDOW_MS = TIMED_ORDER_RETRY_INTERVAL_MS * TIMED_ORDER_MAX_ATTEMPTS
 /** 重启恢复窗口：远大于执行窗口，只为让「错过」也能恢复出来发一封通知 */
 const RESTORE_WINDOW_SECONDS = 24 * 60 * 60
 /** 重新发起时若计划时间已过，顺延到多久之后 */
 const RESTART_DELAY_MS = 5 * 60 * 1000
-/** 等待切片上限：每 30 秒醒来一次，既能及时响应停止，也不会频繁落盘 */
-const WAIT_SLICE_MS = 30_000
 
 const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise(resolve => {
@@ -348,7 +348,7 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
         return
       }
 
-      // 到点后按分钟重试：只有「没货 / 被抢完 / 商品下架」这类可重试错误才继续，
+      // 到点后按 30 秒切片重试：只有「没货 / 被抢完 / 商品下架」这类可重试错误才继续，
       // 登录态失效、参数错误、建单结果未知一律立即结束。
       for (let attempt = state.attemptCount + 1; attempt <= TIMED_ORDER_MAX_ATTEMPTS; attempt += 1) {
         if (controller.signal.aborted) {
@@ -411,7 +411,7 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
             return
           }
 
-          // 下一分钟再试；建单锁单的冷却比一分钟长时按冷却等，避免无意义的请求
+          // 等下一个切片再试；建单锁单的冷却更长时按冷却等，避免无意义的请求
           const gap = Math.min(
             Math.max(TIMED_ORDER_RETRY_INTERVAL_MS, result.cooldownMs ?? 0),
             MAX_RETRY_GAP_MS

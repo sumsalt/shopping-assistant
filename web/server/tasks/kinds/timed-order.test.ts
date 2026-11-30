@@ -291,7 +291,7 @@ describe('timedOrderDefinition.run', () => {
     expect(record.state.phase).toBe('failed')
   })
 
-  it('没货 / 下架：每分钟重试一次，成功后结束', async () => {
+  it('没货 / 下架：按 30 秒切片重试，成功后结束', async () => {
     h.placeAutoOrder
       .mockResolvedValueOnce({
         success: false,
@@ -342,7 +342,7 @@ describe('timedOrderDefinition.run', () => {
     expect(record.state.events[0].type).toBe('order.created')
   })
 
-  it('重试用尽：最多尝试 30 次后失败并写明次数', async () => {
+  it('重试用尽：最多尝试 120 次后失败并写明次数', async () => {
     h.placeAutoOrder.mockResolvedValue({
       success: false,
       stage: 'confirm',
