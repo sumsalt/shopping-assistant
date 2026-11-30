@@ -84,18 +84,9 @@
             <p class="mt-1 text-xs text-gray-500">建议 60 秒以上，避免频繁请求</p>
           </div>
           <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1.5">监控时长（秒）</label>
-            <input
-              v-model.number="form.duration"
-              type="number"
-              min="0"
-              placeholder="默认 604800 秒（7 天）"
-              class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
-            />
-            <p class="mt-1 text-xs text-gray-500">
-              0 表示无限监控
-              <span v-if="form.duration > 0" class="text-gray-400">· 约 {{ formatDuration(form.duration) }}</span>
-            </p>
+            <label class="block text-sm font-medium text-gray-700 mb-1.5">监控时长</label>
+            <UiSelect v-model="form.duration" :options="TASK_DURATION_OPTIONS" />
+            <p class="mt-1 text-xs text-gray-500">到时间自动结束任务</p>
           </div>
         </div>
 
@@ -213,7 +204,7 @@
 </template>
 
 <script setup lang="ts">
-import { formatDuration } from '@/utils/taskFormat'
+import { DEFAULT_DURATION_BY_KIND, TASK_DURATION_OPTIONS } from '@/utils/selectOptions'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{
@@ -274,7 +265,7 @@ const defaultForm = () => ({
   tabId: '',
   tabName: '',
   interval: 60,
-  duration: 604800,
+  duration: DEFAULT_DURATION_BY_KIND.tab,
   sort: 1,
   mode: 'accumulate' as 'accumulate' | 'diff',
   minChangeCount: 2,

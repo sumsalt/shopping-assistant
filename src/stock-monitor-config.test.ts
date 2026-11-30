@@ -100,7 +100,7 @@ describe('buildStockMonitorConfig', () => {
     expect(withOrder.autoOrder?.enabled).toBe(true)
   })
 
-  it('时长非法时回落到 3 小时默认值', () => {
+  it('时长非法时回落到 6 小时默认值', () => {
     expect(buildStockMonitorConfig({ ...baseValues, duration: 0 }).duration).toBe(
       DEFAULT_STOCK_MONITOR_DURATION
     )
@@ -109,8 +109,11 @@ describe('buildStockMonitorConfig', () => {
     ).toBe(DEFAULT_STOCK_MONITOR_DURATION)
   })
 
-  it('默认时长与价格监控一致，且出现在可选列表里', () => {
-    expect(DEFAULT_STOCK_MONITOR_DURATION).toBe(10800)
+  it('默认 6 小时，且出现在统一的可选档位里', () => {
+    expect(DEFAULT_STOCK_MONITOR_DURATION).toBe(21600)
+    expect(STOCK_MONITOR_DURATION_OPTIONS.map(o => o.value)).toEqual([
+      10800, 21600, 43200, 86400, 259200, 432000, 604800,
+    ])
     expect(STOCK_MONITOR_DURATION_OPTIONS.some(o => o.value === DEFAULT_STOCK_MONITOR_DURATION)).toBe(
       true
     )

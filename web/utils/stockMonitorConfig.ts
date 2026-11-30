@@ -6,21 +6,13 @@
  * - 开启：携带下单参数，服务端要求 uid + token 并走登录态
  */
 
-/** 默认监控时长（秒）：3 小时，与价格监控保持一致 */
-export const DEFAULT_STOCK_MONITOR_DURATION = 3 * 60 * 60
+import { DEFAULT_DURATION_BY_KIND, TASK_DURATION_OPTIONS } from './selectOptions'
 
-/** 可选的监控时长 */
-export const STOCK_MONITOR_DURATION_OPTIONS = [
-  { value: 3600, label: '1 小时' },
-  { value: 7200, label: '2 小时' },
-  { value: 10800, label: '3 小时' },
-  { value: 21600, label: '6 小时' },
-  { value: 43200, label: '12 小时' },
-  { value: 86400, label: '24 小时' },
-  { value: 172800, label: '48 小时' },
-  { value: 259200, label: '72 小时' },
-  { value: 604800, label: '7 天' },
-] as const
+/** 默认监控时长（秒）：6 小时，见统一的时长档位表 */
+export const DEFAULT_STOCK_MONITOR_DURATION = DEFAULT_DURATION_BY_KIND.stock
+
+/** 可选的监控时长：与其它任务共用同一份档位表 */
+export const STOCK_MONITOR_DURATION_OPTIONS = TASK_DURATION_OPTIONS
 
 /** 表单里的值 */
 export interface StockMonitorFormValues {

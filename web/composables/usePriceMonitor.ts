@@ -12,8 +12,8 @@ export const MIN_PRICE_MONITOR_INTERVAL = 60
 /** 默认检测间隔（秒） */
 export const DEFAULT_PRICE_MONITOR_INTERVAL = 60
 
-/** 默认监控时长（秒），72 小时 */
-export const DEFAULT_PRICE_MONITOR_DURATION = 72 * 60 * 60
+/** 默认监控时长（秒），7 天（与统一的时长档位表一致） */
+export const DEFAULT_PRICE_MONITOR_DURATION = 7 * 24 * 60 * 60
 
 /** 通知条件 */
 export type PriceNotifyOn = 'any' | 'drop' | 'rise'

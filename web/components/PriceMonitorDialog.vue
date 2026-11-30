@@ -54,7 +54,7 @@
       <!-- 监控时长 -->
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">监控时长</label>
-        <UiSelect v-model="duration" :options="HOUR_DURATION_OPTIONS" :disabled="isLoading" />
+        <UiSelect v-model="duration" :options="TASK_DURATION_OPTIONS" :disabled="isLoading" />
       </div>
 
       <!-- 通知条件 -->
@@ -388,7 +388,7 @@ const channelOptions = [
   { value: 'normal' as const, label: '普通通道（每个任务独立检测）' },
   { value: 'collection' as const, label: '收藏夹通道（共享循环批量检测）' },
 ]
-// 监控时长（默认 72 小时）
+// 监控时长（默认 7 天，档位见 TASK_DURATION_OPTIONS）
 const duration = ref(DEFAULT_PRICE_MONITOR_DURATION)
 // 通知条件
 const notifyOn = ref<PriceNotifyOn>('any')

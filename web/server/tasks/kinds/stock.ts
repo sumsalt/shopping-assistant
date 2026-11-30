@@ -44,7 +44,7 @@ const VERSION = 2
 const MAX_EVENTS = 50
 const LIST_EVENT_LIMIT = 5
 const MAX_MONITOR_SKUS = 50
-const DEFAULT_DURATION = 3 * 60 * 60
+const DEFAULT_DURATION = 6 * 60 * 60 // 6 小时，与前端统一的时长档位默认值一致
 
 const num = (value: unknown, fallback: number): number => {
   const parsed = Number(value)

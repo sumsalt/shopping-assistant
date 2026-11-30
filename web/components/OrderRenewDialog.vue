@@ -40,7 +40,7 @@
       <!-- 持续时长 -->
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-1">任务持续时长</label>
-        <UiSelect v-model="duration" :options="DURATION_OPTIONS" :disabled="isLoading" />
+        <UiSelect v-model="duration" :options="TASK_DURATION_OPTIONS" :disabled="isLoading" />
         <p class="mt-1 text-xs text-gray-500">到期后任务自动结束；到货 / 价格监控自动下单会自动创建一个 12 小时的续期任务。</p>
       </div>
     </div>
@@ -61,6 +61,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { accountDisplayName } from '@/utils/accountName'
+import { DEFAULT_DURATION_BY_KIND, TASK_DURATION_OPTIONS } from '@/utils/selectOptions'
 import { useAccounts } from '@/composables/useAccounts'
 import { useTaskSubmit } from '@/composables/useTaskSubmit'
 
@@ -74,19 +75,8 @@ const emit = defineEmits<{
   created: [taskId: string]
 }>()
 
-const DEFAULT_DURATION = 43200 // 12 小时，与自动创建一致
-
-/** 任务持续时长选项（秒） */
-const DURATION_OPTIONS = [
-  { value: 3600, label: '1 小时' },
-  { value: 7200, label: '2 小时' },
-  { value: 10800, label: '3 小时' },
-  { value: 21600, label: '6 小时' },
-  { value: DEFAULT_DURATION, label: '12 小时' },
-  { value: 86400, label: '24 小时' },
-  { value: 172800, label: '48 小时' },
-  { value: 259200, label: '72 小时' },
-]
+/** 12 小时，与自动创建的续期任务一致 */
+const DEFAULT_DURATION = DEFAULT_DURATION_BY_KIND.renew
 
 const { accounts, isLoading: isLoadingAccounts, fetchAccounts } = useAccounts()
 const { isLoading, submit } = useTaskSubmit()
