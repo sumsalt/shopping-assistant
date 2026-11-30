@@ -10,7 +10,7 @@ import { getShopGoods } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../../utils/response'
 import { getCurrentUser } from '../../../utils/session'
-import { resolveAdapterConfigForUser } from '../../../utils/adapterConfig'
+import { resolveAdapterConfigForRequest } from '../../../utils/adapterConfig'
 
 const SUPPLY_ID_PATTERN = /^[0-9A-Za-z_-]{1,40}$/
 
@@ -33,7 +33,7 @@ export default defineEventHandler(async (event) => {
       ? Math.min(60, Math.max(1, Math.floor(parsedSize)))
       : 30
 
-    const resolved = resolveAdapterConfigForUser(currentUser.username)
+    const resolved = await resolveAdapterConfigForRequest(currentUser.username, event)
     if (!resolved.hasCredential) {
       return createErrorResponse(
         ErrorCode.AUTH_REQUIRED,

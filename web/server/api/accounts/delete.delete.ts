@@ -7,6 +7,8 @@ import { getQuery } from 'h3'
 import { createSuccessResponse, createErrorResponse } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
 import { deleteAccount, getAccount } from '../../utils/accountStore'
+import { findAccountBindings, releaseAccountFromBindings } from '../../utils/accountBindings'
+import { syncCollectionEngine } from '../../tasks/collection-engine-service'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -29,9 +31,16 @@ export default defineEventHandler(async (event) => {
       return createErrorResponse('FORBIDDEN', '无权删除此账号')
     }
 
+    // 账号删掉后映射里若还留着它的 ID，会让入口指向一个不存在的账号
+    const bindings = findAccountBindings(id)
+    releaseAccountFromBindings(id)
+
     const removed = deleteAccount(id)
     if (!removed) {
       return createErrorResponse('UNKNOWN_ERROR', '删除失败，请稍后重试')
+    }
+    if (bindings.some(item => item.role === 'collection')) {
+      syncCollectionEngine()
     }
 
     return createSuccessResponse({ id })

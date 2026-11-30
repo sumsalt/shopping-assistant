@@ -11,7 +11,7 @@ import { searchGoodsByKeyword } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
-import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
+import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
 
 interface SearchBody {
   keyword?: string
@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // 不主动去掉登录态：按当前账号快照完整回放（有凭证就带上，没有也能搜索）
-  const { config: adapterConfig } = resolveAdapterConfigForUser(currentUser.username)
+  const { config: adapterConfig } = await resolveAdapterConfigForRequest(currentUser.username, event)
 
   try {
     const result = await searchGoodsByKeyword(

@@ -13,7 +13,8 @@
           <div>
             <h3 class="text-lg font-medium text-gray-900 mb-1">当前使用账号</h3>
             <p class="text-xs text-gray-500 mb-4">
-              设备与登录信息保存在「账号管理」，这里只决定本浏览器当前用哪个账号发请求。
+              设备与登录信息保存在「账号管理」，这里只决定当前访问入口用哪个账号发请求。
+              当前账号按入口区分：从哪个公网 IP 打开本页，设置的就是那个入口的账号，其他入口不受影响。
               匿名检测（库存 / Tab 监控）会自动剔除 uid 和 token。
             </p>
 
@@ -122,7 +123,7 @@
 
           <hr class="border-gray-200" />
 
-          <!-- 收藏夹监控专用账号 -->
+          <!-- 收藏夹监控专用账号（按当前访问入口保存） -->
           <div>
             <h3 class="text-lg font-medium text-gray-900 mb-1">收藏夹监控专用账号</h3>
             <p class="text-xs text-gray-500 mb-4">
@@ -130,62 +131,31 @@
               该账号的收藏夹应初始为空、且不要手动添加商品——创建任务时自动加入、任务结束自动移除，其余商品会被当作脏数据清理。
               该账号只负责监控；自动下单使用创建任务时的当前账号。
             </p>
-            <label class="block text-sm font-medium text-gray-700 mb-1">专用账号</label>
+
+            <div class="mb-3 flex flex-wrap items-center gap-2 text-xs text-gray-600">
+              <span class="text-gray-500">当前入口</span>
+              <span class="rounded bg-gray-100 px-2 py-0.5 font-mono">
+                {{ configStore.ingress.publicIp || '未识别（本地环境）' }}
+              </span>
+              <span v-if="configStore.ingress.localAddress" class="text-gray-400">
+                网卡 {{ configStore.ingress.localAddress }}
+              </span>
+            </div>
+
+            <label class="block text-sm font-medium text-gray-700 mb-1">这个入口的专用账号</label>
             <UiSelect
               v-model="formData.collectionAccountId"
               :options="collectionAccountOptions"
               :disabled="isLoadingAccounts"
             />
+            <p class="mt-1 text-[11px] text-gray-400">
+              一个入口一个收藏夹账号，保存后只影响当前访问的这个公网 IP。
+              想配置另一个入口，换用那个 IP 打开本页即可。同一账号不能同时服务两个入口，
+              要换绑就到原入口换用其他账号。
+            </p>
             <p v-if="formData.collectionAccountId" class="mt-2 text-xs text-amber-600">
               请勿在此账号的收藏夹里手动添加商品，否则会被监控循环自动清理。
             </p>
-
-            <!-- 按公网 IP 分配收藏夹账号 -->
-            <div class="mt-4 rounded-lg border border-gray-200 p-3">
-              <div class="flex items-center justify-between gap-2">
-                <span class="text-sm font-medium text-gray-700">按公网 IP 分配（可选）</span>
-                <button
-                  type="button"
-                  class="text-xs text-blue-600 hover:text-blue-700 disabled:text-gray-400"
-                  :disabled="isLoadingAddresses"
-                  @click="fetchServerAddresses(true)"
-                >
-                  {{ isLoadingAddresses ? '刷新中…' : '刷新网卡' }}
-                </button>
-              </div>
-              <p class="mt-1 text-xs text-gray-500">
-                用户从哪个公网 IP 访问，就用该 IP 绑定的收藏夹账号；未单独配置的 IP 回退上面的默认账号。
-                选择后会自动把该账号的出口网卡设成对应 IP。
-              </p>
-              <p v-if="configStore.ingress.publicIp" class="mt-1 text-xs text-blue-600">
-                当前入口：{{ configStore.ingress.publicIp }}
-              </p>
-              <div v-if="publicAddresses.length" class="mt-3 space-y-2">
-                <div
-                  v-for="addr in publicAddresses"
-                  :key="addr.address"
-                  class="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3"
-                >
-                  <span class="flex items-center gap-1.5 text-xs text-gray-600 sm:w-56 sm:shrink-0">
-                    <span class="font-mono">{{ addr.publicIp }}</span>
-                    <span
-                      v-if="addr.publicIp === configStore.ingress.publicIp"
-                      class="rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] text-blue-700"
-                    >当前</span>
-                    <span class="text-gray-400">{{ addr.name }}</span>
-                  </span>
-                  <UiSelect
-                    v-model="formData.collectionAccounts[addr.publicIp]"
-                    :options="collectionAccountOptions"
-                    size="sm"
-                    class="min-w-0 flex-1"
-                  />
-                </div>
-              </div>
-              <p v-else-if="!isLoadingAddresses" class="mt-2 text-xs text-gray-400">
-                没识别到公网 IP（本地环境或云 metadata 不可用），只使用默认账号。
-              </p>
-            </div>
           </div>
 
           <hr class="border-gray-200" />
@@ -322,9 +292,6 @@ const {
   formData,
   isSaving,
   accountList,
-  serverAddresses,
-  isLoadingAddresses,
-  fetchServerAddresses,
   selectedAccountId,
   isLoadingAccounts,
   isSwitchingAccount,
@@ -336,37 +303,52 @@ const {
   initFormData,
 } = useConfig()
 
+const configStore = useConfigStore()
+
+/** 账号被其他入口占用时禁止选择：一个账号只能服务一个入口 */
+const isBoundElsewhere = (item: { boundIngress?: string }): boolean =>
+  Boolean(item.boundIngress) && item.boundIngress !== configStore.ingress.publicIp
+
+/** 下拉项：带上占用说明，避免选了之后才被服务端拒绝 */
+const accountOptionOf = (item: {
+  id: string
+  phone: string
+  uin: string
+  hasRequestProfile: boolean
+  requestChannel: 'wx' | 'app' | null
+  requestParamCount: number
+  boundIngress?: string
+  boundRole?: 'active' | 'collection'
+}) => ({
+  value: item.id,
+  label:
+    accountDisplayName(item) +
+    (item.uin ? ' · ' + item.uin : '') +
+    (item.requestChannel ? ' · ' + (item.requestChannel === 'app' ? 'App' : '小程序') : '') +
+    (item.hasRequestProfile ? '' : ' · 无抓包信息'),
+  ...(item.boundIngress
+    ? {
+        description: isBoundElsewhere(item)
+          ? `已是 ${item.boundIngress} 的${item.boundRole === 'collection' ? '收藏夹账号' : '当前账号'}，请先在该入口换用其他账号`
+          : '已在本入口使用',
+      }
+    : {}),
+  disabled: isBoundElsewhere(item),
+})
+
 /** 账号下拉选项：第一项是「不使用账号（匿名模式）」 */
 const accountOptions = computed(() => [
   { value: '', label: '不使用账号（匿名模式）' },
-  ...accountList.value.map(item => ({
-    value: item.id,
-    label:
-      accountDisplayName(item) +
-      (item.uin ? ' · ' + item.uin : '') +
-      (item.requestChannel ? ' · ' + (item.requestChannel === 'app' ? 'App' : '小程序') : '') +
-      (item.hasRequestProfile ? '' : ' · 无抓包信息'),
-  })),
+  ...accountList.value.map(accountOptionOf),
 ])
-
-/** 有公网 IP 的网卡：每个公网 IP 配一个收藏夹账号 */
-const publicAddresses = computed(() => serverAddresses.value.filter(item => Boolean(item.publicIp)))
 
 /** 收藏夹专用账号下拉：含「不指定」+ 带登录态的账号（无凭证的禁用提示） */
 const collectionAccountOptions = computed(() => [
   { value: '', label: '不指定（收藏夹通道不可用）' },
-  ...accountList.value.map(item => ({
-    value: item.id,
-    label:
-      accountDisplayName(item) +
-      (item.uin ? ' · ' + item.uin : '') +
-      (item.hasRequestProfile ? '' : ' · 无抓包信息'),
-  })),
+  ...accountList.value.map(accountOptionOf),
 ])
 
 // 服务端状态是否已拉回：未完成前不下「没选账号」的结论，避免刷新时闪一下
-const configStore = useConfigStore()
-
 // 当前账号来自服务端，SSR 阶段尚未拉取；挂载后再展示，避免水合不一致
 const mounted = ref(false)
 onMounted(() => {

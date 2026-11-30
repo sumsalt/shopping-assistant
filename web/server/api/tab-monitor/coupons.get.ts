@@ -12,7 +12,7 @@ import { getCouponList } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
-import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
+import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
 
 /** 模板 ID 只允许数字，长度设上限，避免把异常字符串透传给一手 */
 const TEMPLATE_ID_PATTERN = /^\d{1,12}$/
@@ -30,7 +30,7 @@ export default defineEventHandler(async (event) => {
       return createErrorResponse(ErrorCode.INVALID_PARAMS, '活动模板 ID 不合法')
     }
 
-    const resolved = resolveAdapterConfigForUser(currentUser.username)
+    const resolved = await resolveAdapterConfigForRequest(currentUser.username, event)
     const result = await getCouponList(
       { platform: 'yishou', ...(templateId ? { templateId } : {}) },
       { adapterConfig: resolved.config }

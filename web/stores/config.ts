@@ -54,7 +54,6 @@ export const useConfigStore = defineStore('config', () => {
   const proxyUrl = ref('')
   const proxyEnabled = ref(false)
   const collectionAccountId = ref('')
-  const collectionAccounts = ref<Record<string, string>>({})
   const ingress = ref<{ publicIp: string; localAddress: string }>({ publicIp: '', localAddress: '' })
   const effectiveCollectionAccountId = ref('')
   const gateIpIntervalMs = ref(2000)
@@ -74,7 +73,6 @@ export const useConfigStore = defineStore('config', () => {
         proxyUrl.value = response.data.proxyUrl || ''
         proxyEnabled.value = Boolean(response.data.proxyEnabled)
         collectionAccountId.value = response.data.collectionAccountId || ''
-        collectionAccounts.value = response.data.collectionAccounts || {}
         ingress.value = response.data.ingress || { publicIp: '', localAddress: '' }
         effectiveCollectionAccountId.value =
           response.data.effectiveCollectionAccountId || response.data.collectionAccountId || ''
@@ -197,34 +195,45 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
-  /** 设置 / 清除当前账号（服务端） */
-  const setActiveAccount = async (id: string | null): Promise<boolean> => {
+  /**
+   * 设置 / 清除「当前入口」的当前账号
+   *
+   * 一个账号只能服务一个入口，被其他入口占用时服务端会返回明确原因，
+   * 这里把消息透出给调用方展示。
+   */
+  const setActiveAccount = async (
+    id: string | null
+  ): Promise<{ ok: boolean; message?: string }> => {
     try {
       const response = await request<ApiResponse<ActiveAccountPayload>>('/api/accounts/active', {
         method: 'POST',
         body: { id },
       })
       if (!response.success) {
-        return false
+        return { ok: false, message: response.error?.message || '切换当前账号失败' }
       }
       activeAccount.value = toSummary(response.data?.account ?? null)
       if (response.data?.ingress) {
         ingress.value = response.data.ingress
       }
-      return true
-    } catch {
-      return false
+      return { ok: true }
+    } catch (error) {
+      const data =
+        error && typeof error === 'object' && 'data' in error
+          ? (error as { data?: { error?: { message?: string } } }).data
+          : undefined
+      return { ok: false, message: data?.error?.message || '切换当前账号失败' }
     }
   }
 
-  const clearActiveAccount = async (): Promise<boolean> => setActiveAccount(null)
+  const clearActiveAccount = async (): Promise<{ ok: boolean; message?: string }> =>
+    setActiveAccount(null)
 
   /** 清空内存状态（登出时调用，避免下一个登录用户看到上一个账号的摘要） */
   const reset = (): void => {
     proxyUrl.value = ''
     proxyEnabled.value = false
     collectionAccountId.value = ''
-    collectionAccounts.value = {}
     ingress.value = { publicIp: '', localAddress: '' }
     effectiveCollectionAccountId.value = ''
     gateIpIntervalMs.value = 2000
@@ -239,7 +248,6 @@ export const useConfigStore = defineStore('config', () => {
     proxyUrl: string
     proxyEnabled: boolean
     collectionAccountId: string
-    collectionAccounts?: Record<string, string>
     gateIpIntervalMs: number
     gateUidIntervalMs: number
     gateWindows: GateWindowSetting[]
@@ -255,7 +263,6 @@ export const useConfigStore = defineStore('config', () => {
       proxyUrl.value = response.data.proxyUrl || ''
       proxyEnabled.value = Boolean(response.data.proxyEnabled)
       collectionAccountId.value = response.data.collectionAccountId || ''
-      collectionAccounts.value = response.data.collectionAccounts || {}
       ingress.value = response.data.ingress || { publicIp: '', localAddress: '' }
       effectiveCollectionAccountId.value =
         response.data.effectiveCollectionAccountId || response.data.collectionAccountId || ''
@@ -276,7 +283,6 @@ export const useConfigStore = defineStore('config', () => {
     proxyUrl,
     proxyEnabled,
     collectionAccountId,
-    collectionAccounts,
     ingress,
     effectiveCollectionAccountId,
     gateIpIntervalMs,

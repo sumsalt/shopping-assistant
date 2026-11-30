@@ -9,7 +9,7 @@
 import { getOrderAdapter, MANUAL_ORDER_MAX_NUM, placeAutoOrder } from '@core'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
-import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
+import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
 import { ensureRenewAfterManualOrder, type RenewEnsureAction } from '../../tasks/auto-renew'
 
 export default defineEventHandler(async (event) => {
@@ -20,7 +20,7 @@ export default defineEventHandler(async (event) => {
     }
 
     // 下单链路必须带一手登录态
-    const { config: adapterConfig, account, hasCredential } = resolveAdapterConfigForUser(currentUser.username)
+    const { config: adapterConfig, account, hasCredential } = await resolveAdapterConfigForRequest(currentUser.username, event)
 
     const body = await readBody(event)
     const goodsId = String(body?.goodsId || '')

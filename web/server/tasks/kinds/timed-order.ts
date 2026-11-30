@@ -20,6 +20,7 @@ import {
 import type { OrderBrief, TaskEvent, TaskKind, TaskSummary, Tone } from '@core/contract'
 import { ErrorCode } from '../../utils/response'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
+import { ingressKeyOf } from '../../utils/networkAddresses'
 import { TaskApiError, capEvents, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
 import type { TimedOrderTaskState } from './state'
@@ -131,9 +132,14 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
   label: '定时下单',
   version: VERSION,
 
-  resolveAccount({ user }) {
+  resolveAccount({ user, ingress }) {
     // 定时下单必须用「当前激活账号」的真实登录态：到点要建单，匿名凭证没有意义
-    const resolved = resolveCurrentTaskAccount(user.username)
+    // 当前账号按入口区分，必须带上本次请求的入口。
+    const resolved = resolveCurrentTaskAccount(
+      user.username,
+      undefined,
+      ingressKeyOf(ingress?.publicIp)
+    )
     if (!resolved.hasCredential) {
       throw new TaskApiError(
         ErrorCode.AUTH_REQUIRED,

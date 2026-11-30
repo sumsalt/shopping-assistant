@@ -25,9 +25,9 @@ import {
   CollectionMonitorEngine,
   type CollectionAccountConfig,
 } from '@core'
-import { getRuntimeSettings } from '../utils/settingsStore'
 import { getAccount } from '../utils/accountStore'
 import { resolveAdapterConfigForAccount } from '../utils/adapterConfig'
+import { collectionAccountIdForIngress } from '../utils/accountBindings'
 import { createCollectionIndex, type CollectionIndexHandle } from './collection-index'
 import {
   COLLECTION_INDEX_TTL_MS,
@@ -106,13 +106,13 @@ const enqueueAddCollection = <T>(op: () => Promise<T>): Promise<T> => {
   return next
 }
 
-/** 该入口实际使用的收藏夹账号 ID（专属配置优先，其次全局默认） */
-export const collectionAccountIdForIngress = (ingressKey?: string): string => {
-  const settings = getRuntimeSettings()
-  const key = String(ingressKey || '').trim()
-  const specific = key ? String(settings.collectionAccounts[key] || '').trim() : ''
-  return specific || String(settings.collectionAccountId || '').trim()
-}
+/**
+ * 该入口实际使用的收藏夹账号 ID
+ *
+ * 一个入口一个收藏夹账号，不再回退全局默认：未配置就是没有，
+ * 避免多个入口共用一个账号（共用会互相把对方的商品当脏数据删掉）。
+ */
+export { collectionAccountIdForIngress }
 
 /** 解析某个收藏夹账号的凭证 */
 const resolveAccountConfigById = (
@@ -177,9 +177,9 @@ const getGroup = (accountId?: string): CollectionGroup => {
   return group
 }
 
-/** 任务没记录收藏夹账号时的兜底：按全局默认账号分组 */
+/** 任务没记录收藏夹账号时的兜底：归到 default 分组（该分组通常没有账号，会明确报错） */
 const groupKeyOrFallback = (accountId?: string): string =>
-  String(accountId || '').trim() || collectionAccountIdForIngress() || 'default'
+  String(accountId || '').trim() || 'default'
 
 /** 翻页查找某商品当前是否已在收藏夹，返回 collectId（走全量索引，命中则零请求） */
 const findCollectId = async (group: CollectionGroup, productNo: string): Promise<string> =>
@@ -200,7 +200,7 @@ export const ensureCollected = (productNo: string, accountId?: string): Promise<
   return enqueueCollectOp(no, async () => {
     const resolved = resolveAccountConfigById(group.accountId)
     if (!resolved) {
-      throw new Error('收藏夹监控账号未配置或缺少登录态，请先在「系统配置」里指定账号')
+      throw new Error('当前入口还没有配置收藏夹账号，或该账号缺少登录态，请先在「系统配置」里指定')
     }
 
     // 占位：从「加入收藏夹」到「任务订阅」之间，引擎扫到它也不会当脏数据删掉

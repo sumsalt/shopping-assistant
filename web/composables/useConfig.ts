@@ -18,6 +18,10 @@ interface AccountOption {
   hasRequestProfile: boolean
   requestChannel: 'wx' | 'app' | null
   requestParamCount: number
+  /** 已占用的入口公网 IP（未绑定为空） */
+  boundIngress?: string
+  /** 占用角色 */
+  boundRole?: 'active' | 'collection'
 }
 
 export const useConfig = () => {
@@ -41,9 +45,8 @@ export const useConfig = () => {
   interface ConfigForm {
     proxyUrl: string
     proxyEnabled: boolean
+    /** 当前入口的收藏夹账号；空字符串表示该入口不配置 */
     collectionAccountId: string
-    /** 公网 IP → 收藏夹账号；空字符串表示该 IP 使用默认账号 */
-    collectionAccounts: Record<string, string>
     gateIpSeconds: number
     gateUidSeconds: number
     gateWindows: GateWindowForm[]
@@ -56,7 +59,6 @@ export const useConfig = () => {
     proxyUrl: '',
     proxyEnabled: false,
     collectionAccountId: '',
-    collectionAccounts: {},
     gateIpSeconds: 2,
     gateUidSeconds: 2,
     gateWindows: [],
@@ -81,7 +83,6 @@ export const useConfig = () => {
       proxyUrl: configStore.proxyUrl || '',
       proxyEnabled: Boolean(configStore.proxyEnabled),
       collectionAccountId: configStore.collectionAccountId || '',
-      collectionAccounts: { ...(configStore.collectionAccounts || {}) },
       gateIpSeconds: msToSec(configStore.gateIpIntervalMs || 2000),
       gateUidSeconds: msToSec(configStore.gateUidIntervalMs || 2000),
       gateWindows: (configStore.gateWindows || []).map(w => ({
@@ -113,7 +114,7 @@ export const useConfig = () => {
     }
   }
 
-  /** 拉取本机网卡（用于展示每个公网 IP 的收藏夹账号配置） */
+  /** 拉取本机网卡（用于展示当前入口对应的网卡与公网 IP） */
   const fetchServerAddresses = async (refresh = false): Promise<void> => {
     isLoadingAddresses.value = true
     try {
@@ -122,15 +123,9 @@ export const useConfig = () => {
       )
       if (response.success && response.data) {
         serverAddresses.value = response.data.addresses
-        // 新出现的公网 IP 补空值，已有选择保留
-        const next = { ...formData.value.collectionAccounts }
-        for (const item of response.data.addresses) {
-          if (item.publicIp && next[item.publicIp] === undefined) next[item.publicIp] = ''
-        }
-        formData.value.collectionAccounts = next
       }
     } catch {
-      // 静默：网卡列表拿不到时只影响分 IP 配置的展示
+      // 静默：网卡列表拿不到时只是少一处展示
     } finally {
       isLoadingAddresses.value = false
     }
@@ -145,9 +140,9 @@ export const useConfig = () => {
     const id = selectedAccountId.value
     isSwitchingAccount.value = true
     try {
-      const ok = await configStore.setActiveAccount(id || null)
-      if (!ok) {
-        toast.error('切换当前账号失败')
+      const result = await configStore.setActiveAccount(id || null)
+      if (!result.ok) {
+        toast.error(result.message || '切换当前账号失败')
         return
       }
 
@@ -155,6 +150,9 @@ export const useConfig = () => {
         toast.success('已恢复匿名模式')
         return
       }
+
+      // 绑定关系变了：刷新账号列表，让下拉里的「已绑定 / 需先解除」标记同步
+      await fetchAccounts()
 
       const current: ActiveAccountSummary | null = configStore.activeAccount
       if (current && !current.hasRequestProfile) {
@@ -176,11 +174,11 @@ export const useConfig = () => {
   /** 取消选择，回到匿名模式 */
   const clearActiveAccount = async (): Promise<void> => {
     selectedAccountId.value = ''
-    const ok = await configStore.clearActiveAccount()
-    if (ok) {
+    const result = await configStore.clearActiveAccount()
+    if (result.ok) {
       toast.info('已恢复匿名模式')
     } else {
-      toast.error('操作失败，请重试')
+      toast.error(result.message || '操作失败，请重试')
     }
   }
 
@@ -199,7 +197,6 @@ export const useConfig = () => {
         proxyUrl: formData.value.proxyUrl.trim(),
         proxyEnabled: Boolean(formData.value.proxyEnabled),
         collectionAccountId: formData.value.collectionAccountId.trim(),
-        collectionAccounts: formData.value.collectionAccounts,
         gateIpIntervalMs: secToMs(formData.value.gateIpSeconds),
         gateUidIntervalMs: secToMs(formData.value.gateUidSeconds),
         gateWindows,
@@ -208,6 +205,8 @@ export const useConfig = () => {
         toast.error(result.message || '配置保存失败')
         return false
       }
+      // 收藏夹账号保存后绑定关系会变，刷新一次账号列表
+      await fetchAccounts()
       toast.success('配置保存成功')
       return true
     } finally {
@@ -219,14 +218,12 @@ export const useConfig = () => {
   const resetConfig = async (): Promise<void> => {
     isResetting.value = true
     try {
+      // 重置只影响「当前入口」：清掉这个 IP 的收藏夹账号与当前账号，
+      // 其他入口的配置保持不变。
       const result = await configStore.saveSettings({
         proxyUrl: '',
         proxyEnabled: false,
         collectionAccountId: '',
-        // 显式把已有映射逐个置空：服务端是合并式保存，空对象不会删除旧配置
-        collectionAccounts: Object.fromEntries(
-          Object.keys(configStore.collectionAccounts || {}).map(ip => [ip, ''])
-        ),
         gateIpIntervalMs: 2000,
         gateUidIntervalMs: 2000,
         gateWindows: [],

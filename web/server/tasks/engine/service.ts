@@ -40,7 +40,11 @@ export class TaskService<S> {
     // 账号解析统一由各任务定义负责（4 种任务都实现了 resolveAccount）：
     // 跟随当前激活账号，有凭证就用、匿名模式则回退匿名配置。
     // 是否需要登录态由任务在自己的 create/resolveAccount 里按业务校验。
-    const custom = this.definition.resolveAccount!({ body, user })
+    const custom = this.definition.resolveAccount!({
+      body,
+      user,
+      ...(ingress ? { ingress } : {}),
+    })
     const resolved = {
       config: custom.secret,
       accountId: custom.accountId,
@@ -108,7 +112,7 @@ export class TaskService<S> {
    */
   project(record: TaskRecordBase<S>, options: TaskProjectOptions = {}): TaskSummary {
     const view = this.definition.project(record, options)
-    const account = describeTaskAccount(record.userId, record.accountId)
+    const account = describeTaskAccount(record.userId, record.accountId, options.activeAccountId)
     return account ? { ...view, account } : view
   }
 
@@ -121,9 +125,9 @@ export class TaskService<S> {
   }
 
   /** 详情 */
-  status(username: string, taskId: string): TaskSummary {
+  status(username: string, taskId: string, options: TaskProjectOptions = {}): TaskSummary {
     const record = this.requireOwned(username, taskId, '查询')
-    return this.project(record, { full: true })
+    return this.project(record, { ...options, full: true })
   }
 
   /**
@@ -161,13 +165,22 @@ export class TaskService<S> {
   }
 
   /** 重新发起 */
-  async restart(username: string, taskId: string): Promise<TaskRecordBase<S>> {    const original = this.requireOwned(username, taskId, '操作')
+  async restart(
+    username: string,
+    taskId: string,
+    ingress?: { publicIp: string; localAddress: string }
+  ): Promise<TaskRecordBase<S>> {    const original = this.requireOwned(username, taskId, '操作')
     const { state } = this.definition.restart(original)
 
     // 账号跟随：实现了 resolveRestartAccount 的任务（到货 / 价格 / Tab）重发时切到当前激活账号；
     // 未实现的（订单续期）沿用原账号——续期账号是"要续哪个账号的订单"，不能随当前账号漂移。
+    // 当前账号按入口区分，因此这里要把请求入口一并传下去。
     const account = this.definition.resolveRestartAccount
-      ? this.definition.resolveRestartAccount({ record: original, user: { username, email: original.userEmail } })
+      ? this.definition.resolveRestartAccount({
+          record: original,
+          user: { username, email: original.userEmail },
+          ...(ingress ? { ingress } : {}),
+        })
       : null
     const accountId = account ? account.accountId : original.accountId
     const secret = account ? account.secret : original.secret

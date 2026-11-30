@@ -11,11 +11,18 @@ import { defineEventHandler, getQuery, readBody, type H3Event } from 'h3'
 import type { TaskCreatedPayload, TaskDetailPayload, TaskListPayload } from '@core/contract'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
-import { resolveIngress } from '../../utils/networkAddresses'
+import { ingressKeyOf, resolveIngress } from '../../utils/networkAddresses'
+import { activeAccountIdForIngress } from '../../utils/accountBindings'
 import type { TaskService } from './service'
 import { TaskApiError } from './types'
 
 type Handler = (event: H3Event) => Promise<unknown>
+
+/** 本次请求的入口与入口当前账号：project 用它给任务账号打「当前」标记 */
+const requestIngress = async (event: H3Event) => {
+  const ingress = await resolveIngress(event)
+  return { ingress, activeAccountId: activeAccountIdForIngress(ingressKeyOf(ingress.publicIp)) }
+}
 
 const safeHandler = (label: string, run: Handler) =>
   defineEventHandler(async (event: H3Event) => {
@@ -41,11 +48,11 @@ export const createTaskHandler = <S>(service: TaskService<S>) =>
     if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
 
     const body = await readBody(event)
-    const ingress = await resolveIngress(event)
+    const { ingress, activeAccountId } = await requestIngress(event)
     const record = await service.create({ body, user, ingress })
     const payload: TaskCreatedPayload = {
       taskId: record.id,
-      task: service.project(record, { full: true }),
+      task: service.project(record, { full: true, activeAccountId }),
       message: `${service.definition.label}任务已启动`,
     }
     return createSuccessResponse(payload)
@@ -56,7 +63,8 @@ export const listTaskHandler = <S>(service: TaskService<S>) =>
     const user = requireUser(event)
     if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
 
-    const tasks = service.list(user.username)
+    const { activeAccountId } = await requestIngress(event)
+    const tasks = service.list(user.username, { activeAccountId })
     const payload: TaskListPayload = { tasks, total: tasks.length }
     return createSuccessResponse(payload)
   })
@@ -69,7 +77,10 @@ export const statusTaskHandler = <S>(service: TaskService<S>) =>
     const taskId = getQuery(event).taskId as string
     if (!taskId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '缺少任务 ID')
 
-    const payload: TaskDetailPayload = { task: service.status(user.username, taskId) }
+    const { activeAccountId } = await requestIngress(event)
+    const payload: TaskDetailPayload = {
+      task: service.status(user.username, taskId, { activeAccountId }),
+    }
     return createSuccessResponse(payload)
   })
 
@@ -94,9 +105,10 @@ export const stopTaskHandler = <S>(service: TaskService<S>) =>
     const taskId = body?.taskId as string
     if (!taskId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '缺少任务 ID')
 
+    const { activeAccountId } = await requestIngress(event)
     const record = service.stop(user.username, taskId)
     const payload: TaskDetailPayload = {
-      task: service.project(record, { full: true }),
+      task: service.project(record, { full: true, activeAccountId }),
     }
     return createSuccessResponse(payload)
   })
@@ -110,10 +122,11 @@ export const restartTaskHandler = <S>(service: TaskService<S>) =>
     const taskId = body?.taskId as string
     if (!taskId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '缺少任务 ID')
 
-    const record = await service.restart(user.username, taskId)
+    const { ingress, activeAccountId } = await requestIngress(event)
+    const record = await service.restart(user.username, taskId, ingress)
     const payload: TaskCreatedPayload = {
       taskId: record.id,
-      task: service.project(record, { full: true }),
+      task: service.project(record, { full: true, activeAccountId }),
       message: `${service.definition.label}任务已重新发起`,
     }
     return createSuccessResponse(payload)
@@ -134,9 +147,10 @@ export const fullScanTaskHandler = <S>(service: TaskService<S>) =>
     const taskId = body?.taskId as string
     if (!taskId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '缺少任务 ID')
 
+    const { activeAccountId } = await requestIngress(event)
     const record = service.requestFullScan(user.username, taskId)
     const payload: TaskDetailPayload & { message: string } = {
-      task: service.project(record, { full: true }),
+      task: service.project(record, { full: true, activeAccountId }),
       message: '已开始全量抓取',
     }
     return createSuccessResponse(payload)

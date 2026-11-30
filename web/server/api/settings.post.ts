@@ -1,21 +1,25 @@
 /**
- * 保存运行设置（目前是代理）
+ * 保存运行设置（代理 / 收藏夹账号 / 闸门）
  * POST /api/settings
+ *
+ * 收藏夹账号按入口保存：只有本次请求的公网 IP 会变，其他入口的配置不受影响。
+ * 前端只提交一个 collectionAccountId，不再提交整张 IP 映射。
  */
 
 import { readBody } from 'h3'
-import { isIP } from 'node:net'
 import { createSuccessResponse, createErrorResponse } from '../utils/response'
 import { getCurrentUser } from '../utils/session'
 import { getRuntimeSettings, saveRuntimeSettings, type GateWindowSetting } from '../utils/settingsStore'
 import { getAccount, setAccountLocalAddress } from '../utils/accountStore'
 import { hasProfileCredential, configureRequestGate } from '@core'
+import { syncCollectionEngine } from '../tasks/collection-engine-service'
 import {
+  activeAccountIdForIngress,
+  checkAccountBinding,
   collectionAccountIdForIngress,
-  hasCollectionSubscriptions,
-  syncCollectionEngine,
-} from '../tasks/collection-engine-service'
-import { localAddressForPublicIp, resolveIngress } from '../utils/networkAddresses'
+} from '../utils/accountBindings'
+import { accountLabel } from '../utils/accountMask'
+import { ingressKeyOf, resolveIngress } from '../utils/networkAddresses'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -29,10 +33,12 @@ export default defineEventHandler(async (event) => {
       return createErrorResponse('INVALID_PARAMS', '参数格式错误')
     }
 
+    const ingress = await resolveIngress(event)
+    const ingressKey = ingressKeyOf(ingress.publicIp)
+
     const input: {
       proxyUrl?: string
       proxyEnabled?: boolean
-      collectionAccountId?: string
       collectionAccounts?: Record<string, string>
       gateIpIntervalMs?: number
       gateUidIntervalMs?: number
@@ -55,14 +61,6 @@ export default defineEventHandler(async (event) => {
         return createErrorResponse('INVALID_PARAMS', '收藏夹账号格式错误')
       }
       const accountId = body.collectionAccountId.trim()
-      // 账号变更会切断在跑任务的收藏夹归属（商品留在旧账号），因此有订阅时拒绝切换
-      const currentAccountId = String(getRuntimeSettings().collectionAccountId || '').trim()
-      if (accountId !== currentAccountId && hasCollectionSubscriptions()) {
-        return createErrorResponse(
-          'INVALID_PARAMS',
-          '还有收藏夹监控任务在运行，切换账号会让这些任务失去监控对象，请先删除或等任务结束后再修改'
-        )
-      }
       if (accountId) {
         const account = getAccount(accountId)
         if (!account) {
@@ -71,50 +69,25 @@ export default defineEventHandler(async (event) => {
         if (!hasProfileCredential(account.requestProfile)) {
           return createErrorResponse('INVALID_PARAMS', '收藏夹账号缺少登录态（uid/token），请先在账号管理抓包登录')
         }
-      }
-      input.collectionAccountId = accountId
-    }
-    if (body.collectionAccounts !== undefined) {
-      const raw = body.collectionAccounts
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        return createErrorResponse('INVALID_PARAMS', '收藏夹分 IP 账号格式错误')
-      }
-      const entries = Object.entries(raw as Record<string, unknown>)
-      if (entries.length > 20) {
-        return createErrorResponse('INVALID_PARAMS', '收藏夹分 IP 账号数量过多')
-      }
-      // 以现有配置为底：未提交的 IP 保留，提交空值表示删除
-      const next: Record<string, string> = { ...getRuntimeSettings().collectionAccounts }
-      for (const [rawIp, rawId] of entries) {
-        const ip = String(rawIp || '').trim()
-        if (!ip || isIP(ip) === 0) {
-          return createErrorResponse('INVALID_PARAMS', `收藏夹账号的公网 IP 格式错误（${ip}）`)
+        // 一个账号只能服务一个入口：被别的入口占用时拒绝，避免两个入口共用一个收藏夹
+        const conflict = checkAccountBinding(accountId, 'collection', ingressKey, accountLabel(account))
+        if (conflict) {
+          return createErrorResponse('INVALID_PARAMS', conflict)
         }
-        const accountId = String(rawId ?? '').trim()
-        // 空值表示删除该 IP 的专属配置，回退全局默认
-        if (!accountId) {
-          delete next[ip]
-          continue
-        }
+      }
 
-        const account = getAccount(accountId)
-        if (!account) {
-          return createErrorResponse('INVALID_PARAMS', `收藏夹账号不存在（${accountId}）`)
-        }
-        if (!hasProfileCredential(account.requestProfile)) {
-          return createErrorResponse('INVALID_PARAMS', '收藏夹账号缺少登录态（uid/token），请先在账号管理抓包登录')
-        }
-
-        // 已创建的任务在创建时固化了收藏夹账号，改这里的映射只影响之后新建的任务，
-        // 不会让运行中的任务失去监控对象，因此无需拦截。
-        // 账号的出口网卡跟随这个入口 IP，收藏夹请求才会从对应公网 IP 出去
-        const localAddress = await localAddressForPublicIp(ip)
-        if (localAddress) {
-          setAccountLocalAddress(accountId, localAddress)
-        }
-        next[ip] = accountId
-      }
+      // 只改当前入口这一条：其他 IP 的收藏夹账号保持原样
+      const next = { ...getRuntimeSettings().collectionAccounts }
+      if (accountId) next[ingressKey] = accountId
+      else delete next[ingressKey]
       input.collectionAccounts = next
+
+      // 出口网卡跟随入口 IP，收藏夹请求才会从对应公网 IP 出去
+      if (accountId && ingress.localAddress) {
+        setAccountLocalAddress(accountId, ingress.localAddress)
+      }
+      // 已创建的任务在创建时固化了收藏夹账号，改这里的映射只影响之后新建的任务，
+      // 不会让运行中的任务失去监控对象，因此无需拦截。
     }
     if (body.gateIpIntervalMs !== undefined) {
       if (typeof body.gateIpIntervalMs !== 'number' || !Number.isFinite(body.gateIpIntervalMs) || body.gateIpIntervalMs < 0 || body.gateIpIntervalMs > 3_600_000) {
@@ -164,17 +137,17 @@ export default defineEventHandler(async (event) => {
       })
     }
     // 收藏夹账号变更：立即同步共享引擎（停旧 / 启新）
-    // 收藏夹账号变更：立即同步所有入口的共享引擎（停旧 / 启新）
-    if (input.collectionAccountId !== undefined || input.collectionAccounts !== undefined) {
+    if (input.collectionAccounts !== undefined) {
       syncCollectionEngine()
     }
 
     // 与 GET 返回同形：保存后前端直接用返回值刷新 store（含当前入口与生效账号）
-    const ingress = await resolveIngress(event)
     return createSuccessResponse({
       ...saved,
       ingress,
-      effectiveCollectionAccountId: collectionAccountIdForIngress(ingress.publicIp),
+      activeAccountId: activeAccountIdForIngress(ingressKey),
+      collectionAccountId: collectionAccountIdForIngress(ingressKey),
+      effectiveCollectionAccountId: collectionAccountIdForIngress(ingressKey),
     })
   } catch (error) {
     console.error('[Settings] 保存运行设置失败:', error)

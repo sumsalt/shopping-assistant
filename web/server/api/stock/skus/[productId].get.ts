@@ -11,7 +11,7 @@ import { getProductSkus } from '@core'
 import type { ProductSkuRequest, ProductSkuResult, StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../../utils/response'
 import { getCurrentUser } from '../../../utils/session'
-import { resolveAdapterConfigForUser } from '../../../utils/adapterConfig'
+import { resolveAdapterConfigForRequest } from '../../../utils/adapterConfig'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -26,7 +26,7 @@ export default defineEventHandler(async (event) => {
     }
 
     // 有登录态就用登录态（拿货价 + 真实收藏状态），没有也能查（游客参考价）
-    const { config: adapterConfig } = resolveAdapterConfigForUser(currentUser.username)
+    const { config: adapterConfig } = await resolveAdapterConfigForRequest(currentUser.username, event)
 
     const request: ProductSkuRequest = {
       platform: 'yishou',

@@ -26,6 +26,7 @@ import {
 import type { OrderBrief, TaskKind, TaskSummary, Tone } from '@core/contract'
 import { ErrorCode } from '../../utils/response'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
+import { ingressKeyOf } from '../../utils/networkAddresses'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
 import { ensureAutoRenewFromOrder } from '../auto-renew'
 import { TaskApiError, capEvents, makeEvent } from '../engine/types'
@@ -117,11 +118,13 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
   // 否则重发后列表里会同时留一条 stopped 旧任务和一条 running 新任务，语义混乱。
   removeOriginalOnRestart: true,
 
-  resolveAccount({ body, user }) {
+  resolveAccount({ body, user, ingress }) {
     // 收藏夹通道：监控由全局收藏夹账号执行（引擎持有），任务只快照「下单账号」= 当前激活账号。
     // 不下发 secret：任务不落任何凭证，下单时按 accountId 现取。
+    // 当前账号按入口区分，必须带上本次请求的入口。
+    const ingressKey = ingressKeyOf(ingress?.publicIp)
     if (body?.config?.channel === 'collection') {
-      const base = resolveAdapterConfigForUser(user.username)
+      const base = resolveAdapterConfigForUser(user.username, ingressKey)
       if (body?.config?.autoOrder?.enabled && (!base.hasCredential || !base.account?.id)) {
         throw new TaskApiError(
           ErrorCode.AUTH_REQUIRED,
@@ -131,7 +134,7 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
       return { accountId: base.account?.id ?? '', hasCredential: base.hasCredential }
     }
     // 普通通道：跟随当前激活账号——有登录态就带凭证，匿名模式则快照匿名配置
-    const resolved = resolveAdapterConfigForUser(user.username)
+    const resolved = resolveAdapterConfigForUser(user.username, ingressKey)
     return { accountId: resolved.account?.id ?? '', secret: resolved.config, hasCredential: resolved.hasCredential }
   },
 
@@ -378,9 +381,13 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
 
   // 重发时切到当前激活账号：按原任务的通道解析，collection 通道不落 secret。
   // 若开了自动下单却无登录态，与 create 保持一致直接拦截，避免建出无法下单的任务。
-  resolveRestartAccount({ record, user }) {
+  resolveRestartAccount({ record, user, ingress }) {
     const channel = record.state.config.channel
-    const resolved = resolveCurrentTaskAccount(user.username, channel)
+    const resolved = resolveCurrentTaskAccount(
+      user.username,
+      channel,
+      ingressKeyOf(ingress?.publicIp)
+    )
     if (channel === 'collection' && record.state.config.autoOrder?.enabled && !resolved.hasCredential) {
       throw new TaskApiError(
         ErrorCode.AUTH_REQUIRED,

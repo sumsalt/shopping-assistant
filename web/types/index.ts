@@ -49,13 +49,13 @@ export interface GateWindowSetting {
 export interface RuntimeSettings {
   proxyUrl: string
   proxyEnabled: boolean
-  /** 收藏夹监控默认账号 ID（某个公网 IP 未单独配置时使用） */
+  /** 当前入口的当前账号（未配置为空） */
+  activeAccountId?: string
+  /** 当前入口的收藏夹账号（未配置为空） */
   collectionAccountId: string
-  /** 按公网 IP 分配的收藏夹账号（公网 IP → 账号 ID） */
-  collectionAccounts: Record<string, string>
   /** 当前请求的入口地址 */
   ingress?: { publicIp: string; localAddress: string }
-  /** 当前入口实际生效的收藏夹账号（专属优先，其次默认） */
+  /** 兼容旧字段：与 collectionAccountId 同义 */
   effectiveCollectionAccountId?: string
   /** 闸门默认 IP 间隔（毫秒） */
   gateIpIntervalMs: number

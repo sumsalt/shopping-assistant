@@ -81,6 +81,8 @@ export interface TaskRunner {
 export interface TaskProjectOptions {
   /** 详情：返回全部事件；列表：只返回最近 5 条 */
   full?: boolean
+  /** 本次请求入口的当前账号 ID，用于给任务账号打「当前」标记 */
+  activeAccountId?: string
 }
 
 /** 任务种类定义 */
@@ -99,6 +101,8 @@ export interface TaskKindDefinition<S> {
   resolveAccount(input: {
     body: any
     user: { username: string; email: string }
+    /** 本次请求的入口；当前账号按入口区分，解析时必须带上 */
+    ingress?: TaskIngress
   }): { accountId: string; secret?: AdapterConfig; hasCredential: boolean }
 
   /**
@@ -113,6 +117,7 @@ export interface TaskKindDefinition<S> {
   resolveRestartAccount?(input: {
     record: TaskRecordBase<S>
     user: { username: string; email: string }
+    ingress?: TaskIngress
   }): { accountId: string; secret?: AdapterConfig; hasCredential: boolean }
 
   /** 校验输入 + 建立初始状态（可发一次基线请求） */

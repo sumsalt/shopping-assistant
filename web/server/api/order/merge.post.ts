@@ -12,7 +12,7 @@
 import { getMergeAdapter, mergeOrders } from '@core'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
-import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
+import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
 import { ensureRenewAfterManualOrder, type RenewEnsureAction } from '../../tasks/auto-renew'
 
 /** 一次最多可合并的订单数（与编排层校验保持一致） */
@@ -27,7 +27,7 @@ export default defineEventHandler(async (event) => {
 
     // 合并链路必须带一手登录态
     const { config: adapterConfig, account, hasCredential } =
-      resolveAdapterConfigForUser(currentUser.username)
+      await resolveAdapterConfigForRequest(currentUser.username, event)
 
     if (!hasCredential) {
       return createErrorResponse(

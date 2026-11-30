@@ -1,9 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 
-/** 可变的运行设置：每个用例直接改这张表 */
+/** 可变的运行设置：每个用例直接改这两张映射 */
 const state = vi.hoisted(() => ({
   settings: {
-    collectionAccountId: '',
+    activeAccounts: {} as Record<string, string>,
     collectionAccounts: {} as Record<string, string>,
   },
 }))
@@ -12,12 +12,13 @@ vi.mock('../utils/settingsStore', () => ({
   getRuntimeSettings: () => ({
     proxyUrl: '',
     proxyEnabled: false,
-    collectionAccountId: state.settings.collectionAccountId,
+    activeAccounts: state.settings.activeAccounts,
     collectionAccounts: state.settings.collectionAccounts,
     gateIpIntervalMs: 2000,
     gateUidIntervalMs: 2000,
     gateWindows: [],
   }),
+  saveRuntimeSettings: () => ({}),
 }))
 
 vi.mock('../utils/accountStore', () => ({
@@ -31,22 +32,21 @@ const {
 } = await import('./collection-engine-service')
 
 const reset = () => {
-  state.settings.collectionAccountId = ''
+  state.settings.activeAccounts = {}
   state.settings.collectionAccounts = {}
 }
 
 describe('收藏夹按账号分组', () => {
-  it('IP 专属账号优先，未配置的 IP 回退默认账号', () => {
+  it('每个入口只认自己的收藏夹账号，不再回退全局默认', () => {
     reset()
-    state.settings.collectionAccountId = 'acc_default'
     state.settings.collectionAccounts = { '1.13.23.184': 'acc_main' }
 
     expect(collectionAccountIdForIngress('1.13.23.184')).toBe('acc_main')
-    expect(collectionAccountIdForIngress('119.45.202.128')).toBe('acc_default')
-    expect(collectionAccountIdForIngress('')).toBe('acc_default')
+    expect(collectionAccountIdForIngress('119.45.202.128')).toBe('')
+    expect(collectionAccountIdForIngress('')).toBe('')
   })
 
-  it('没有专属配置也没有默认账号时返回空', () => {
+  it('没有配置的入口返回空', () => {
     reset()
     expect(collectionAccountIdForIngress('1.1.1.1')).toBe('')
   })
@@ -71,18 +71,12 @@ describe('收藏夹按账号分组', () => {
     expect(hasCollectionSubscriptions()).toBe(false)
   })
 
-  it('多个入口回退到同一默认账号时共用同一个引擎，避免互相清理收藏', () => {
+  it('未配置入口的任务落在 default 分组，不会复用其他入口的账号', () => {
     reset()
-    state.settings.collectionAccountId = 'acc_default'
     state.settings.collectionAccounts = { '1.13.23.184': 'acc_main' }
 
-    // 未传账号 → 默认账号；显式传默认账号 → 同一个分组
-    expect(getCollectionEngine()).toBe(getCollectionEngine('acc_default'))
-    // 配置了专属账号的入口走独立分组
-    expect(getCollectionEngine(collectionAccountIdForIngress('1.13.23.184'))).not.toBe(
-      getCollectionEngine()
-    )
-
-    expect(hasCollectionSubscriptions('acc_default')).toBe(false)
+    expect(getCollectionEngine()).toBe(getCollectionEngine('default'))
+    expect(getCollectionEngine()).not.toBe(getCollectionEngine('acc_main'))
+    expect(hasCollectionSubscriptions('default')).toBe(false)
   })
 })

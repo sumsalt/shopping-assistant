@@ -138,7 +138,7 @@ export const normalizeRemoteAddress = (raw?: string | null): string => {
 }
 
 /** 公网 IP → 入口 key；识别不到时统一归到 default */
-export const ingressKeyOf = (publicIp: string): string => publicIp.trim() || 'default'
+export const ingressKeyOf = (publicIp?: string): string => String(publicIp || '').trim() || 'default'
 
 /** 按本机地址或公网地址反查入口 */
 const matchIngress = (addresses: NetworkAddress[], candidate: string): IngressAddress => {

@@ -44,6 +44,9 @@ export default defineEventHandler(async (event) => {
       return createErrorResponse('DUPLICATE', '该手机号已添加过账号，不能重复使用')
     }
 
+    // 出口由 accounts.local_address 决定，这里允许直接改写（含清空回默认路由）。
+    // 注意：若该账号正作为某个入口的当前账号 / 收藏夹账号，「设为当前账号」或
+    // 保存收藏夹账号时仍会把它改回入口网卡——以最近一次写入为准。
     const account = updateAccount(id, parsed.value)
     if (!account) {
       return createErrorResponse('UNKNOWN_ERROR', '保存失败，请稍后重试')

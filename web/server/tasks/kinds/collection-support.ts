@@ -93,7 +93,8 @@ export const unsubscribeCollection = (
 
 /**
  * 创建收藏夹任务前校验该入口已配置收藏夹账号，并返回该账号 ID。
- * 没有专属配置时回退全局默认账号；两者都没有则明确拒绝，避免任务建出来却永远不扫描。
+ * 一个入口一个收藏夹账号，不再回退全局默认；没有配置就明确拒绝，
+ * 避免任务建出来却永远不扫描。
  */
 export const assertCollectionAccountForIngress = (ingressKey?: string): string => {
   const accountId = collectionAccountIdForIngress(ingressKey)

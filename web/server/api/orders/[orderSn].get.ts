@@ -15,7 +15,7 @@ import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
 import {
-  resolveAdapterConfigForUser,
+  resolveAdapterConfigForRequest,
   resolveAdapterConfigForAccount,
   type ResolvedAdapterConfig,
 } from '../../utils/adapterConfig'
@@ -52,7 +52,7 @@ export default defineEventHandler(async (event) => {
       }
       resolved = resolveAdapterConfigForAccount(target)
     } else {
-      resolved = resolveAdapterConfigForUser(currentUser.username)
+      resolved = await resolveAdapterConfigForRequest(currentUser.username, event)
     }
 
     if (!resolved.hasCredential) {

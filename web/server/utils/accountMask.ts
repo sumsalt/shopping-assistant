@@ -33,6 +33,8 @@ export interface AccountView {
   hasOrdered: boolean
   /** 是否为当前使用账号 */
   isActive: boolean
+  /** 该账号绑定的入口公网 IP（未绑定为空；由列表接口按入口绑定表补上） */
+  boundIngress?: string
   /** 是否具备登录态（uid + token 同时存在），决定能否下单 / 价格监控 */
   hasCredential: boolean
   /** 是否保存了抓包请求快照 */
@@ -99,6 +101,15 @@ export const hasLoginCredential = (record: AccountRecord): boolean => {
   const uid = params ? pickParam(params, 'uid') : record.uin
   const token = params ? pickParam(params, 'token') : record.token
   return Boolean(uid && token)
+}
+
+/** 账号展示名：备注优先，其次手机号尾号（错误提示、任务账号标签共用） */
+export const accountLabel = (record: AccountRecord): string => {
+  const title = record.title?.trim()
+  if (title) return title
+  const phone = record.phone?.trim() ?? ''
+  if (phone.length >= 4) return `尾号 ${phone.slice(-4)}`
+  return phone || '未命名账号'
 }
 
 /** 记录转视图 */

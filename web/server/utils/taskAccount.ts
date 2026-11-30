@@ -7,7 +7,7 @@
 
 import type { AdapterConfig } from '@core'
 import type { TaskAccountBrief } from '@core/contract'
-import { getAccount, getActiveAccount, type AccountRecord } from './accountStore'
+import { getAccount, type AccountRecord } from './accountStore'
 import { resolveAdapterConfigForUser } from './adapterConfig'
 
 /** 账号展示标签：备注优先，其次手机号尾号，避免整号暴露 */
@@ -28,12 +28,14 @@ const labelOf = (account: AccountRecord): string => {
 /**
  * 解析任务绑定的账号
  *
- * @param userId 任务所属的登录用户（用于校验归属与判断是否为当前账号）
+ * @param userId 任务所属的登录用户（用于校验归属）
  * @param accountId 任务记录里的账号 ID；为空表示创建时未选账号
+ * @param activeAccountId 本次请求入口的当前账号（用于展示「当前」标记）
  */
 export const describeTaskAccount = (
   userId: string,
-  accountId?: string
+  accountId?: string,
+  activeAccountId?: string
 ): TaskAccountBrief | undefined => {
   if (!accountId) {
     return undefined
@@ -45,11 +47,10 @@ export const describeTaskAccount = (
     return { id: accountId, label: '账号已删除', active: false, missing: true }
   }
 
-  const activeAccount = getActiveAccount(userId)
   return {
     id: accountId,
     label: labelOf(account),
-    active: activeAccount?.id === accountId,
+    active: Boolean(activeAccountId) && activeAccountId === accountId,
   }
 }
 
@@ -61,18 +62,19 @@ export interface CurrentTaskAccount {
 }
 
 /**
- * 把「当前激活账号」解析为任务账号（创建 / 重发共用的唯一入口）
+ * 把「当前入口的当前账号」解析为任务账号（创建 / 重发共用的唯一入口）
  *
  * - 收藏夹通道：只快照下单账号 ID，不落 secret（凭证运行时按 ID 现取）
  * - 普通通道 / Tab：快照账号 ID + 请求凭证
  *
- * 重发时调用它即可让任务跟随用户当前选中的账号；订单续期不调用（账号是续期对象）。
+ * 重发时调用它即可让任务跟随该入口当前选中的账号；订单续期不调用（账号是续期对象）。
  */
 export const resolveCurrentTaskAccount = (
   username: string,
-  channel?: 'normal' | 'collection'
+  channel?: 'normal' | 'collection',
+  ingressKey?: string
 ): CurrentTaskAccount => {
-  const base = resolveAdapterConfigForUser(username)
+  const base = resolveAdapterConfigForUser(username, ingressKey)
   if (channel === 'collection') {
     return { accountId: base.account?.id ?? '', hasCredential: base.hasCredential }
   }

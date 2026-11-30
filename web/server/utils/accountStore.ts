@@ -11,6 +11,7 @@
 
 import { randomBytes } from 'node:crypto'
 import { getDb } from './db'
+import { activeAccountIdForIngress, setAccountBinding } from './accountBindings'
 
 /** 一手请求通道 */
 export type RequestChannel = 'wx' | 'app'
@@ -53,7 +54,7 @@ export interface AccountRecord {
   isNewUser: boolean
   /** 标签：是否已下单 */
   hasOrdered: boolean
-  /** 是否为当前使用账号（同一登录用户至多一条） */
+  /** 是否为「当前请求入口」的当前账号（由入口绑定推导，不落库） */
   isActive: boolean
   /** 抓包得到的完整请求快照；没有则为 null */
   requestProfile: AccountRequestProfile | null
@@ -98,7 +99,6 @@ interface AccountRow {
   is_verified: number
   is_new_user: number
   has_ordered: number
-  is_active: number
   request_profile: string
   created_at: number
   updated_at: number
@@ -149,7 +149,9 @@ const toRecord = (row: AccountRow): AccountRecord => ({
   isVerified: Boolean(row.is_verified),
   isNewUser: Boolean(row.is_new_user),
   hasOrdered: Boolean(row.has_ordered),
-  isActive: Boolean(row.is_active),
+  // 当前账号按入口存在 settings.activeAccounts，这里只给默认值，
+  // 列表接口会按本次请求的入口重新标记。
+  isActive: false,
   requestProfile: decodeRequestProfile(row.request_profile),
   createdAt: new Date(row.created_at),
   updatedAt: new Date(row.updated_at),
@@ -350,41 +352,36 @@ export const updateAccount = (id: string, input: AccountInput): AccountRecord | 
 }
 
 /**
- * 查询登录用户当前选用的账号
+ * 查询「当前入口」的当前账号
  *
- * 「当前账号」是服务端状态：前端不再回传 uid/token，所有需要账号的请求
- * 都由服务端按登录用户取这一条。
+ * 当前账号按入口（公网 IP）存在 settings.activeAccounts：
+ * 同一台服务器被多个公网 IP 访问时，每个入口各有自己的当前账号。
+ * 账号不属于该登录用户时按未配置处理，避免多用户共用一个 IP 时串号。
+ *
+ * @param userId 登录用户名
+ * @param ingressKey 入口 key（公网 IP；缺省为 default）
  */
-export const getActiveAccount = (userId: string): AccountRecord | null => {
-  const db = getDb()
-  if (!db) {
-    return null
-  }
+export const getActiveAccount = (userId: string, ingressKey?: string): AccountRecord | null => {
+  const id = activeAccountIdForIngress(ingressKey)
+  if (!id) return null
 
-  try {
-    const row = db
-      .prepare('SELECT * FROM accounts WHERE user_id = ? AND is_active = 1 LIMIT 1')
-      .get(userId) as AccountRow | undefined
-    return row ? toRecord(row) : null
-  } catch (error) {
-    console.error('[AccountStore] 查询当前账号失败:', error)
-    return null
-  }
+  const account = getAccount(id)
+  return account && account.userId === userId ? account : null
 }
 
 /**
- * 设置 / 清除当前账号
+ * 设置 / 清除某个入口的当前账号
  *
  * @param userId 登录用户名
- * @param id 账号 ID；传 null 表示回到匿名模式
+ * @param id 账号 ID；传 null 表示该入口回到匿名模式
+ * @param ingressKey 入口 key（公网 IP；缺省为 default）
  * @returns 设置后的账号；清除或失败时返回 null
  */
-export const setActiveAccount = (userId: string, id: string | null): AccountRecord | null => {
-  const db = getDb()
-  if (!db) {
-    return null
-  }
-
+export const setActiveAccount = (
+  userId: string,
+  id: string | null,
+  ingressKey?: string
+): AccountRecord | null => {
   // 只允许选自己名下的账号
   if (id) {
     const target = getAccount(id)
@@ -393,24 +390,7 @@ export const setActiveAccount = (userId: string, id: string | null): AccountReco
     }
   }
 
-  try {
-    db.exec('BEGIN')
-    // 先清掉该用户所有标记，保证「至多一条 is_active=1」
-    db.prepare('UPDATE accounts SET is_active = 0 WHERE user_id = ? AND is_active = 1').run(userId)
-    if (id) {
-      db.prepare('UPDATE accounts SET is_active = 1 WHERE id = ? AND user_id = ?').run(id, userId)
-    }
-    db.exec('COMMIT')
-  } catch (error) {
-    try {
-      db.exec('ROLLBACK')
-    } catch {
-      // 忽略回滚异常
-    }
-    console.error('[AccountStore] 设置当前账号失败:', error)
-    return null
-  }
-
+  setAccountBinding('active', String(ingressKey || ''), id)
   return id ? getAccount(id) : null
 }
 

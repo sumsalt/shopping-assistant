@@ -12,10 +12,12 @@
  *   调用方必须先校验账号归属，避免越权使用他人的抓包凭据
  */
 
+import type { H3Event } from 'h3'
 import type { AdapterConfig } from '@core'
 import { buildAdapterConfigFromProfile, hasProfileCredential } from '@core'
 import { getActiveAccount, type AccountRecord } from './accountStore'
 import { getRuntimeSettings } from './settingsStore'
+import { ingressKeyOf, resolveIngress } from './networkAddresses'
 
 /** 当前账号 + 全局代理 → 最终配置 */
 export interface ResolvedAdapterConfig {
@@ -48,14 +50,32 @@ const resolveFromAccount = (account: AccountRecord | null): ResolvedAdapterConfi
 }
 
 /**
- * 按登录用户解析适配器配置
+ * 按登录用户 + 入口解析适配器配置
  *
  * 这是所有业务接口的默认入口：路由不接收前端传来的账号参数。
+ * 当前账号按入口（公网 IP）区分，因此必须带上本次请求的入口 key。
  *
  * @param username 登录用户名
+ * @param ingressKey 入口 key（公网 IP；缺省为 default，仅本地开发会用到）
  */
-export const resolveAdapterConfigForUser = (username: string): ResolvedAdapterConfig =>
-  resolveFromAccount(getActiveAccount(username))
+export const resolveAdapterConfigForUser = (
+  username: string,
+  ingressKey?: string
+): ResolvedAdapterConfig => resolveFromAccount(getActiveAccount(username, ingressKey))
+
+/**
+ * 按请求上下文解析适配器配置（业务接口的默认写法）
+ *
+ * 内部先解析本次请求落在哪个公网 IP 入口，再取该入口的当前账号。
+ * 入口解析有 60 秒缓存，正常情况下几乎无额外开销。
+ */
+export const resolveAdapterConfigForRequest = async (
+  username: string,
+  event: H3Event
+): Promise<ResolvedAdapterConfig> => {
+  const ingress = await resolveIngress(event)
+  return resolveAdapterConfigForUser(username, ingressKeyOf(ingress.publicIp))
+}
 
 /**
  * 按指定账号解析适配器配置

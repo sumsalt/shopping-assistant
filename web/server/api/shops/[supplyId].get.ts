@@ -13,7 +13,7 @@ import { getShopDetail } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
-import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
+import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
 import { getShopBySupplyId } from '../../utils/shopStore'
 
 /** 供应商标识只允许数字/字母，长度设上限，避免把异常字符串透传给一手 */
@@ -42,7 +42,7 @@ export default defineEventHandler(async (event) => {
     const page = Math.max(1, Math.floor(Number(query.page)) || 1)
     const pageSize = resolvePageSize(query.pageSize)
 
-    const resolved = resolveAdapterConfigForUser(currentUser.username)
+    const resolved = await resolveAdapterConfigForRequest(currentUser.username, event)
     if (!resolved.hasCredential) {
       return createErrorResponse(
         ErrorCode.AUTH_REQUIRED,

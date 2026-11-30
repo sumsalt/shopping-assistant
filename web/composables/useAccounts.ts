@@ -25,6 +25,10 @@ export interface AccountItem {
   hasOrdered: boolean
   /** 是否为当前使用账号 */
   isActive: boolean
+  /** 已占用的入口公网 IP（未绑定为空；优先返回「其他入口」的那条） */
+  boundIngress?: string
+  /** 占用角色：当前账号 / 收藏夹账号 */
+  boundRole?: 'active' | 'collection'
   /** 是否具备登录态（uid + token） */
   hasCredential: boolean
   /** 是否保存了抓包请求快照 */

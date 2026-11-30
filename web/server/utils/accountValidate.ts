@@ -157,15 +157,18 @@ export const parseAccountInput = (body: unknown): ParseAccountResult => {
     return { ok: false, error: `备注不能超过 ${REMARK_MAX} 个字符` }
   }
 
-  const localAddress = readField(raw, 'localAddress')
-  if (localAddress.length > LOCAL_ADDRESS_MAX) {
-    return { ok: false, error: `出口 IP 不能超过 ${LOCAL_ADDRESS_MAX} 个字符` }
+  // 出口网卡：不传表示保持原值（老前端 / 只想改资料的场景），传空字符串才清空回默认路由
+  const value: AccountInput = { phone, title, password, uin, token, remark }
+  if ('localAddress' in raw) {
+    const localAddress = readField(raw, 'localAddress')
+    if (localAddress.length > LOCAL_ADDRESS_MAX) {
+      return { ok: false, error: `出口 IP 不能超过 ${LOCAL_ADDRESS_MAX} 个字符` }
+    }
+    if (localAddress && !LOCAL_ADDRESS_RE.test(localAddress)) {
+      return { ok: false, error: '出口 IP 格式不正确（填本机网卡 IP，留空用默认路由）' }
+    }
+    value.localAddress = localAddress
   }
-  if (localAddress && !LOCAL_ADDRESS_RE.test(localAddress)) {
-    return { ok: false, error: '出口 IP 格式不正确（填本机网卡 IP，留空用默认路由）' }
-  }
-
-  const value: AccountInput = { phone, title, password, uin, token, remark, localAddress }
   const isVerified = readOptionalBoolean(raw, 'isVerified')
   const isNewUser = readOptionalBoolean(raw, 'isNewUser')
   const hasOrdered = readOptionalBoolean(raw, 'hasOrdered')

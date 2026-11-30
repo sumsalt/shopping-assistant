@@ -5,7 +5,8 @@
  * 代理开关与地址必须由服务端保存，不能由前端每次请求携带
  * （否则任何客户端都能把服务器的出口改到内网地址）。
  *
- * 目前有代理与收藏夹监控专用账号；后续新增运行级配置继续放这里，key 用扁平字符串。
+ * 目前有代理、账号与入口的绑定（当前账号 / 收藏夹账号）、请求闸门；
+ * 后续新增运行级配置继续放这里，key 用扁平字符串。
  */
 
 import { getDb } from './db'
@@ -25,13 +26,17 @@ export interface RuntimeSettings {
   proxyUrl: string
   /** 是否启用代理 */
   proxyEnabled: boolean
-  /** 收藏夹监控专用账号 ID（该账号收藏夹由自动监控任务全权托管） */
-  collectionAccountId: string
   /**
-   * 按公网 IP 分配的收藏夹账号（公网 IP → 账号 ID）
+   * 当前账号（入口公网 IP → 账号 ID）
    *
-   * 多公网 IP 场景：从不同入口创建 / 运行的收藏夹任务，各用各的收藏夹账号。
-   * 某个 IP 没配时回退到上面的默认账号。
+   * 多公网 IP 场景：用户从哪个公网 IP 访问，就用该入口绑定的当前账号；
+   * 没有配置的入口就是匿名模式，不再回退到全局默认。
+   */
+  activeAccounts: Record<string, string>
+  /**
+   * 收藏夹监控专用账号（入口公网 IP → 账号 ID）
+   *
+   * 结构与 activeAccounts 完全一致：一个入口一个收藏夹账号，互不共用。
    */
   collectionAccounts: Record<string, string>
   /** 闸门默认 IP 间隔（毫秒），未命中任何时段时使用；默认 2000 */
@@ -44,7 +49,7 @@ export interface RuntimeSettings {
 
 const KEY_PROXY_URL = 'proxyUrl'
 const KEY_PROXY_ENABLED = 'proxyEnabled'
-const KEY_COLLECTION_ACCOUNT_ID = 'collectionAccountId'
+const KEY_ACTIVE_ACCOUNTS = 'activeAccounts'
 const KEY_COLLECTION_ACCOUNTS = 'collectionAccounts'
 const KEY_GATE_IP_INTERVAL_MS = 'gateIpIntervalMs'
 const KEY_GATE_UID_INTERVAL_MS = 'gateUidIntervalMs'
@@ -53,18 +58,37 @@ const KEY_GATE_WINDOWS = 'gateWindows'
 const DEFAULT_SETTINGS: RuntimeSettings = {
   proxyUrl: '',
   proxyEnabled: false,
-  collectionAccountId: '',
+  activeAccounts: {},
   collectionAccounts: {},
   gateIpIntervalMs: 2_000,
   gateUidIntervalMs: 2_000,
   gateWindows: [],
 }
 
+/** 解析「公网 IP → 账号 ID」映射（容错：脏数据当作空） */
+const decodeAccountMap = (raw: string | undefined): Record<string, string> => {
+  const map: Record<string, string> = {}
+  if (!raw) return map
+  try {
+    const parsed = JSON.parse(raw)
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      for (const [ip, id] of Object.entries(parsed)) {
+        if (typeof id === 'string' && id.trim() && typeof ip === 'string' && ip.trim()) {
+          map[ip.trim()] = id.trim()
+        }
+      }
+    }
+  } catch {
+    // 忽略脏数据
+  }
+  return map
+}
+
 /** 读取全部设置 */
 export const getRuntimeSettings = (): RuntimeSettings => {
   const db = getDb()
   if (!db) {
-    return { ...DEFAULT_SETTINGS, collectionAccounts: {} }
+    return { ...DEFAULT_SETTINGS, activeAccounts: {}, collectionAccounts: {} }
   }
 
   try {
@@ -92,23 +116,12 @@ export const getRuntimeSettings = (): RuntimeSettings => {
     let collectionAccounts: Record<string, string> = {}
     const rawAccounts = map.get(KEY_COLLECTION_ACCOUNTS)
     if (rawAccounts) {
-      try {
-        const parsed = JSON.parse(rawAccounts)
-        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          for (const [ip, id] of Object.entries(parsed)) {
-            if (typeof id === 'string' && id.trim() && typeof ip === 'string' && ip.trim()) {
-              collectionAccounts[ip.trim()] = id.trim()
-            }
-          }
-        }
-      } catch {
-        collectionAccounts = {}
-      }
+      collectionAccounts = decodeAccountMap(rawAccounts)
     }
     return {
       proxyUrl: map.get(KEY_PROXY_URL) ?? DEFAULT_SETTINGS.proxyUrl,
       proxyEnabled: map.get(KEY_PROXY_ENABLED) === '1',
-      collectionAccountId: map.get(KEY_COLLECTION_ACCOUNT_ID) ?? DEFAULT_SETTINGS.collectionAccountId,
+      activeAccounts: decodeAccountMap(map.get(KEY_ACTIVE_ACCOUNTS)),
       collectionAccounts,
       gateIpIntervalMs: readInt(KEY_GATE_IP_INTERVAL_MS, DEFAULT_SETTINGS.gateIpIntervalMs),
       gateUidIntervalMs: readInt(KEY_GATE_UID_INTERVAL_MS, DEFAULT_SETTINGS.gateUidIntervalMs),
@@ -116,7 +129,7 @@ export const getRuntimeSettings = (): RuntimeSettings => {
     }
   } catch (error) {
     console.error('[Settings] 读取运行设置失败:', error)
-    return { ...DEFAULT_SETTINGS, collectionAccounts: {} }
+    return { ...DEFAULT_SETTINGS, activeAccounts: {}, collectionAccounts: {} }
   }
 }
 
@@ -149,8 +162,8 @@ export const saveRuntimeSettings = (input: Partial<RuntimeSettings>): RuntimeSet
     if (input.proxyEnabled !== undefined) {
       put(KEY_PROXY_ENABLED, input.proxyEnabled ? '1' : '0')
     }
-    if (input.collectionAccountId !== undefined) {
-      put(KEY_COLLECTION_ACCOUNT_ID, input.collectionAccountId.trim())
+    if (input.activeAccounts !== undefined) {
+      put(KEY_ACTIVE_ACCOUNTS, JSON.stringify(input.activeAccounts))
     }
     if (input.collectionAccounts !== undefined) {
       put(KEY_COLLECTION_ACCOUNTS, JSON.stringify(input.collectionAccounts))

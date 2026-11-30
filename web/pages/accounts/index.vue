@@ -141,7 +141,7 @@
             <span
               v-if="item.localAddress"
               class="inline-flex items-center rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-medium text-purple-700 shrink-0"
-              :title="`该账号请求绑定的出口网卡：${item.localAddress}`"
+              :title="`该账号的出口网卡：${item.localAddress}，请求从这里出去`"
             >
               出口 {{ publicIpOf(item.localAddress) || item.localAddress }}
             </span>
@@ -376,7 +376,8 @@
             placeholder="默认路由（未指定）"
           />
           <p class="mt-1 text-[11px] text-gray-400">
-            多公网 IP 场景下，选本机某块网卡的 IP，该账号的请求会从这块网卡出去，并在闸门里按 IP 分桶。默认路由则与其他未指定账号共用出口。
+            该账号的请求从这块网卡出去，闸门也按这个 IP 分桶。默认路由则与其他未指定账号共用出口。
+            从某个公网 IP 访问并把账号设为当前账号时，服务端会自动把这里改成该入口对应的网卡。
           </p>
         </div>
         <UiTextarea v-model="form.remark" label="备注" placeholder="例如：主号 / 备用 / 绑定哪个微信" :rows="2" :max-length="500" />
@@ -539,10 +540,10 @@ const {
   updateAccount,
   loginWithPassword,
   deleteAccount,
-  revealField,
-  verifyAccount,
   networkAddresses,
   fetchNetworkAddresses,
+  revealField,
+  verifyAccount,
 } = useAccounts()
 
 const configStore = useConfigStore()
@@ -699,7 +700,7 @@ const localAddressOptions = computed(() => {
       description: nic.publicIp ? '公网出口' : '内网地址',
     })
   }
-  // 编辑已存的账号时，若其出口 IP 已不在当前网卡列表里（网卡被删/改），
+  // 编辑已存账号时，若其出口 IP 已不在当前网卡列表里（网卡被删/改），
   // 补一个「已失效」选项，避免值被静默清空、让用户发现问题。
   const current = form.value.localAddress
   if (current && !networkAddresses.value.some(nic => nic.address === current)) {
@@ -821,9 +822,9 @@ const switchingAccountId = ref('')
 const handleSetActive = async (item: AccountItem) => {
   switchingAccountId.value = item.id
   try {
-    const ok = await configStore.setActiveAccount(item.id)
-    if (!ok) {
-      toast.error('切换当前账号失败')
+    const result = await configStore.setActiveAccount(item.id)
+    if (!result.ok) {
+      toast.error(result.message || '切换当前账号失败')
       return
     }
     await fetchAccounts()

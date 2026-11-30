@@ -17,6 +17,7 @@ import type { TaskKind, TaskSummary, Tone } from '@core/contract'
 import { ErrorCode } from '../../utils/response'
 import { listBlacklistedSupplyIds } from '../../utils/shopStore'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
+import { ingressKeyOf } from '../../utils/networkAddresses'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
 import { TaskApiError, capEvents, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
@@ -70,9 +71,10 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   label: 'Tab 监控',
   version: VERSION,
 
-  resolveAccount({ user }) {
-    // 跟随当前激活账号：有凭证就带，匿名模式则快照匿名配置
-    const resolved = resolveAdapterConfigForUser(user.username)
+  resolveAccount({ user, ingress }) {
+    // 跟随当前激活账号：有凭证就带，匿名模式则快照匿名配置。
+    // 当前账号按入口区分，必须带上本次请求的入口。
+    const resolved = resolveAdapterConfigForUser(user.username, ingressKeyOf(ingress?.publicIp))
     return { accountId: resolved.account?.id ?? '', secret: resolved.config, hasCredential: resolved.hasCredential }
   },
 
@@ -385,8 +387,8 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   },
 
   // 重发时切到当前激活账号（Tab 无通道概念，直接快照账号 ID + 凭证）
-  resolveRestartAccount({ user }) {
-    return resolveCurrentTaskAccount(user.username)
+  resolveRestartAccount({ user, ingress }) {
+    return resolveCurrentTaskAccount(user.username, undefined, ingressKeyOf(ingress?.publicIp))
   },
 
   durationOf(record) {

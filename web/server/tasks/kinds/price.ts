@@ -38,6 +38,7 @@ import type {
 } from '@core/contract'
 import { ErrorCode } from '../../utils/response'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
+import { ingressKeyOf } from '../../utils/networkAddresses'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
 import { ensureAutoRenewFromOrder } from '../auto-renew'
 import { TaskApiError, capEvents, makeEvent } from '../engine/types'
@@ -240,14 +241,16 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
   version: VERSION,
   removeOriginalOnRestart: true,
 
-  resolveAccount({ body, user }) {
+  resolveAccount({ body, user, ingress }) {
     // 收藏夹通道：监控由全局收藏夹账号执行，任务只快照「下单账号」= 当前激活账号；
     // 不落 secret，建立基线与下单时按 accountId 现取。
+    // 当前账号按入口区分，必须带上本次请求的入口。
+    const ingressKey = ingressKeyOf(ingress?.publicIp)
     if (body?.config?.channel === 'collection') {
-      const base = resolveAdapterConfigForUser(user.username)
+      const base = resolveAdapterConfigForUser(user.username, ingressKey)
       return { accountId: base.account?.id ?? '', hasCredential: base.hasCredential }
     }
-    const resolved = resolveAdapterConfigForUser(user.username)
+    const resolved = resolveAdapterConfigForUser(user.username, ingressKey)
     return { accountId: resolved.account?.id ?? '', secret: resolved.config, hasCredential: resolved.hasCredential }
   },
 
@@ -572,8 +575,12 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
 
   // 重发时切到当前激活账号。价格监控无论是普通还是收藏夹通道都需要登录态
   // （普通通道取登录态拿货价、collection 通道还要作基线与下单），与 create 一致强校验。
-  resolveRestartAccount({ record, user }) {
-    const resolved = resolveCurrentTaskAccount(user.username, record.state.config.channel)
+  resolveRestartAccount({ record, user, ingress }) {
+    const resolved = resolveCurrentTaskAccount(
+      user.username,
+      record.state.config.channel,
+      ingressKeyOf(ingress?.publicIp)
+    )
     if (!resolved.hasCredential) {
       throw new TaskApiError(
         ErrorCode.AUTH_REQUIRED,

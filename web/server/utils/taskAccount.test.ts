@@ -1,15 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AccountRecord } from './accountStore'
 
-/** 账号表替身：只提供本模块用到的两个只读查询 */
+/** 账号表替身：只提供本模块用到的只读查询 */
 const store = vi.hoisted(() => ({
   accounts: [] as AccountRecord[],
-  active: null as AccountRecord | null,
 }))
 
 vi.mock('./accountStore', () => ({
   getAccount: (id: string) => store.accounts.find(item => item.id === id) ?? null,
-  getActiveAccount: () => store.active,
 }))
 
 // resolveCurrentTaskAccount 只关心这里的返回值；用开关控制 hasCredential
@@ -46,7 +44,6 @@ const account = (overrides: Partial<AccountRecord> = {}): AccountRecord => ({
 
 afterEach(() => {
   store.accounts = []
-  store.active = null
   adapter.hasCredential = true
   adapter.config = { uid: 'u1', token: 't1' }
 })
@@ -59,23 +56,22 @@ describe('任务绑定账号展示', () => {
 
   it('备注优先，其次用手机号尾号', () => {
     store.accounts = [account({ id: 'acc_1', title: '主号' }), account({ id: 'acc_2' })]
-    store.active = store.accounts[1]
 
     expect(describeTaskAccount('u1', 'acc_1')?.label).toBe('主号')
     expect(describeTaskAccount('u1', 'acc_2')?.label).toBe('尾号 9571')
   })
 
-  it('标记是否为当前激活账号', () => {
-    store.accounts = [account({ id: 'acc_1' }), account({ id: 'acc_2', isActive: false })]
-    store.active = store.accounts[0]
+  it('「当前」标记按本次请求入口的当前账号计算', () => {
+    store.accounts = [account({ id: 'acc_1' }), account({ id: 'acc_2' })]
 
-    expect(describeTaskAccount('u1', 'acc_1')).toMatchObject({ active: true })
-    expect(describeTaskAccount('u1', 'acc_2')).toMatchObject({ active: false })
+    expect(describeTaskAccount('u1', 'acc_1', 'acc_1')).toMatchObject({ active: true })
+    expect(describeTaskAccount('u1', 'acc_2', 'acc_1')).toMatchObject({ active: false })
+    // 该入口没有当前账号（匿名）时不应误标
+    expect(describeTaskAccount('u1', 'acc_1', '')).toMatchObject({ active: false })
   })
 
   it('账号已删除或不属于该用户时给出 missing', () => {
     store.accounts = [account({ id: 'acc_1', userId: 'someone-else' })]
-    store.active = store.accounts[0]
 
     expect(describeTaskAccount('u1', 'acc_missing')).toMatchObject({
       label: '账号已删除',
