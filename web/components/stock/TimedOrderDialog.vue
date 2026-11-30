@@ -191,11 +191,11 @@
 
       <!-- 风险说明 -->
       <div class="p-3 bg-amber-50 border border-amber-200 rounded-lg text-sm text-amber-800 space-y-1">
-        <p class="font-medium">到点会自动建单，只执行一次</p>
+        <p class="font-medium">到点会自动建单，没货会每分钟重试</p>
         <p class="text-xs">
           到时间后系统会加购、结算并<strong>创建待付款订单</strong>，锁住库存并邮件通知你；
           不会自动扣款，待付款订单约 <strong>20 分钟</strong>内有效，请及时到一手 App 付款。
-          下单失败不会重试，会发邮件说明失败原因。
+          没货 / 下架会每分钟重试一次（最多 30 次），最终仍失败会发邮件说明原因。
         </p>
       </div>
     </div>

@@ -2,10 +2,11 @@
  * 定时下单任务定义
  *
  * 用户在商品详情页指定一个时间点，到点自动走一遍下单链路（加购 → 结算 → 建单）。
- * 只执行一次：成功或失败都结束任务，失败不重试，发邮件让用户到 App 核对。
+ * 到点后「没货 / 刚被抢完 / 商品下架」这类暂时买不到的情况按分钟重试，最多 30 次；
+ * 登录态失效、参数错误、建单结果未知等不可重试的失败立即结束并发邮件。
  *
  * 到点精度：等待按「剩余时间切片」实现（每段最多 30 秒），最后一段直接睡到目标时刻，
- * 进程重启后由 restoreAll 按 orderAt 重新计算等待，不会因为重启丢掉任务。
+ * 进程重启后由 restoreAll 按 orderAt / nextRetryAt 重新计算等待，不会因为重启丢掉任务。
  */
 
 import {
@@ -43,6 +44,19 @@ export const TIMED_ORDER_MAX_LEAD_MS = 30 * 24 * 60 * 60 * 1000
  * 超过窗口则判定「错过」，只发通知不再下单（避免看到提醒时已经过时很久还去锁库存）。
  */
 export const TIMED_ORDER_LATE_TOLERANCE_MS = 60_000
+/**
+ * 到点后重试的间隔与次数
+ *
+ * 抢购场景里「加购时有货、结算时刚好下架 / 被抢完」很常见，只试一次机会太小：
+ * 到点后每分钟重试一次，最多 30 次（约 30 分钟窗口）。只对可重试错误生效——
+ * 登录态失效、参数错误、建单结果未知不会重试。
+ */
+export const TIMED_ORDER_RETRY_INTERVAL_MS = 60_000
+export const TIMED_ORDER_MAX_ATTEMPTS = 30
+/** 单次等待上限：一手建单失败会锁单 3-5 分钟，冷却没结束前重试没有意义 */
+const MAX_RETRY_GAP_MS = 5 * 60_000
+/** 重试总窗口：用于判断「停机太久，已经不值得再抢」 */
+const RETRY_WINDOW_MS = TIMED_ORDER_MAX_ATTEMPTS * MAX_RETRY_GAP_MS
 /** 重启恢复窗口：远大于执行窗口，只为让「错过」也能恢复出来发一封通知 */
 const RESTORE_WINDOW_SECONDS = 24 * 60 * 60
 /** 重新发起时若计划时间已过，顺延到多久之后 */
@@ -114,6 +128,8 @@ const phaseBadge = (state: TimedOrderTaskState): { text: string; tone: Tone } =>
       return { text: '下单失败', tone: 'danger' }
     case 'ordering':
       return { text: '正在下单', tone: 'warning' }
+    case 'retrying':
+      return { text: '重试中', tone: 'warning' }
     default:
       return { text: '等待执行', tone: 'info' }
   }
@@ -232,15 +248,23 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
     }
 
     /** 落一次失败：写状态、事件、日志，并发邮件（失败通知不阻塞收尾） */
-    const markFailed = async (message: string, stage?: string, uncertain?: boolean) => {
+    const markFailed = async (
+      message: string,
+      stage?: string,
+      uncertain?: boolean,
+      attempts = state.attemptCount
+    ) => {
+      // 重试过的任务把次数写进文案，用户能一眼看出「不是没试，是真的买不到」
+      const detail = attempts > 1 ? `${message}（共尝试 ${attempts} 次）` : message
       state.phase = 'failed'
-      state.lastError = message
+      state.nextRetryAt = undefined
+      state.lastError = detail
       const email = await sendEmail({
         to: record.userEmail,
         subject: `⚠️ 定时下单失败：${state.product.productName || state.product.productId}`,
         html: createAutoOrderFailedTemplate({
           productName: state.product.productName || state.product.productId,
-          message,
+          message: detail,
           ...(stage ? { stage } : {}),
           ...(uncertain ? { uncertain } : {}),
         }),
@@ -249,21 +273,39 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
       pushEvent(
         makeEvent('order.failed', {
           title: '定时下单失败',
-          detail: message,
+          detail,
           tone: 'danger',
           emailSent: Boolean(email.success),
         })
       )
       ctx.save('now')
-      ctx.log(`定时下单失败：${message}`, 'warn')
+      ctx.log(`定时下单失败：${detail}`, 'warn')
+    }
+
+    /** 睡到指定时刻：按 30 秒切片，既能及时响应停止，也能定期刷新落盘的 updatedAt */
+    const waitUntil = async (target: number) => {
+      while (!controller.signal.aborted) {
+        const left = target - Date.now()
+        if (left <= 0) return
+        await sleep(Math.min(left, WAIT_SLICE_MS), controller.signal)
+        if (!controller.signal.aborted) ctx.save()
+      }
     }
 
     const promise = (async () => {
       const target = state.config.orderAt
       const now = Date.now()
+      // 中断在「重试等待」里的任务：从 nextRetryAt 继续；否则按计划时间等待
+      const resumingRetry =
+        state.phase === 'retrying' && Number.isFinite(state.nextRetryAt) && state.attemptCount > 0
+
+      // 重试中的任务给一个完整重试窗口，避免重启后把还在重试的任务误判成错过
+      const lateLimit = resumingRetry
+        ? target + RETRY_WINDOW_MS + TIMED_ORDER_LATE_TOLERANCE_MS
+        : target + TIMED_ORDER_LATE_TOLERANCE_MS
 
       // 已经过点太久（进程停了很久才恢复）：只通知，不再去锁库存
-      if (now > target + TIMED_ORDER_LATE_TOLERANCE_MS) {
+      if (now > lateLimit) {
         state.phase = 'failed'
         const lateBy = formatRemaining(now - target)
         state.lastError = `已错过计划时间（晚了 ${lateBy}）`
@@ -289,13 +331,8 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
         return
       }
 
-      // 等待到点：按 30 秒切片，既能及时响应停止，也能定期刷新落盘的 updatedAt
-      while (!controller.signal.aborted) {
-        const left = target - Date.now()
-        if (left <= 0) break
-        await sleep(Math.min(left, WAIT_SLICE_MS), controller.signal)
-        if (!controller.signal.aborted) ctx.save()
-      }
+      // 等到计划时刻；重启恢复的重试任务则等到下一次重试时刻
+      await waitUntil(resumingRetry ? (state.nextRetryAt as number) : target)
 
       // 等待期间被用户停止：不下单，直接收尾（status 由 service.stop 落成 stopped）
       if (controller.signal.aborted) {
@@ -303,111 +340,175 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
         return
       }
 
-      state.phase = 'ordering'
-      state.attemptCount += 1
-      ctx.save('now')
-
-      const adapterConfig = resolveOrderCredentials(record.accountId) ?? record.secret
-      if (!adapterConfig) {
-        await markFailed('下单账号不可用（账号已删除或登录态失效）', 'address')
-        return
-      }
-
-      const adapter = getOrderAdapter('yishou', adapterConfig)
-      if (!adapter) {
-        await markFailed('当前平台不支持自动下单', 'create')
-        return
-      }
-
-      ctx.log(
-        `到达计划时间，开始下单：${state.product.productName || state.product.productId} × ${state.config.num} 件`
-      )
-
-      let result
-      try {
-        result = await placeAutoOrder(adapter, {
-          goodsId: state.product.productId,
-          goodsNo: state.product.productNo ?? '',
-          config: toCoreConfig(state),
-          skus: state.config.skus ?? [],
-        })
-      } catch (error) {
-        await markFailed(error instanceof Error ? error.message : String(error), 'create')
-        return
-      }
-
-      if (!result.success) {
+      if (state.attemptCount >= TIMED_ORDER_MAX_ATTEMPTS) {
         await markFailed(
-          result.message || '下单失败',
-          result.stage,
-          result.uncertain
+          `已达到最大尝试次数（${TIMED_ORDER_MAX_ATTEMPTS} 次）仍未下单成功`,
+          'create'
         )
         return
       }
 
-      const order: OrderBrief = {
-        orderSn: result.orderSn ?? '-',
-        ...(result.orderAmount !== undefined ? { amount: result.orderAmount } : {}),
-        ...(result.num !== undefined ? { num: result.num } : {}),
-        ...(result.skuLabel ? { skuLabel: result.skuLabel } : {}),
-        ...(result.items?.length ? { items: result.items } : {}),
-        ...(result.expireAt !== undefined ? { expireAt: result.expireAt } : {}),
-        placedAt: Date.now(),
-      }
+      // 到点后按分钟重试：只有「没货 / 被抢完 / 商品下架」这类可重试错误才继续，
+      // 登录态失效、参数错误、建单结果未知一律立即结束。
+      for (let attempt = state.attemptCount + 1; attempt <= TIMED_ORDER_MAX_ATTEMPTS; attempt += 1) {
+        if (controller.signal.aborted) {
+          ctx.log('任务在下单期间被停止，未继续尝试')
+          return
+        }
 
-      state.phase = 'success'
-      state.order = order
-      state.lastError = undefined
+        state.phase = 'ordering'
+        state.attemptCount = attempt
+        state.nextRetryAt = undefined
+        ctx.save('now')
 
-      // 与库存 / 价格自动下单保持一致：成功后给该账号补一个 12 小时续期任务，
-      // 已有运行中的任务则把时长重置为 12 小时。钩子失败只记日志，不影响下单结果。
-      const guard = {
-        accountId: record.accountId,
-        autoRenewTriggered: state.autoRenewTriggered,
-        userId: record.userId,
-        userEmail: record.userEmail,
-        id: record.id,
-      }
-      void ensureAutoRenewFromOrder(guard, () => ctx.save('soon')).then(() => {
-        state.autoRenewTriggered = guard.autoRenewTriggered
-      })
+        const adapterConfig = resolveOrderCredentials(record.accountId) ?? record.secret
+        if (!adapterConfig) {
+          await markFailed('下单账号不可用（账号已删除或登录态失效）', 'address', false, attempt)
+          return
+        }
 
-      const email = await sendEmail({
-        to: record.userEmail,
-        subject: `✅ 定时下单成功：${state.product.productName || state.product.productId}（订单 ${order.orderSn}）`,
-        html: createAutoOrderTemplate({
-          productName: state.product.productName || state.product.productId,
-          productImage: state.product.productImage,
-          orderSn: order.orderSn,
-          orderAmount: order.amount,
-          skuLabel: order.skuLabel,
-          items: order.items,
-          num: order.num ?? state.config.num,
-          requestedNum: state.config.num,
-          payTool: result.payTool,
-          expireAt: order.expireAt,
-        }),
-      }).catch(() => ({ success: false as const }))
+        const adapter = getOrderAdapter('yishou', adapterConfig)
+        if (!adapter) {
+          await markFailed('当前平台不支持自动下单', 'create', false, attempt)
+          return
+        }
 
-      pushEvent(
-        makeEvent('order.created', {
-          title: `定时下单成功：订单 ${order.orderSn}`,
-          detail: [
-            order.items?.length
-              ? order.items.map(item => `${item.skuLabel} × ${item.num}`).join('、')
-              : order.skuLabel,
-            order.amount !== undefined ? `¥${order.amount.toFixed(2)}` : '',
-          ]
-            .filter(Boolean)
-            .join(' · '),
-          tone: 'success',
-          orderSn: order.orderSn,
-          ...(order.amount !== undefined ? { amount: order.amount } : {}),
-          emailSent: Boolean(email.success),
+        const productName = state.product.productName || state.product.productId
+        ctx.log(
+          attempt === 1
+            ? `到达计划时间，开始下单：${productName} × ${state.config.num} 件`
+            : `第 ${attempt}/${TIMED_ORDER_MAX_ATTEMPTS} 次尝试下单：${productName} × ${state.config.num} 件`
+        )
+
+        let result
+        try {
+          result = await placeAutoOrder(adapter, {
+            goodsId: state.product.productId,
+            goodsNo: state.product.productNo ?? '',
+            config: toCoreConfig(state),
+            skus: state.config.skus ?? [],
+          })
+        } catch (error) {
+          await markFailed(error instanceof Error ? error.message : String(error), 'create', false, attempt)
+          return
+        }
+
+        if (!result.success) {
+          // 结果未知（建单超时 / 5xx）：订单可能已生成，绝不重下
+          // 不可重试（登录态失效 / 参数错误 / 购物车残留以外的硬错误）：重试也没用
+          if (result.uncertain || !result.retryable) {
+            await markFailed(result.message || '下单失败', result.stage, result.uncertain, attempt)
+            return
+          }
+
+          if (attempt >= TIMED_ORDER_MAX_ATTEMPTS) {
+            await markFailed(
+              `${result.message || '下单失败'}（已连续尝试 ${attempt} 次，仍未成功）`,
+              result.stage,
+              false,
+              attempt
+            )
+            return
+          }
+
+          // 下一分钟再试；建单锁单的冷却比一分钟长时按冷却等，避免无意义的请求
+          const gap = Math.min(
+            Math.max(TIMED_ORDER_RETRY_INTERVAL_MS, result.cooldownMs ?? 0),
+            MAX_RETRY_GAP_MS
+          )
+          state.phase = 'retrying'
+          state.nextRetryAt = Date.now() + gap
+          state.lastError = result.message || '下单失败'
+          pushEvent(
+            makeEvent('order.retrying', {
+              title: `第 ${attempt} 次未成功，${formatRemaining(gap)}后重试（最多 ${TIMED_ORDER_MAX_ATTEMPTS} 次）`,
+              detail: result.message || '下单失败',
+              tone: 'warning',
+            })
+          )
+          ctx.save('now')
+          ctx.log(
+            `第 ${attempt}/${TIMED_ORDER_MAX_ATTEMPTS} 次下单未成功：${result.message || '下单失败'}，${formatRemaining(gap)}后重试`,
+            'warn'
+          )
+
+          await waitUntil(state.nextRetryAt)
+          if (controller.signal.aborted) {
+            ctx.log('任务在重试等待期间被停止，未继续下单')
+            return
+          }
+          continue
+        }
+
+        const order: OrderBrief = {
+          orderSn: result.orderSn ?? '-',
+          ...(result.orderAmount !== undefined ? { amount: result.orderAmount } : {}),
+          ...(result.num !== undefined ? { num: result.num } : {}),
+          ...(result.skuLabel ? { skuLabel: result.skuLabel } : {}),
+          ...(result.items?.length ? { items: result.items } : {}),
+          ...(result.expireAt !== undefined ? { expireAt: result.expireAt } : {}),
+          placedAt: Date.now(),
+        }
+
+        state.phase = 'success'
+        state.nextRetryAt = undefined
+        state.order = order
+        state.lastError = undefined
+
+        // 与库存 / 价格自动下单保持一致：成功后给该账号补一个 12 小时续期任务，
+        // 已有运行中的任务则把时长重置为 12 小时。钩子失败只记日志，不影响下单结果。
+        const guard = {
+          accountId: record.accountId,
+          autoRenewTriggered: state.autoRenewTriggered,
+          userId: record.userId,
+          userEmail: record.userEmail,
+          id: record.id,
+        }
+        void ensureAutoRenewFromOrder(guard, () => ctx.save('soon')).then(() => {
+          state.autoRenewTriggered = guard.autoRenewTriggered
         })
-      )
-      ctx.save('now')
-      ctx.log(`定时下单成功：订单 ${order.orderSn}`)
+
+        const email = await sendEmail({
+          to: record.userEmail,
+          subject: `✅ 定时下单成功：${productName}（订单 ${order.orderSn}）`,
+          html: createAutoOrderTemplate({
+            productName,
+            productImage: state.product.productImage,
+            orderSn: order.orderSn,
+            orderAmount: order.amount,
+            skuLabel: order.skuLabel,
+            items: order.items,
+            num: order.num ?? state.config.num,
+            requestedNum: state.config.num,
+            payTool: result.payTool,
+            expireAt: order.expireAt,
+          }),
+        }).catch(() => ({ success: false as const }))
+
+        pushEvent(
+          makeEvent('order.created', {
+            title:
+              attempt > 1
+                ? `定时下单成功：订单 ${order.orderSn}（第 ${attempt} 次尝试）`
+                : `定时下单成功：订单 ${order.orderSn}`,
+            detail: [
+              order.items?.length
+                ? order.items.map(item => `${item.skuLabel} × ${item.num}`).join('、')
+                : order.skuLabel,
+              order.amount !== undefined ? `¥${order.amount.toFixed(2)}` : '',
+            ]
+              .filter(Boolean)
+              .join(' · '),
+            tone: 'success',
+            orderSn: order.orderSn,
+            ...(order.amount !== undefined ? { amount: order.amount } : {}),
+            emailSent: Boolean(email.success),
+          })
+        )
+        ctx.save('now')
+        ctx.log(`定时下单成功：订单 ${order.orderSn}（第 ${attempt} 次尝试）`)
+        return
+      }
     })()
 
     return { controller, promise }
@@ -417,7 +518,9 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
     const state = record.state
     const events = options.full ? state.events : state.events.slice(0, LIST_EVENT_LIMIT)
     const waiting = record.status === 'running' && state.phase === 'waiting'
+    const retrying = record.status === 'running' && state.phase === 'retrying'
     const left = state.config.orderAt - Date.now()
+    const retryLeft = (state.nextRetryAt ?? 0) - Date.now()
 
     return {
       id: record.id,
@@ -445,9 +548,22 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
         ...(waiting && left > 0
           ? [{ key: 'left', label: '后执行', value: formatRemaining(left) }]
           : []),
+        ...(retrying && state.nextRetryAt
+          ? [{ key: 'nextRetry', label: '后重试', value: formatRemaining(retryLeft) }]
+          : []),
         { key: 'num', label: '件', value: state.config.num },
         ...(state.attemptCount > 0
-          ? [{ key: 'attempts', label: '次尝试', value: state.attemptCount }]
+          ? [
+              {
+                key: 'attempts',
+                label: '次尝试',
+                // 只有真的重试过才显示上限，避免「试一次就因登录态失败」也写成 1/30
+                value:
+                  state.attemptCount > 1
+                    ? `${state.attemptCount}/${TIMED_ORDER_MAX_ATTEMPTS}`
+                    : state.attemptCount,
+              },
+            ]
           : []),
       ],
       config: {
@@ -490,15 +606,20 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
         config: { ...state.config, orderAt },
         phase: 'waiting',
         attemptCount: 0,
+        nextRetryAt: undefined,
+        lastError: undefined,
         events: [],
       },
     }
   },
 
   durationOf(record) {
-    // 到点 + 恢复窗口：让「服务器停机后重启」也能把任务恢复出来发一封「错过」通知
+    // 到点 + 重试窗口 + 恢复窗口：既能让「没货重试」的任务在重启后继续跑，
+    // 也能让停机错过的任务恢复出来发一封通知
     return (
-      (record.state.config.orderAt - record.createdAt.getTime()) / 1000 + RESTORE_WINDOW_SECONDS
+      (record.state.config.orderAt - record.createdAt.getTime()) / 1000 +
+      RETRY_WINDOW_MS / 1000 +
+      RESTORE_WINDOW_SECONDS
     )
   },
 
@@ -528,6 +649,14 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
       )
       record.status = 'completed'
       return false
+    }
+
+    // 重试等待中进程退出：没有在建单，继续按 nextRetryAt 重试即可
+    if (state.phase === 'retrying') {
+      if (!Number.isFinite(state.nextRetryAt)) {
+        state.nextRetryAt = Date.now()
+      }
+      return true
     }
 
     return true

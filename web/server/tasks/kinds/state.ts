@@ -213,8 +213,9 @@ export interface TabTaskState {
 /**
  * 定时下单任务的落盘状态
  *
- * 只执行一次：等到 config.orderAt 后走一遍自动下单链路（加购 → 结算 → 建单），
- * 成功或失败都结束任务；失败不重试，由邮件通知用户到 App 核对。
+ * 到点后走自动下单链路（加购 → 结算 → 建单），没货 / 被抢完 / 商品下架这类
+ * 「暂时买不到」的失败按分钟重试，最多 30 次；登录态失效、结果未知等
+ * 不可重试的错误立即结束，由邮件通知用户到 App 核对。
  */
 export interface TimedOrderTaskState {
   product: ProductRef
@@ -230,10 +231,12 @@ export interface TimedOrderTaskState {
     /** 支付方式：1 支付宝 / 4 微信（只影响返回的支付参数，付款仍需人工完成） */
     payTool: '1' | '4'
   }
-  /** waiting=等待到点 / ordering=正在下单 / success / failed */
-  phase: 'waiting' | 'ordering' | 'success' | 'failed'
-  /** 实际发起下单的次数（含重启后的补偿执行） */
+  /** waiting=等待到点 / ordering=正在下单 / retrying=没货等待重试 / success / failed */
+  phase: 'waiting' | 'ordering' | 'retrying' | 'success' | 'failed'
+  /** 实际发起下单的次数（含重启后的补偿执行与重试） */
   attemptCount: number
+  /** 下一次重试的时间（毫秒时间戳）；仅 phase=retrying 时有值，重启恢复据此续跑 */
+  nextRetryAt?: number
   /** 最近一次错误 */
   lastError?: string
   order?: OrderBrief

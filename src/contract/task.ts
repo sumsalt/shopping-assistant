@@ -48,6 +48,7 @@ export type TaskEventType =
   | 'tab.new_items'
   | 'order.created'
   | 'order.failed'
+  | 'order.retrying'
   | 'order.missed'
   | 'renew.succeeded'
   | 'renew.finished'
@@ -217,6 +218,7 @@ export const TASK_EVENT_LABELS: Record<TaskEventType, string> = {
   'tab.new_items': '新商品',
   'order.created': '已下单',
   'order.failed': '下单失败',
+  'order.retrying': '重试下单',
   'order.missed': '错过执行',
   'renew.succeeded': '已续期',
   'renew.finished': '已结束',

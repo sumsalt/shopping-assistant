@@ -43,7 +43,12 @@ vi.mock('../../utils/taskAccount', () => ({
   describeTaskAccount: () => undefined,
 }))
 
-const { timedOrderDefinition, TIMED_ORDER_LATE_TOLERANCE_MS } = await import('./timed-order')
+const {
+  timedOrderDefinition,
+  TIMED_ORDER_LATE_TOLERANCE_MS,
+  TIMED_ORDER_RETRY_INTERVAL_MS,
+  TIMED_ORDER_MAX_ATTEMPTS,
+} = await import('./timed-order')
 
 const NOW = new Date('2026-11-28T12:00:00+08:00').getTime()
 
@@ -244,11 +249,11 @@ describe('timedOrderDefinition.run', () => {
     expect(record.state.autoRenewTriggered).toBe(true)
   })
 
-  it('下单失败时落 failed 与失败事件，不重试', async () => {
+  it('不可重试的下单失败：立即结束，不重试', async () => {
     h.placeAutoOrder.mockResolvedValue({
       success: false,
       stage: 'create',
-      message: '库存不足',
+      message: '登录态失效',
       num: 1,
     })
 
@@ -260,10 +265,127 @@ describe('timedOrderDefinition.run', () => {
 
     expect(h.placeAutoOrder).toHaveBeenCalledTimes(1)
     expect(record.state.phase).toBe('failed')
-    expect(record.state.lastError).toBe('库存不足')
+    expect(record.state.lastError).toBe('登录态失效')
     expect(record.state.events[0].type).toBe('order.failed')
     expect(record.state.order).toBeUndefined()
     expect(h.ensureAutoRenewFromOrder).not.toHaveBeenCalled()
+  })
+
+  it('建单结果未知：不再重试，避免重复下单', async () => {
+    h.placeAutoOrder.mockResolvedValue({
+      success: false,
+      stage: 'create',
+      message: '建单请求中断，订单可能已生成',
+      uncertain: true,
+      cooldownMs: 180_000,
+      num: 1,
+    })
+
+    const record = makeRecord(makeState())
+    const runner = timedOrderDefinition.run(record, makeCtx())
+
+    await vi.advanceTimersByTimeAsync(11_000)
+    await runner.promise
+
+    expect(h.placeAutoOrder).toHaveBeenCalledTimes(1)
+    expect(record.state.phase).toBe('failed')
+  })
+
+  it('没货 / 下架：每分钟重试一次，成功后结束', async () => {
+    h.placeAutoOrder
+      .mockResolvedValueOnce({
+        success: false,
+        stage: 'confirm',
+        message: '结算时该商品已下架，请返回进货车重新选择结算商品[E011]',
+        retryable: true,
+        num: 1,
+      })
+      .mockResolvedValueOnce({
+        success: false,
+        stage: 'confirm',
+        message: '结算时该商品已无库存（可能刚被抢完）',
+        retryable: true,
+        num: 1,
+      })
+      .mockResolvedValueOnce({
+        success: true,
+        stage: 'done',
+        orderSn: 'SN20261128009',
+        orderAmount: 66,
+        payTool: '4',
+        skuLabel: '黑色 L',
+        num: 1,
+        items: [{ sku: 'S1', skuLabel: '黑色 L', num: 1 }],
+      })
+
+    const record = makeRecord(makeState())
+    const runner = timedOrderDefinition.run(record, makeCtx())
+
+    await vi.advanceTimersByTimeAsync(11_000)
+    // 第一次失败后等 1 分钟
+    expect(h.placeAutoOrder).toHaveBeenCalledTimes(1)
+    expect(record.state.phase).toBe('retrying')
+    expect(record.state.nextRetryAt).toBe(NOW + 10_000 + TIMED_ORDER_RETRY_INTERVAL_MS)
+
+    await vi.advanceTimersByTimeAsync(TIMED_ORDER_RETRY_INTERVAL_MS + 1_000)
+    expect(h.placeAutoOrder).toHaveBeenCalledTimes(2)
+
+    await vi.advanceTimersByTimeAsync(TIMED_ORDER_RETRY_INTERVAL_MS + 1_000)
+    await runner.promise
+
+    expect(h.placeAutoOrder).toHaveBeenCalledTimes(3)
+    expect(record.state.phase).toBe('success')
+    expect(record.state.attemptCount).toBe(3)
+    expect(record.state.order?.orderSn).toBe('SN20261128009')
+    // 两次重试各留一条事件，最后一条是下单成功
+    expect(record.state.events.filter(item => item.type === 'order.retrying')).toHaveLength(2)
+    expect(record.state.events[0].type).toBe('order.created')
+  })
+
+  it('重试用尽：最多尝试 30 次后失败并写明次数', async () => {
+    h.placeAutoOrder.mockResolvedValue({
+      success: false,
+      stage: 'confirm',
+      message: '商品已下架',
+      retryable: true,
+      num: 1,
+    })
+
+    const record = makeRecord(makeState())
+    const runner = timedOrderDefinition.run(record, makeCtx())
+
+    await vi.advanceTimersByTimeAsync(
+      11_000 + TIMED_ORDER_RETRY_INTERVAL_MS * TIMED_ORDER_MAX_ATTEMPTS
+    )
+    await runner.promise
+
+    expect(h.placeAutoOrder).toHaveBeenCalledTimes(TIMED_ORDER_MAX_ATTEMPTS)
+    expect(record.state.attemptCount).toBe(TIMED_ORDER_MAX_ATTEMPTS)
+    expect(record.state.phase).toBe('failed')
+    expect(record.state.lastError).toContain(`共尝试 ${TIMED_ORDER_MAX_ATTEMPTS} 次`)
+    expect(h.sendEmail).toHaveBeenCalledTimes(1)
+  })
+
+  it('重试等待中被停止：不再下单', async () => {
+    h.placeAutoOrder.mockResolvedValue({
+      success: false,
+      stage: 'confirm',
+      message: '商品已下架',
+      retryable: true,
+      num: 1,
+    })
+
+    const record = makeRecord(makeState())
+    const runner = timedOrderDefinition.run(record, makeCtx())
+
+    await vi.advanceTimersByTimeAsync(11_000)
+    expect(record.state.phase).toBe('retrying')
+
+    runner.controller.abort()
+    await vi.advanceTimersByTimeAsync(TIMED_ORDER_RETRY_INTERVAL_MS * 3)
+    await runner.promise
+
+    expect(h.placeAutoOrder).toHaveBeenCalledTimes(1)
   })
 
   it('等待期间被停止：不下单', async () => {
@@ -351,6 +473,18 @@ describe('timedOrderDefinition 重启与查重', () => {
   it('restore：等待中的任务继续等待', () => {
     const record = makeRecord(makeState())
     expect(restore(record, 3_600)).toBe(true)
+  })
+
+  it('restore：重试等待中的任务继续续跑，并补上缺失的下次重试时间', () => {
+    const record = makeRecord({
+      ...makeState({ orderAt: NOW - 60_000 }),
+      phase: 'retrying',
+      attemptCount: 3,
+      lastError: '商品已下架',
+    })
+    expect(restore(record, 3_600)).toBe(true)
+    expect(record.state.phase).toBe('retrying')
+    expect(record.state.nextRetryAt).toBe(NOW)
   })
 
   it('restart：计划时间已过则顺延 5 分钟', () => {

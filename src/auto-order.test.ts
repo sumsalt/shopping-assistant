@@ -445,6 +445,23 @@ describe('placeAutoOrder', () => {
     expect(adapter.prepareCheckout).not.toHaveBeenCalled()
   })
 
+  it('结算时商品刚被下架（E011）：归为可重试，交给上层下一轮再抢', async () => {
+    const adapter = createAdapter({
+      prepareCheckout: vi.fn().mockRejectedValue(
+        new StockCheckError(
+          StockCheckErrorType.API_ERROR,
+          '一手平台 API 错误: 部分商品原价278.98! 秋上新夹克 特2525# zx已下架，请返回进货车重新选择结算商品[E011]'
+        )
+      ),
+    })
+    const result = await placeAutoOrder(adapter, params)
+
+    expect(result.success).toBe(false)
+    expect(result.retryable).toBe(true)
+    expect(result.message).toContain('E011')
+    expect(adapter.createOrder).not.toHaveBeenCalled()
+  })
+
   it('购物车有残留导致结算件数变多时放弃并重试，避免多买', async () => {
     const adapter = createAdapter({
       getOrderProductSkus: vi.fn().mockResolvedValue(skuResult([0, 3])),
