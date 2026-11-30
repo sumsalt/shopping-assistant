@@ -23,15 +23,59 @@
           </div>
         </div>
 
-        <!-- 快速选择：Tab 用常用 Tab 列表，优惠券用券列表 -->
+        <!-- 快速选择：Tab 用常用 Tab 列表，优惠券用实时券列表 -->
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1.5">快速选择</label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-sm font-medium text-gray-700">
+              {{ form.source === 'coupon' ? '选择优惠券' : '快速选择' }}
+            </label>
+            <button
+              v-if="form.source === 'coupon'"
+              type="button"
+              class="inline-flex items-center gap-1 text-xs text-blue-600 transition-colors hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
+              :disabled="couponLoading"
+              @click="loadCouponList(true)"
+            >
+              <svg
+                class="w-3.5 h-3.5"
+                :class="couponLoading ? 'animate-spin' : ''"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+              </svg>
+              {{ couponLoading ? '拉取中…' : '刷新' }}
+            </button>
+          </div>
+
           <UiSelect
+            v-if="form.source === 'coupon'"
             v-model="selectedOption"
-            :options="currentOptions"
+            :options="couponOptions"
+            :placeholder="couponLoading ? '正在拉取券列表…' : '-- 请选择优惠券 --'"
+            :disabled="couponLoading || couponOptions.length === 0"
+            @change="handleSelectFromDropdown"
+          />
+          <UiSelect
+            v-else
+            v-model="selectedOption"
+            :options="tabOptions"
             placeholder="-- 请选择 --"
             @change="handleSelectFromDropdown"
           />
+
+          <template v-if="form.source === 'coupon'">
+            <p v-if="couponError" class="mt-1.5 text-xs text-amber-600">{{ couponError }}</p>
+            <p v-else-if="selectedCoupon" class="mt-1.5 text-xs text-gray-500">
+              券 ID {{ selectedCoupon.couponId }}
+              <template v-if="selectedCouponWindow"> · {{ selectedCouponWindow }}</template>
+              <template v-if="selectedCouponPicked"> · {{ selectedCouponPicked }}</template>
+            </p>
+            <p v-else class="mt-1.5 text-xs text-gray-500">
+              券 ID 每天随活动变化，这里从一手活动页实时拉取；拉不到时可在下方手动填写。
+            </p>
+          </template>
         </div>
 
         <!-- ID 和名称 -->
@@ -43,7 +87,7 @@
             <input
               v-model="form.tabId"
               type="text"
-              :placeholder="form.source === 'coupon' ? '例如：281914' : '请输入 Tab ID'"
+              :placeholder="form.source === 'coupon' ? '选择券后自动填充，也可手动输入' : '请输入 Tab ID'"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
               required
             />
@@ -231,10 +275,7 @@ const TAB_OPTIONS = [
   { id: '91613', name: '周三秒杀' },
 ]
 
-/** 常用优惠券快捷选项；也允许直接手填 ID */
-const COUPON_OPTIONS = [
-  { id: '281914', name: '800-400' },
-]
+/** 常用优惠券快捷选项：券 ID 每天变化，已改为从一手活动模板实时拉取（见 useCouponList） */
 
 const SOURCES = [
   {
@@ -276,10 +317,6 @@ const tabOptions = TAB_OPTIONS.map(tab => ({
   value: tab.id,
   label: `${tab.name} (ID: ${tab.id})`,
 }))
-const couponOptions = COUPON_OPTIONS.map(coupon => ({
-  value: coupon.id,
-  label: `${coupon.name} (ID: ${coupon.id})`,
-}))
 
 /** 价格排序方式 */
 const SORT_OPTIONS: Array<{ value: number; label: string }> = [
@@ -293,14 +330,82 @@ const selectedOption = ref('')
 
 const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
 
-// 快速选择选项随监控类型切换
-const currentOptions = computed(() =>
-  form.value.source === 'coupon' ? couponOptions : tabOptions
+/** 券列表：券 ID 每天变化，打开弹窗/切到优惠券时实时拉取 */
+const {
+  coupons,
+  isLoading: couponLoading,
+  error: couponError,
+  load: loadCoupons,
+  findPreferred: findPreferredCoupon,
+} = useCouponList()
+
+const pad2 = (value: number) => String(value).padStart(2, '0')
+
+/** 领取时间窗口文案：11-30 18:00 ~ 12-01 07:00 */
+const formatCouponWindow = (coupon: { pickStartAt?: number; pickEndAt?: number }): string => {
+  if (!coupon.pickStartAt || !coupon.pickEndAt) return ''
+  const fmt = (ms: number) => {
+    const date = new Date(ms)
+    return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+  }
+  return `领券 ${fmt(coupon.pickStartAt)} ~ ${fmt(coupon.pickEndAt)}`
+}
+
+/** 券下拉选项：同一 coupon_id 下多档（200/400/800）逐条展示，value 用「券 ID + 档位」保证唯一 */
+const couponOptions = computed(() =>
+  coupons.value.map(coupon => ({
+    value: `${coupon.couponId}:${coupon.threshold}:${coupon.reduce}`,
+    label: `${coupon.label}（券 ID ${coupon.couponId}）`,
+    description: formatCouponWindow(coupon) || undefined,
+  }))
 )
 
+/** 当前选中的券档位（用于展示券 ID / 领取窗口） */
+const selectedCoupon = computed(() =>
+  coupons.value.find(
+    coupon => `${coupon.couponId}:${coupon.threshold}:${coupon.reduce}` === selectedOption.value
+  )
+)
+
+const selectedCouponWindow = computed(() =>
+  selectedCoupon.value ? formatCouponWindow(selectedCoupon.value) : ''
+)
+
+const selectedCouponPicked = computed(() => {
+  const coupon = selectedCoupon.value
+  if (!coupon || coupon.pickedNumber === undefined) return ''
+  const total = coupon.pickMax && coupon.pickMax > 0 ? ` / ${coupon.pickMax}` : ''
+  return `已领 ${coupon.pickedNumber}${total}`
+})
+
+/** 拉券列表，成功后默认选中「满800减400」（这个弹窗最常见的场景），没有则不预选 */
+const loadCouponList = async (force = false) => {
+  const previous = selectedOption.value
+  await loadCoupons(force)
+  if (coupons.value.length === 0) return
+  // 刷新后旧选择仍然有效就保留，避免把用户刚选的券顶掉
+  if (previous && couponOptions.value.some(option => option.value === previous)) return
+  applyPreferredCoupon()
+}
+
+const applyPreferredCoupon = () => {
+  const preferred = findPreferredCoupon(800, 400) || coupons.value[0]
+  if (!preferred) return
+  selectedOption.value = `${preferred.couponId}:${preferred.threshold}:${preferred.reduce}`
+  form.value.tabId = preferred.couponId
+  form.value.tabName = preferred.label
+}
+
 const handleSelectFromDropdown = () => {
-  const list = form.value.source === 'coupon' ? COUPON_OPTIONS : TAB_OPTIONS
-  const selected = list.find(item => item.id === selectedOption.value)
+  if (form.value.source === 'coupon') {
+    const selected = selectedCoupon.value
+    if (!selected) return
+    form.value.tabId = selected.couponId
+    form.value.tabName = selected.label
+    return
+  }
+
+  const selected = TAB_OPTIONS.find(item => item.id === selectedOption.value)
   if (!selected) return
   form.value.tabId = selected.id
   form.value.tabName = selected.name
@@ -341,14 +446,16 @@ const handleSubmit = async () => {
   emit('created')
 }
 
-// 切换监控类型时清空 ID/名称与快捷选择，避免 Tab 与券参数互相残留
+// 切换监控类型时清空 ID/名称与快捷选择，避免 Tab 与券参数互相残留；
+// 切到优惠券时立即拉一次券列表（券 ID 每天变化，不能沿用上次的）
 watch(
   () => form.value.source,
-  () => {
+  source => {
     form.value.tabId = ''
     form.value.tabName = ''
-    form.value.sort = form.value.source === 'coupon' ? 0 : 1
+    form.value.sort = source === 'coupon' ? 0 : 1
     selectedOption.value = ''
+    if (source === 'coupon') void loadCouponList()
   }
 )
 

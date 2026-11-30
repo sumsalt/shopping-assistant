@@ -17,6 +17,7 @@ import type {
   AddToCollectionResult,
   ShopDetail,
   ShopGoodsPage,
+  CouponListResult,
 } from '../types';
 import type { GateFlow } from '../utils/request-gate';
 
@@ -108,6 +109,14 @@ export interface PlatformAdapter {
 
   /** 查询店铺商品列表（单页，用于详情页翻页 / 加载更多） */
   getShopGoods?(supplyId: string, page?: number, pageSize?: number): Promise<ShopGoodsPage>;
+
+  /**
+   * 查询优惠券档位列表（活动模板）
+   *
+   * 券 ID 每天变化，创建优惠券监控前用它实时拉取；匿名可用。
+   * 未实现时调用方应提示「当前平台不支持优惠券列表」。
+   */
+  getCouponList?(templateId?: string): Promise<CouponListResult>;
 
   /**
    * 关键词搜索商品（匿名可用；不是所有平台都支持）

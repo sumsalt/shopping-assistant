@@ -22,6 +22,7 @@ import type {
   YishouGoodsData,
   YishouTabGoodsData,
   KeywordSearchResult,
+  CouponListResult,
   ShopDetail,
   ShopGoodsPage,
 } from '../../types';
@@ -31,6 +32,7 @@ import type { AdapterConfig, RenewOrderAdapter } from '../types';
 import * as EP from './endpoints';
 import { YishouClient, withErrorContext } from './client';
 import { YishouOrderApi } from './order-api';
+import { fetchCouponTemplate, mapCouponTemplate } from './coupon-api';
 import {
   mapCollectionItemToResult,
   mapGoodsToSkuResult,
@@ -298,6 +300,19 @@ export class YishouAdapter extends BaseAdapter {
       }, 'monitor.tab')
       .then(data => splitByStock((data?.goods || []).map(mapTabItemToResult)))
       .catch(withErrorContext('获取优惠券商品列表失败'));
+  }
+
+  /**
+   * 优惠券档位列表（活动模板，抓包 POST /template/getNewTemplateH5）
+   *
+   * 券 ID 每天变化，创建监控前实时拉取，页面据此选择档位（如「满800减400」）。
+   * 匿名也能返回，因此不要求登录态；有登录态时数据更完整。
+   * 页面低频率查看走 manual（bypass），不与后台监控抢闸门队列。
+   */
+  async getCouponList(templateId: string = EP.DEFAULT_COUPON_TEMPLATE_ID): Promise<CouponListResult> {
+    const id = String(templateId ?? '').trim() || EP.DEFAULT_COUPON_TEMPLATE_ID;
+    const raw = await fetchCouponTemplate(this.client, id, 'manual');
+    return mapCouponTemplate(raw, 'yishou', id);
   }
 
   /**

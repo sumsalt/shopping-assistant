@@ -51,6 +51,18 @@ export const TAB_GOODS_LIST = `${BASE}/template/getNewTemplateH5Tab`;
 export const COUPON_GOODS_LIST = `${BASE}/coupon/getGoodsList`;
 
 /**
+ * 优惠券活动模板（小程序抓包 POST /template/getNewTemplateH5）
+ *
+ * 入参只有 templateId + 分页，返回 data.template_marketing[].list[].data[]，
+ * 每条是一档券：coupon_id / condition_goods_amount / reduce_amount / 领取时间。
+ * 券 ID 每天随活动变化，页面创建监控前用它实时拉取，不再写死。
+ */
+export const TEMPLATE_H5 = `${BASE}/template/getNewTemplateH5`;
+
+/** 优惠券活动模板 ID：抓包里的 120509（「大促领券」页），可在代码里换 */
+export const DEFAULT_COUPON_TEMPLATE_ID = '120509';
+
+/**
  * 关键词搜索商品列表（抓包来自 iOS App，路径首字母大写）
  *
  * 带 uid/token 时返回真实 shop_price（拿货价）；不带登录信息也能返回

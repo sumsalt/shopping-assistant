@@ -1058,6 +1058,44 @@ export interface ShopDetail {
   goods: CollectionStockResult[];
 }
 
+/**
+ * 优惠券档位（来自活动模板 template_marketing 的 data[]）
+ *
+ * 同一场活动下满 200 减 35 / 满 400 减 120 / 满 800 减 400 共用同一个
+ * coupon_id，但档位不同，因此列表按「券 ID + 门槛 + 减免」逐条展示；
+ * 券 ID 每天随活动变化，前端不再写死。
+ */
+export interface CouponListItem {
+  /** 券 ID（监控任务真正使用的 coupon_id） */
+  couponId: string;
+  /** 使用门槛（condition_goods_amount，0 表示无门槛） */
+  threshold: number;
+  /** 减免金额（reduce_amount） */
+  reduce: number;
+  /** 展示名，如「满800减400」 */
+  label: string;
+  /** 领取开始 / 结束时间（毫秒时间戳，缺失为 undefined） */
+  pickStartAt?: number;
+  pickEndAt?: number;
+  /** 已领数量 / 总量 */
+  pickedNumber?: number;
+  pickMax?: number;
+  /** 上游状态码（1 正常，2 可能为已领完；仅展示，不做过滤） */
+  status?: string;
+}
+
+/** 优惠券档位列表（按活动模板拉取） */
+export interface CouponListResult {
+  /** 平台类型 */
+  platform: Platform;
+  /** 使用的活动模板 ID */
+  templateId: string;
+  /** 拉取时间（毫秒时间戳） */
+  fetchedAt: number;
+  /** 券档位列表，按门槛升序 */
+  coupons: CouponListItem[];
+}
+
 /** 店铺商品列表分页结果 */
 export interface ShopGoodsPage {
   /** 平台类型 */
