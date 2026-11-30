@@ -42,7 +42,10 @@ export interface YishouCouponBlockRaw {
 }
 
 export interface YishouCouponTemplateRaw {
+  /** 活动页当前展示的楼层（字段最全） */
   template_marketing?: YishouCouponBlockRaw[];
+  /** 整期券发放计划：一天一张券，带各自领取时段 */
+  redPacketList?: YishouCouponTierRaw[];
   [key: string]: unknown;
 }
 
@@ -70,54 +73,136 @@ export const formatCouponLabel = (threshold: number, reduce: number): string => 
 /**
  * 把活动模板响应摊平成券档位列表
  *
- * 去重口径：同一 coupon_id + 门槛 + 减免只留一条（模板里同一档可能被多个楼层引用）。
- * 排序：门槛升序，同门槛按减免升序，方便核对 200 / 400 / 800 三档。
+ * 数据来自两处，缺一不可：
+ * - template_marketing：活动页当前展示的楼层，字段最全（含已领量 / 状态），
+ *   但通常只覆盖正在进行的活动；
+ * - redPacketList：整期发放计划，一天一张券（34 个 coupon_id），
+ *   带每张券的领取时段，晚上 18:00 到次日 07:00。
+ *
+ * 只读 template_marketing 会漏掉「今天没活动、明天有券」的情况；只读
+ * redPacketList 又拿不到已领量。因此两边合并，template 优先、计划补缺。
+ *
+ * 去重口径：同一 coupon_id + 门槛 + 减免只留一条；同一条目在不同楼层
+ * 重复出现也只留一条。排序：领取中 → 即将开始（按开领时间）→ 已结束。
+ *
+ * @param now 判断时段状态的当前时间（毫秒），默认取本机时间
  */
 export const mapCouponTemplate = (
   raw: YishouCouponTemplateRaw | undefined | null,
   platform: Platform,
-  templateId: string
+  templateId: string,
+  now: number = Date.now()
 ): CouponListResult => {
   const blocks = Array.isArray(raw?.template_marketing) ? raw.template_marketing : [];
-  const seen = new Set<string>();
-  const coupons: CouponListItem[] = [];
+  const schedule = Array.isArray(raw?.redPacketList) ? raw.redPacketList : [];
 
+  const byKey = new Map<string, CouponListItem>();
+  const order: string[] = [];
+
+  /** 把一档券写进结果；已存在时只用非空字段补齐（template 先写，优先级更高） */
+  const upsert = (tier: YishouCouponTierRaw, fillOnly: boolean): void => {
+    const couponId = String(tier?.coupon_id ?? '').trim();
+    // 没有券 ID 的条目无法监控，直接跳过（可能是纯图片 / 跳转楼层）
+    if (!couponId) return;
+
+    const threshold = toNumber(tier?.condition_goods_amount);
+    const reduce = toNumber(tier?.reduce_amount);
+    const key = `${couponId}:${threshold}:${reduce}`;
+
+    const pickStartAt = toMs(tier?.pick_start_time);
+    const pickEndAt = toMs(tier?.pick_end_time);
+    const pickedNumber =
+      tier?.picked_number === undefined ? undefined : toNumber(tier.picked_number);
+    const pickMax = tier?.pick_max === undefined ? undefined : toNumber(tier.pick_max);
+    const status =
+      tier?.red_packet_status === undefined ? undefined : String(tier.red_packet_status);
+
+    const existing = byKey.get(key);
+    if (existing) {
+      if (!fillOnly) return;
+      // 补齐缺失字段；已有值（来自 template_marketing）不覆盖
+      existing.pickStartAt = existing.pickStartAt ?? pickStartAt;
+      existing.pickEndAt = existing.pickEndAt ?? pickEndAt;
+      existing.pickedNumber = existing.pickedNumber ?? pickedNumber;
+      existing.pickMax = existing.pickMax ?? pickMax;
+      existing.status = existing.status ?? status;
+      return;
+    }
+
+    byKey.set(key, {
+      couponId,
+      threshold,
+      reduce,
+      label: formatCouponLabel(threshold, reduce),
+      pickStartAt,
+      pickEndAt,
+      pickedNumber,
+      pickMax,
+      status,
+      state: 'unknown',
+    });
+    order.push(key);
+  };
+
+  // 1) 活动楼层：字段最全，先写
   for (const block of blocks) {
     const list = Array.isArray(block?.list) ? block.list : [];
     for (const item of list) {
       const tiers = Array.isArray(item?.data) ? item.data : [];
-      for (const tier of tiers) {
-        const couponId = String(tier?.coupon_id ?? '').trim();
-        // 没有券 ID 的条目无法监控，直接跳过（可能是纯图片 / 跳转楼层）
-        if (!couponId) continue;
-
-        const threshold = toNumber(tier?.condition_goods_amount);
-        const reduce = toNumber(tier?.reduce_amount);
-        const key = `${couponId}:${threshold}:${reduce}`;
-        if (seen.has(key)) continue;
-        seen.add(key);
-
-        coupons.push({
-          couponId,
-          threshold,
-          reduce,
-          label: formatCouponLabel(threshold, reduce),
-          pickStartAt: toMs(tier?.pick_start_time),
-          pickEndAt: toMs(tier?.pick_end_time),
-          pickedNumber: tier?.picked_number === undefined ? undefined : toNumber(tier.picked_number),
-          pickMax: tier?.pick_max === undefined ? undefined : toNumber(tier.pick_max),
-          status: tier?.red_packet_status === undefined ? undefined : String(tier.red_packet_status),
-        });
-      }
+      for (const tier of tiers) upsert(tier, false);
     }
   }
 
-  coupons.sort((a, b) => a.threshold - b.threshold || a.reduce - b.reduce);
+  // 2) 发放计划：补上活动楼层没覆盖到的日期（含明天之后的券）
+  for (const tier of schedule) upsert(tier, true);
+
+  const coupons = order.map(key => byKey.get(key)!).filter(Boolean);
+
+  // 时段状态按「当前时间」判定，不用上游的 status（那是领取量状态）
+  for (const coupon of coupons) {
+    if (!coupon.pickStartAt || !coupon.pickEndAt) {
+      coupon.state = 'unknown';
+    } else if (now < coupon.pickStartAt) {
+      coupon.state = 'upcoming';
+    } else if (now > coupon.pickEndAt) {
+      coupon.state = 'ended';
+    } else {
+      coupon.state = 'active';
+    }
+  }
+
+  const stateRank: Record<CouponListItem['state'], number> = {
+    active: 0,
+    upcoming: 1,
+    ended: 2,
+    unknown: 3,
+  };
+
+  coupons.sort((a, b) => {
+    if (stateRank[a.state] !== stateRank[b.state]) return stateRank[a.state] - stateRank[b.state];
+    // 即将开始的按「谁先开领」排，跨天的券才不会乱序
+    if (a.state === 'upcoming' || a.state === 'unknown') {
+      const diff = (a.pickStartAt ?? Number.MAX_SAFE_INTEGER) - (b.pickStartAt ?? Number.MAX_SAFE_INTEGER);
+      if (diff !== 0) return diff;
+    }
+    // 已结束的按最近结束排，方便回查昨天用的是哪张
+    if (a.state === 'ended') {
+      const diff = (b.pickEndAt ?? 0) - (a.pickEndAt ?? 0);
+      if (diff !== 0) return diff;
+    }
+    return a.threshold - b.threshold || a.reduce - b.reduce;
+  });
+
+  const activeCouponIds = Array.from(
+    new Set(coupons.filter(coupon => coupon.state === 'active').map(coupon => coupon.couponId))
+  );
 
   return {
     platform,
     templateId,
     fetchedAt: Date.now(),
+    now,
+    activeCouponIds,
     coupons,
   };
 };

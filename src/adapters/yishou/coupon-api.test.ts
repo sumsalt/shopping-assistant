@@ -170,3 +170,78 @@ describe('formatCouponLabel', () => {
     expect(formatCouponLabel(0, 0)).toBe('优惠券')
   })
 })
+
+describe('mapCouponTemplate 合并发放计划与时段状态', () => {
+  /** 今天 18:00 ~ 次日 07:00 的券，与昨天、明天各一张 */
+  const YESTERDAY = { start: 1795946400, end: 1795993200 } // 11-29 18:00 ~ 11-30 07:00
+  const TODAY = { start: 1796032800, end: 1796079600 } // 11-30 18:00 ~ 12-01 07:00
+  const TOMORROW = { start: 1796119200, end: 1796166000 } // 12-01 18:00 ~ 12-02 07:00
+
+  const scheduleRaw: YishouCouponTemplateRaw = {
+    template_marketing: [
+      {
+        list: [
+          {
+            data: [
+              {
+                coupon_id: '290343',
+                condition_goods_amount: '800',
+                reduce_amount: '400',
+                pick_start_time: String(TODAY.start),
+                pick_end_time: String(TODAY.end),
+                picked_number: '711',
+                pick_max: '60000',
+                red_packet_status: '1',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    redPacketList: [
+      { coupon_id: '281914', condition_goods_amount: '800', reduce_amount: '400', pick_start_time: String(YESTERDAY.start), pick_end_time: String(YESTERDAY.end) },
+      { coupon_id: '290343', condition_goods_amount: '800', reduce_amount: '400', pick_start_time: String(TODAY.start), pick_end_time: String(TODAY.end) },
+      { coupon_id: '290344', condition_goods_amount: '800', reduce_amount: '400', pick_start_time: String(TOMORROW.start), pick_end_time: String(TOMORROW.end) },
+    ],
+  }
+
+  it('把发放计划里活动楼层没覆盖的日期也带出来，并标记领取中 / 已结束 / 即将开始', () => {
+    const now = (TODAY.start + 3600) * 1000 // 今天 19:00
+    const result = mapCouponTemplate(scheduleRaw, 'yishou', '120509', now)
+
+    expect(result.coupons.map(c => [c.couponId, c.state])).toEqual([
+      ['290343', 'active'],
+      ['290344', 'upcoming'],
+      ['281914', 'ended'],
+    ])
+    expect(result.activeCouponIds).toEqual(['290343'])
+    expect(result.now).toBe(now)
+  })
+
+  it('同一档券两边都有时只保留一条，并保留活动楼层的已领量', () => {
+    const result = mapCouponTemplate(scheduleRaw, 'yishou', '120509', (TODAY.start + 60) * 1000)
+    const today = result.coupons.filter(c => c.couponId === '290343')
+
+    expect(today).toHaveLength(1)
+    expect(today[0].pickedNumber).toBe(711)
+    expect(today[0].status).toBe('1')
+  })
+
+  it('当前不在领券时间时 activeCouponIds 为空，最近的券排在最前', () => {
+    const beforeOpen = (TODAY.start - 600) * 1000 // 今天 17:50，还没开领
+    const result = mapCouponTemplate(scheduleRaw, 'yishou', '120509', beforeOpen)
+
+    expect(result.activeCouponIds).toEqual([])
+    expect(result.coupons[0]).toMatchObject({ couponId: '290343', state: 'upcoming' })
+    expect(result.coupons[1]).toMatchObject({ couponId: '290344', state: 'upcoming' })
+    expect(result.coupons[2]).toMatchObject({ couponId: '281914', state: 'ended' })
+  })
+
+  it('活动楼层为空时也能只靠发放计划给出列表', () => {
+    const now = (TODAY.start + 60) * 1000
+    const result = mapCouponTemplate({ redPacketList: scheduleRaw.redPacketList }, 'yishou', '120509', now)
+
+    expect(result.coupons).toHaveLength(3)
+    expect(result.activeCouponIds).toEqual(['290343'])
+  })
+})

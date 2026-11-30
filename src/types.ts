@@ -1059,11 +1059,21 @@ export interface ShopDetail {
 }
 
 /**
- * 优惠券档位（来自活动模板 template_marketing 的 data[]）
+ * 券的领取时段状态（按拉取时刻判断）
+ *
+ * - active：领取中（当前时间在 pick_start_time ~ pick_end_time 内）
+ * - upcoming：还没到领取时间
+ * - ended：领取已结束
+ * - unknown：上游没给时间，无法判断
+ */
+export type CouponState = 'active' | 'upcoming' | 'ended' | 'unknown'
+
+/**
+ * 优惠券档位（来自活动模板 template_marketing 与发放计划 redPacketList）
  *
  * 同一场活动下满 200 减 35 / 满 400 减 120 / 满 800 减 400 共用同一个
  * coupon_id，但档位不同，因此列表按「券 ID + 门槛 + 减免」逐条展示；
- * 券 ID 每天随活动变化，前端不再写死。
+ * 券 ID 每天随活动变化（redPacketList 里是一天一张的发放计划），前端不再写死。
  */
 export interface CouponListItem {
   /** 券 ID（监控任务真正使用的 coupon_id） */
@@ -1082,9 +1092,11 @@ export interface CouponListItem {
   pickMax?: number;
   /** 上游状态码（1 正常，2 可能为已领完；仅展示，不做过滤） */
   status?: string;
+  /** 按拉取时刻判断的领取时段状态 */
+  state: CouponState;
 }
 
-/** 优惠券档位列表（按活动模板拉取） */
+/** 优惠券档位列表（按活动模板 + 发放计划合并） */
 export interface CouponListResult {
   /** 平台类型 */
   platform: Platform;
@@ -1092,7 +1104,11 @@ export interface CouponListResult {
   templateId: string;
   /** 拉取时间（毫秒时间戳） */
   fetchedAt: number;
-  /** 券档位列表，按门槛升序 */
+  /** 判断时段状态所用的「当前时间」（毫秒，服务端时钟） */
+  now: number;
+  /** 领取中的券 ID（页面据此默认选中，空数组表示当前不在领券时间） */
+  activeCouponIds: string[];
+  /** 券档位列表：领取中 → 即将开始 → 已结束，同状态按门槛升序 */
   coupons: CouponListItem[];
 }
 

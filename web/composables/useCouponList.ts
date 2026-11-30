@@ -8,8 +8,13 @@ export interface CouponListPayload extends CouponListResult {
   account: { id: string; phone: string; title: string } | null
 }
 
-/** 券列表缓存时长：同一场活动的券 ID 不会在几分钟内变，避免每次开弹窗都打一次请求 */
-const CACHE_TTL_MS = 5 * 60 * 1000
+/**
+ * 券列表缓存时长
+ *
+ * 券按「18:00 ~ 次日 07:00」发放，卡在时段边界上时缓存过久会把「已结束」显示成
+ * 「领取中」，因此只缓存 1 分钟；连续切换监控类型时仍能省掉重复请求。
+ */
+const CACHE_TTL_MS = 60 * 1000
 
 /**
  * 优惠券档位列表
@@ -19,6 +24,10 @@ const CACHE_TTL_MS = 5 * 60 * 1000
  */
 export const useCouponList = () => {
   const coupons = ref<CouponListItem[]>([])
+  /** 服务端判定状态用的当前时间（毫秒），用来按同一时钟渲染「领取中 / 开领时间」 */
+  const serverNow = ref(Date.now())
+  /** 领取中的券 ID；空数组表示当前不在领券时间 */
+  const activeCouponIds = ref<string[]>([])
   const isLoading = ref(false)
   const error = ref<string | null>(null)
   const hasCredential = ref(true)
@@ -38,6 +47,8 @@ export const useCouponList = () => {
 
       if (response.success && response.data) {
         coupons.value = response.data.coupons || []
+        activeCouponIds.value = response.data.activeCouponIds || []
+        serverNow.value = response.data.now || Date.now()
         hasCredential.value = response.data.hasCredential !== false
         loadedAt = Date.now()
         if (coupons.value.length === 0) {
@@ -61,6 +72,8 @@ export const useCouponList = () => {
 
   return {
     coupons,
+    activeCouponIds,
+    serverNow,
     isLoading,
     error,
     hasCredential,

@@ -68,12 +68,17 @@
           <template v-if="form.source === 'coupon'">
             <p v-if="couponError" class="mt-1.5 text-xs text-amber-600">{{ couponError }}</p>
             <p v-else-if="selectedCoupon" class="mt-1.5 text-xs text-gray-500">
+              <span v-if="selectedCouponState" class="font-medium text-gray-700">{{ selectedCouponState }}</span>
+              <template v-if="selectedCouponState"> · </template>
               券 ID {{ selectedCoupon.couponId }}
               <template v-if="selectedCouponWindow"> · {{ selectedCouponWindow }}</template>
               <template v-if="selectedCouponPicked"> · {{ selectedCouponPicked }}</template>
             </p>
             <p v-else class="mt-1.5 text-xs text-gray-500">
               券 ID 每天随活动变化，这里从一手活动页实时拉取；拉不到时可在下方手动填写。
+            </p>
+            <p v-if="outsideCouponWindow" class="mt-1 text-xs leading-relaxed text-amber-600">
+              {{ outsideCouponHint }}
             </p>
           </template>
         </div>
@@ -333,31 +338,83 @@ const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
 /** 券列表：券 ID 每天变化，打开弹窗/切到优惠券时实时拉取 */
 const {
   coupons,
+  activeCouponIds,
   isLoading: couponLoading,
   error: couponError,
   load: loadCoupons,
-  findPreferred: findPreferredCoupon,
 } = useCouponList()
 
 const pad2 = (value: number) => String(value).padStart(2, '0')
 
-/** 领取时间窗口文案：11-30 18:00 ~ 12-01 07:00 */
+/** 短时间文案：11-30 18:00 */
+const formatShortTime = (ms: number): string => {
+  const date = new Date(ms)
+  return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+}
+
+/** 领取时间窗口文案：领券 11-30 18:00 ~ 12-01 07:00 */
 const formatCouponWindow = (coupon: { pickStartAt?: number; pickEndAt?: number }): string => {
   if (!coupon.pickStartAt || !coupon.pickEndAt) return ''
-  const fmt = (ms: number) => {
-    const date = new Date(ms)
-    return `${pad2(date.getMonth() + 1)}-${pad2(date.getDate())} ${pad2(date.getHours())}:${pad2(date.getMinutes())}`
-  }
-  return `领券 ${fmt(coupon.pickStartAt)} ~ ${fmt(coupon.pickEndAt)}`
+  return `领券 ${formatShortTime(coupon.pickStartAt)} ~ ${formatShortTime(coupon.pickEndAt)}`
 }
+
+/** 券的时段文案：领取中 / 12-01 18:00 开领 / 已结束 */
+const couponStateText = (coupon: { state: string; pickStartAt?: number }): string => {
+  if (coupon.state === 'active') return '领取中'
+  if (coupon.state === 'upcoming' && coupon.pickStartAt) return `${formatShortTime(coupon.pickStartAt)} 开领`
+  if (coupon.state === 'ended') return '已结束'
+  return ''
+}
+
+/**
+ * 下拉里实际展示的券
+ *
+ * 接口一次返回整期发放计划（一天一张，34 个 coupon_id），全列出来没法选。
+ * 只保留「领取中」和「最近一场即将开始」两批：前者能立刻用，后者是下一场的备选。
+ */
+const visibleCoupons = computed(() => {
+  const active = coupons.value.filter(coupon => coupon.state === 'active')
+  const upcoming = coupons.value.filter(coupon => coupon.state === 'upcoming')
+  const nextStart = upcoming.reduce(
+    (min, coupon) => Math.min(min, coupon.pickStartAt ?? Number.POSITIVE_INFINITY),
+    Number.POSITIVE_INFINITY
+  )
+  const nearest = upcoming.filter(
+    coupon => (coupon.pickStartAt ?? Number.POSITIVE_INFINITY) === nextStart
+  )
+  const unknown = coupons.value.filter(coupon => coupon.state === 'unknown').slice(0, 3)
+  return [...active, ...nearest, ...unknown]
+})
 
 /** 券下拉选项：同一 coupon_id 下多档（200/400/800）逐条展示，value 用「券 ID + 档位」保证唯一 */
 const couponOptions = computed(() =>
-  coupons.value.map(coupon => ({
-    value: `${coupon.couponId}:${coupon.threshold}:${coupon.reduce}`,
-    label: `${coupon.label}（券 ID ${coupon.couponId}）`,
-    description: formatCouponWindow(coupon) || undefined,
-  }))
+  visibleCoupons.value.map(coupon => {
+    const stateText = couponStateText(coupon)
+    const windowText = formatCouponWindow(coupon)
+    return {
+      value: `${coupon.couponId}:${coupon.threshold}:${coupon.reduce}`,
+      label: `${coupon.label}（券 ID ${coupon.couponId}）`,
+      description: [stateText, windowText].filter(Boolean).join(' · ') || undefined,
+    }
+  })
+)
+
+/** 当前不在领券时间（活动楼层为空、整期计划里也没有正在领的券） */
+const outsideCouponWindow = computed(
+  () => !couponLoading.value && coupons.value.length > 0 && activeCouponIds.value.length === 0
+)
+
+/** 最近一场券的开领时间文案，用于「不在领券时间」提示 */
+const nextCouponOpenText = computed(() => {
+  const next = coupons.value.find(coupon => coupon.state === 'upcoming' && coupon.pickStartAt)
+  return next?.pickStartAt ? formatShortTime(next.pickStartAt) : ''
+})
+
+/** 不在领券时间时的提示文案 */
+const outsideCouponHint = computed(() =>
+  nextCouponOpenText.value
+    ? `当前不在领券时间（最近一场 ${nextCouponOpenText.value} 开领），默认选中的是下一场券，到点后才能领到。`
+    : '当前不在领券时间，默认选中的券暂不可领，到点后才能领到。'
 )
 
 /** 当前选中的券档位（用于展示券 ID / 领取窗口） */
@@ -378,6 +435,11 @@ const selectedCouponPicked = computed(() => {
   return `已领 ${coupon.pickedNumber}${total}`
 })
 
+/** 选中券的时段文案，放在「券 ID」后面 */
+const selectedCouponState = computed(() =>
+  selectedCoupon.value ? couponStateText(selectedCoupon.value) : ''
+)
+
 /** 拉券列表，成功后默认选中「满800减400」（这个弹窗最常见的场景），没有则不预选 */
 const loadCouponList = async (force = false) => {
   const previous = selectedOption.value
@@ -389,7 +451,15 @@ const loadCouponList = async (force = false) => {
 }
 
 const applyPreferredCoupon = () => {
-  const preferred = findPreferredCoupon(800, 400) || coupons.value[0]
+  const is800400 = (coupon: { threshold: number; reduce: number }) =>
+    coupon.threshold === 800 && coupon.reduce === 400
+  // 优先正在领取的 800-400；不在领券时间时退到最近一场的 800-400
+  const active = coupons.value.filter(coupon => coupon.state === 'active')
+  const preferred =
+    active.find(is800400) ||
+    active[0] ||
+    visibleCoupons.value.find(is800400) ||
+    visibleCoupons.value[0]
   if (!preferred) return
   selectedOption.value = `${preferred.couponId}:${preferred.threshold}:${preferred.reduce}`
   form.value.tabId = preferred.couponId
