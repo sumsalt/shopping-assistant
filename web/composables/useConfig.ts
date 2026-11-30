@@ -223,7 +223,10 @@ export const useConfig = () => {
         proxyUrl: '',
         proxyEnabled: false,
         collectionAccountId: '',
-        collectionAccounts: {},
+        // 显式把已有映射逐个置空：服务端是合并式保存，空对象不会删除旧配置
+        collectionAccounts: Object.fromEntries(
+          Object.keys(configStore.collectionAccounts || {}).map(ip => [ip, ''])
+        ),
         gateIpIntervalMs: 2000,
         gateUidIntervalMs: 2000,
         gateWindows: [],

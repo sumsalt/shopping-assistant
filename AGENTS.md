@@ -53,13 +53,16 @@ sshpass -p '<服务器密码>' ssh ubuntu@43.143.118.204 \
   - 登录账户：SSH 用 `ubuntu` / 密码同主线；应用后台用 `yanxia` 或 `wxt`（密码见主线 `config/users.json` 的 bcrypt hash，与主线完全一致）。主线多一个 `lighthouse` 系统用户，实验机没有，不影响应用。
   - **双网卡已配置（2026-11-18）**：`eth0` 内网 10.206.0.4 → 公网 1.13.23.184（SSH/Nginx 80 走这里，默认路由）；`eth1` 内网 10.206.0.17 → 公网 EIP 119.45.202.128。eth1 用独立路由表 101 + 策略路由 `from 10.206.0.17 lookup eni1 priority 101`，持久化在 `/etc/netplan/60-eni-config.yaml`（`netplan generate` 语法已校验），当前已用 `ip` 命令即时生效。已验证：`curl --interface 10.206.0.17 http://ifconfig.me/ip` 返回 119.45.202.128。
   - 账号出口 IP：给账号填 `localAddress=10.206.0.17` 即走第二个出口；留空走 ip:default（eth0，公网 1.13.23.184）。据此做多 IP 分桶风控验证。注意 Node HTTP 用 localAddress 绑内网 IP，策略路由保证从对应网卡出去。
+  - **入口绑定出口（2026-11-30）**：`POST /api/accounts/active` 会解析请求入口（nginx `X-Server-Addr $server_addr` → 直连 `socket.localAddress` → `Host` 兜底），把该账号的 `local_address` 改成入口对应的网卡地址。即从哪个公网 IP 访问并「设为当前账号」，该账号之后的请求就从同一公网 IP 出去。三台 nginx 均已加 `proxy_set_header X-Server-Addr $server_addr;`（80 → 127.0.0.1:3000，Node 自身看到的 localAddress 恒为 127.0.0.1）。
+  - 实测（1.13.23.184）：`1.13.23.184:80` → `10.206.0.4`；`119.45.202.128:80` 与 `119.45.202.128:3000` 直连 → `10.206.0.17`；伪造 Host 仍能正确识别，说明走的是 `X-Server-Addr` 而非 Host。
   - 账号管理的「出口网卡 IP」已改为纯下拉（commit e648376）：后端 `GET /api/network/addresses` 用 `os.networkInterfaces()` 枚举内网 IP + 腾讯云 metadata 按 MAC 查公网 IP（非云环境优雅降级），前端下拉显示「网卡名 · 内网IP → 公网IP」+「默认路由」项。端到端已验证返回 eth1→119.45.202.128 / eth0→1.13.23.184。
   - 价格监控弹窗已移除「检测间隔」输入框（commit e648376）：节奏完全由闸门控制，后端 interval 仅用默认值做时长边界预估。到货监控 / Tab 监控表单仍保留检测间隔字段（用户当次只要求改价格监控）。
   - **收藏夹通道（多任务共享单循环）**：到货 / 价格任务表单可选「检测通道」，选 `collection` 时走共享收藏夹监控。架构：
     - 核心 `src/collection-monitor.ts` 单例 `CollectionMonitorEngine`：一个循环按 `pageSize=20` 全量翻页 `checkCollectionStock`，按 `goods_no` 分发给订阅者；未订阅商品**连续 2 轮**无人认领才当脏数据清理（恢复期保护），并支持 `reserve/unreserve` 占位覆盖「创建任务 → 订阅完成」的窗口，避免刚加进收藏夹就被删。循环不 sleep，跑在 `runWithGateContext(accountKey=收藏账号)` 里由登录桶控制节奏。
-    - **收藏夹账号只归引擎**：`RuntimeSettings.collectionAccountId`（系统配置页选择，必须带登录态）是唯一持有收藏夹凭证的地方。任务层不存收藏夹账号、不存凭证、不存 collectId。
-    - server 单例 `web/server/tasks/collection-engine-service.ts` 提供 `ensureCollected(productNo)`（幂等加收藏，先查后加，失败则任务创建失败）与 `releaseCollected(productNo)`（幂等移除，尽力而为），内部维护 `productNo→collectId` 缓存、缺失时现翻页查找；账号变更时 `syncCollectionEngine()` 停旧启新，无账号 / 无订阅时停引擎。
-    - 任务生命周期：create 只调 `ensureCollected`；`resolveAccount` 对 collection 通道返回**下单账号**（创建时当前激活账号的快照 ID，不下发 secret）；run 时不启自身循环，改为订阅引擎，下单按 `record.accountId` 现取凭证（账号被删 / 掉登录态则只通知 + 告警，不下单）；自然结束（命中 / 到期）与删除都在 `finish` 里**先 `releaseCollected` 再注销订阅**，`onRemove` 同序（反了引擎会先停、没人清理）。
+    - **收藏夹账号按入口分配（2026-11-30）**：`RuntimeSettings.collectionAccountId` 是默认账号，`RuntimeSettings.collectionAccounts`（公网 IP → 账号 ID，系统配置页每个公网 IP 一个下拉）覆盖特定入口。任务创建时按入口解析出账号 ID 并固化进 `state.collection.accountId`，之后改映射只影响新任务。
+    - 引擎分组 key 是**收藏夹账号 ID**，不是 IP：多个入口回退同一账号时共用一个循环，避免两个引擎把对方订阅的商品当脏数据互删。每组独立 `collectIdCache` / 全量索引 / 订阅表。
+    - server 单例 `web/server/tasks/collection-engine-service.ts` 按账号分组提供 `ensureCollected(productNo, accountId?)` 与 `releaseCollected(productNo, accountId?)`，内部维护各组的 `productNo→collectId` 缓存、缺失时现翻页查找；`syncCollectionEngine(accountId?)` 停旧启新，无账号 / 无订阅时停引擎。
+    - 任务生命周期：create 时校验入口已配置收藏夹账号并固化 ID，收藏由引擎对账补齐；`resolveAccount` 对 collection 通道返回**下单账号**（创建时当前激活账号的快照 ID，不下发 secret）；run 时不启自身循环，改为订阅该账号分组的引擎，下单按 `record.accountId` 现取凭证（账号被删 / 掉登录态则只通知 + 告警，不下单）；自然结束与删除只注销订阅，收藏由引擎 `onDirty` 对账清理。
     - 恢复期：`restoreAllTasks` 用 `beginCollectionRestore/endCollectionRestore` 包住，所有任务订阅就绪后才统一拉起引擎；保存设置时若有在跑订阅且账号变更，直接拒绝并提示先处理任务。
     - 限制：收藏夹通道不能选 SKU、不支持券后价 / 折扣计算、价格只支持指定目标价（collection 时强制 triggerMode=price）。一商品只能有一个收藏夹监控。
 - 第三台服务器：`ubuntu@1.13.184.137`（密码同主线），应用目录同为 `/var/www/shopping-assistant`，PM2 名 `shopping-assistant`。初始化时同步了 `ecosystem.config.cjs` 与账号，任务库为空（故意不同步任务）。Nginx 反代 80 → 3000，本机 80 / 3000 均返回 302 → /login。
