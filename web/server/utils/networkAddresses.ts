@@ -158,22 +158,26 @@ const matchIngress = (addresses: NetworkAddress[], candidate: string): IngressAd
 /**
  * 解析请求的入口公网 IP / 本机网卡
  *
- * 优先用 nginx 透传的 X-Server-Addr（TCP 实际落在哪块网卡）；
- * 直连 Node 时用 socket.localAddress；两者都没有再用 Host 里的 IP 兜底。
+ * 直连 Node 时优先用 socket.localAddress（真实入口网卡）；
+ * 反代时 socket 是 127.0.0.1，改用 nginx 透传的 X-Server-Addr；
+ * 两者都没有再用 Host 里的 IP 兜底。
  */
 export const resolveIngress = async (event: H3Event): Promise<IngressAddress> => {
   const addresses = await listNetworkAddresses()
 
-  const forwarded = normalizeRemoteAddress(String(getHeader(event, 'x-server-addr') || ''))
-  if (forwarded) {
-    const matched = matchIngress(addresses, forwarded)
-    if (matched.localAddress || matched.publicIp) return matched
-  }
-
+  // 直连 Node 时 socket.localAddress 就是真实入口网卡，优先级最高：
+  // 即使客户端伪造 X-Server-Addr 也不会被带偏（nginx 反代时这里恒为 127.0.0.1）。
   const socketAddress = normalizeRemoteAddress(event.node.req.socket?.localAddress)
   if (socketAddress) {
     const matched = matchIngress(addresses, socketAddress)
     if (matched.localAddress) return matched
+  }
+
+  // 反代场景：nginx 用 $server_addr 告诉 Node 连接实际落在哪块网卡
+  const forwarded = normalizeRemoteAddress(String(getHeader(event, 'x-server-addr') || ''))
+  if (forwarded) {
+    const matched = matchIngress(addresses, forwarded)
+    if (matched.localAddress || matched.publicIp) return matched
   }
 
   // Host 可能是域名，只有 IP 字面量才用于反查
