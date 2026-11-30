@@ -27,6 +27,13 @@ export interface RuntimeSettings {
   proxyEnabled: boolean
   /** 收藏夹监控专用账号 ID（该账号收藏夹由自动监控任务全权托管） */
   collectionAccountId: string
+  /**
+   * 按公网 IP 分配的收藏夹账号（公网 IP → 账号 ID）
+   *
+   * 多公网 IP 场景：从不同入口创建 / 运行的收藏夹任务，各用各的收藏夹账号。
+   * 某个 IP 没配时回退到上面的默认账号。
+   */
+  collectionAccounts: Record<string, string>
   /** 闸门默认 IP 间隔（毫秒），未命中任何时段时使用；默认 2000 */
   gateIpIntervalMs: number
   /** 闸门默认 UID 间隔（毫秒）；默认 2000 */
@@ -38,6 +45,7 @@ export interface RuntimeSettings {
 const KEY_PROXY_URL = 'proxyUrl'
 const KEY_PROXY_ENABLED = 'proxyEnabled'
 const KEY_COLLECTION_ACCOUNT_ID = 'collectionAccountId'
+const KEY_COLLECTION_ACCOUNTS = 'collectionAccounts'
 const KEY_GATE_IP_INTERVAL_MS = 'gateIpIntervalMs'
 const KEY_GATE_UID_INTERVAL_MS = 'gateUidIntervalMs'
 const KEY_GATE_WINDOWS = 'gateWindows'
@@ -46,6 +54,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
   proxyUrl: '',
   proxyEnabled: false,
   collectionAccountId: '',
+  collectionAccounts: {},
   gateIpIntervalMs: 2_000,
   gateUidIntervalMs: 2_000,
   gateWindows: [],
@@ -55,7 +64,7 @@ const DEFAULT_SETTINGS: RuntimeSettings = {
 export const getRuntimeSettings = (): RuntimeSettings => {
   const db = getDb()
   if (!db) {
-    return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, collectionAccounts: {} }
   }
 
   try {
@@ -80,17 +89,34 @@ export const getRuntimeSettings = (): RuntimeSettings => {
         windows = []
       }
     }
+    let collectionAccounts: Record<string, string> = {}
+    const rawAccounts = map.get(KEY_COLLECTION_ACCOUNTS)
+    if (rawAccounts) {
+      try {
+        const parsed = JSON.parse(rawAccounts)
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          for (const [ip, id] of Object.entries(parsed)) {
+            if (typeof id === 'string' && id.trim() && typeof ip === 'string' && ip.trim()) {
+              collectionAccounts[ip.trim()] = id.trim()
+            }
+          }
+        }
+      } catch {
+        collectionAccounts = {}
+      }
+    }
     return {
       proxyUrl: map.get(KEY_PROXY_URL) ?? DEFAULT_SETTINGS.proxyUrl,
       proxyEnabled: map.get(KEY_PROXY_ENABLED) === '1',
       collectionAccountId: map.get(KEY_COLLECTION_ACCOUNT_ID) ?? DEFAULT_SETTINGS.collectionAccountId,
+      collectionAccounts,
       gateIpIntervalMs: readInt(KEY_GATE_IP_INTERVAL_MS, DEFAULT_SETTINGS.gateIpIntervalMs),
       gateUidIntervalMs: readInt(KEY_GATE_UID_INTERVAL_MS, DEFAULT_SETTINGS.gateUidIntervalMs),
       gateWindows: windows,
     }
   } catch (error) {
     console.error('[Settings] 读取运行设置失败:', error)
-    return { ...DEFAULT_SETTINGS }
+    return { ...DEFAULT_SETTINGS, collectionAccounts: {} }
   }
 }
 
@@ -125,6 +151,9 @@ export const saveRuntimeSettings = (input: Partial<RuntimeSettings>): RuntimeSet
     }
     if (input.collectionAccountId !== undefined) {
       put(KEY_COLLECTION_ACCOUNT_ID, input.collectionAccountId.trim())
+    }
+    if (input.collectionAccounts !== undefined) {
+      put(KEY_COLLECTION_ACCOUNTS, JSON.stringify(input.collectionAccounts))
     }
     if (input.gateIpIntervalMs !== undefined) {
       put(KEY_GATE_IP_INTERVAL_MS, String(Math.max(0, Math.round(input.gateIpIntervalMs))))

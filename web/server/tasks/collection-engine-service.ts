@@ -2,8 +2,10 @@
  * 共享收藏夹监控引擎的 server 层单例封装
  *
  * 职责：
- * - 持有唯一的 CollectionMonitorEngine 实例；
- * - 从运行设置里解析「收藏夹监控专用账号」的带凭证 config；
+ * - 按「入口公网 IP」维护多个 CollectionMonitorEngine 实例：
+ *   多公网 IP 场景下，每个入口可以配置一个独立的收藏夹账号，
+ *   不同入口创建的任务各用各的收藏夹，互不串货；
+ * - 从运行设置里解析「该入口的收藏夹账号」的带凭证 config；
  * - **收藏夹全权托管**：任务只说「要监控哪个商品」，加收藏 / 删收藏都走这里；
  * - 有账号且有订阅时启动引擎；账号变更 / 删除时重启或停止。
  *
@@ -38,19 +40,28 @@ const PAGE_LIMIT = 50
 /** 全量索引有效期：真相在 RATE_POLICIES.collection.index.cacheTtlMs */
 const INDEX_TTL_MS = COLLECTION_INDEX_TTL_MS
 
-const engine = new CollectionMonitorEngine()
+/** 识别不到入口时使用的分组 key（老任务 / 本地开发） */
+export const DEFAULT_INGRESS_KEY = 'default'
 
-/** 当前引擎使用的账号 ID（用于检测账号变更） */
-let activeAccountId = ''
+interface CollectionGroup {
+  key: string
+  engine: CollectionMonitorEngine
+  /** 商品 → 收藏条目 ID（按账号隔离，避免 A 账号的 collectId 被 B 账号复用） */
+  collectIdCache: Map<string, string>
+  /** 收藏夹全量索引：一次翻页填充，TTL 内后续商品命中缓存 */
+  index: CollectionIndexHandle
+  /** 当前引擎使用的账号 ID（用于检测账号变更） */
+  activeAccountId: string
+}
+
+/** 入口 key → 收藏夹引擎分组 */
+const groups = new Map<string, CollectionGroup>()
 
 /**
  * 恢复期标志：服务重启时任务逐个恢复，若第一个任务注册完就拉起引擎，
  * 其余任务尚未订阅，脏数据清理会误删它们的商品。恢复完成后统一启动。
  */
 let restoring = false
-
-/** 商品 → 收藏条目 ID（引擎扫到或本次加入的都记在这里） */
-const collectIdCache = new Map<string, string>()
 
 /**
  * 按货号串行的收藏操作队列。
@@ -96,38 +107,16 @@ const enqueueAddCollection = <T>(op: () => Promise<T>): Promise<T> => {
   return next
 }
 
-/** 解析收藏夹专用账号凭证 */
-const resolveAccountConfig = (): { accountId: string; config: CollectionAccountConfig } | null => {
-  const settings = getRuntimeSettings()
-  const accountId = String(settings.collectionAccountId || '').trim()
-  if (!accountId) return null
-
-  const account = getAccount(accountId)
-  if (!account) return null
-
-  const resolved = resolveAdapterConfigForAccount(account)
-  if (!resolved.hasCredential || !resolved.config.uid) return null
-
-  return {
-    accountId,
-    config: {
-      platform: 'yishou',
-      adapterConfig: resolved.config,
-      accountKey: resolved.config.uid,
-    },
-  }
+/** 归一化入口 key：公网 IP，空值归到 default */
+const normalizeKey = (key?: string): string => {
+  const value = String(key || '').trim()
+  return value || DEFAULT_INGRESS_KEY
 }
 
-/**
- * 全量加载收藏夹索引：翻完整个收藏夹，构建 productNo -> collectId 映射。
- *
- * 关键点：翻页请求经 checkCollectionStock → adapter(directClient)，自带 collection.sync flow
- * 与账号身份（uid / localAddress），走 UID + IP 桶限频，与引擎扫描统一节奏。
- * 重启时 N 个任务的查找会被索引的 singleflight 合并成这一次全量翻页，而不是 N 串各自翻页。
- */
-const loadFullCollectionIndex = async (): Promise<Map<string, string>> => {
+/** 全量加载收藏夹索引：翻完整个收藏夹，构建 productNo -> collectId 映射 */
+const loadFullCollectionIndex = async (key: string): Promise<Map<string, string>> => {
   const map = new Map<string, string>()
-  const resolved = resolveAccountConfig()
+  const resolved = resolveAccountConfig(key)
   if (!resolved) return map
 
   const { adapterConfig } = resolved.config
@@ -147,14 +136,56 @@ const loadFullCollectionIndex = async (): Promise<Map<string, string>> => {
   return map
 }
 
-/** 收藏夹全量索引：一次翻页填充，TTL 内后续商品命中缓存 */
-const collectionIndex: CollectionIndexHandle = createCollectionIndex(
-  loadFullCollectionIndex,
-  INDEX_TTL_MS
-)
+/** 取（或创建）某个入口的引擎分组 */
+const getGroup = (key?: string): CollectionGroup => {
+  const normalized = normalizeKey(key)
+  const existing = groups.get(normalized)
+  if (existing) return existing
+
+  const group: CollectionGroup = {
+    key: normalized,
+    engine: new CollectionMonitorEngine(),
+    collectIdCache: new Map<string, string>(),
+    index: createCollectionIndex(() => loadFullCollectionIndex(normalized), INDEX_TTL_MS),
+    activeAccountId: '',
+  }
+  groups.set(normalized, group)
+  return group
+}
+
+/** 该入口实际使用的收藏夹账号 ID（专属配置优先，其次全局默认） */
+export const collectionAccountIdForIngress = (key?: string): string => {
+  const settings = getRuntimeSettings()
+  const specific = String(settings.collectionAccounts[normalizeKey(key)] || '').trim()
+  return specific || String(settings.collectionAccountId || '').trim()
+}
+
+/** 解析某个入口的收藏夹专用账号凭证 */
+const resolveAccountConfig = (
+  key?: string
+): { accountId: string; config: CollectionAccountConfig } | null => {
+  const accountId = collectionAccountIdForIngress(key)
+  if (!accountId) return null
+
+  const account = getAccount(accountId)
+  if (!account) return null
+
+  const resolved = resolveAdapterConfigForAccount(account)
+  if (!resolved.hasCredential || !resolved.config.uid) return null
+
+  return {
+    accountId,
+    config: {
+      platform: 'yishou',
+      adapterConfig: resolved.config,
+      accountKey: resolved.config.uid,
+    },
+  }
+}
 
 /** 翻页查找某商品当前是否已在收藏夹，返回 collectId（走全量索引，命中则零请求） */
-const findCollectId = async (productNo: string): Promise<string> => collectionIndex.find(productNo)
+const findCollectId = async (group: CollectionGroup, productNo: string): Promise<string> =>
+  group.index.find(productNo)
 
 /**
  * 确保商品在收藏夹里（幂等）。
@@ -162,30 +193,31 @@ const findCollectId = async (productNo: string): Promise<string> => collectionIn
  * 已在收藏夹则复用原条目，不重复添加；添加失败抛错，由任务创建流程转为创建失败。
  * 返回 collectId。
  */
-export const ensureCollected = (productNo: string): Promise<string> => {
+export const ensureCollected = (productNo: string, ingressKey?: string): Promise<string> => {
   const no = String(productNo || '').trim()
   if (!no) return Promise.reject(new Error('收藏夹通道需要商品货号（productNo）'))
+  const group = getGroup(ingressKey)
 
   // 与 releaseCollected 共用 per-货号队列：重发时先移除、后加回，顺序确定
   return enqueueCollectOp(no, async () => {
-    const resolved = resolveAccountConfig()
+    const resolved = resolveAccountConfig(group.key)
     if (!resolved) {
       throw new Error('收藏夹监控账号未配置或缺少登录态，请先在「系统配置」里指定账号')
     }
 
     // 占位：从「加入收藏夹」到「任务订阅」之间，引擎扫到它也不会当脏数据删掉
-    engine.reserve(no)
+    group.engine.reserve(no)
 
     try {
-      const cached = collectIdCache.get(no) || engine.getCollectId(no)
+      const cached = group.collectIdCache.get(no) || group.engine.getCollectId(no)
       if (cached) {
-        collectIdCache.set(no, cached)
+        group.collectIdCache.set(no, cached)
         return cached
       }
 
-      const found = await findCollectId(no)
+      const found = await findCollectId(group, no)
       if (found) {
-        collectIdCache.set(no, found)
+        group.collectIdCache.set(no, found)
         return found
       }
 
@@ -196,13 +228,13 @@ export const ensureCollected = (productNo: string): Promise<string> => {
         )
       )
       if (added.collectId) {
-        collectIdCache.set(no, added.collectId)
+        group.collectIdCache.set(no, added.collectId)
         // 增量写入全量索引：后续同批商品命中缓存，且本商品不会因 TTL 过期被误判为未收藏
-        collectionIndex.set(no, added.collectId)
+        group.index.set(no, added.collectId)
       }
       return added.collectId
     } catch (error) {
-      engine.unreserve(no)
+      group.engine.unreserve(no)
       throw error
     }
   })
@@ -215,21 +247,22 @@ export const ensureCollected = (productNo: string): Promise<string> => {
  * 与 ensureCollected 共用 per-货号队列；移除成功后同步清掉两层缓存，
  * 避免引擎残留旧 collectId 让下一次 ensureCollected 假命中。
  */
-export const releaseCollected = (productNo: string): Promise<void> => {
+export const releaseCollected = (productNo: string, ingressKey?: string): Promise<void> => {
   const no = String(productNo || '').trim()
   if (!no) return Promise.resolve()
+  const group = getGroup(ingressKey)
 
   return enqueueCollectOp(no, async () => {
-    const resolved = resolveAccountConfig()
+    const resolved = resolveAccountConfig(group.key)
     if (!resolved) {
-      console.warn(`[CollectionEngine] 收藏夹账号不可用，跳过清理 ${no}`)
+      console.warn(`[CollectionEngine] 收藏夹账号不可用，跳过清理 ${no}（入口 ${group.key}）`)
       return
     }
 
-    let collectId = collectIdCache.get(no) || engine.getCollectId(no) || ''
+    let collectId = group.collectIdCache.get(no) || group.engine.getCollectId(no) || ''
     if (!collectId) {
       try {
-        collectId = await findCollectId(no)
+        collectId = await findCollectId(group, no)
       } catch (error) {
         console.warn(
           `[CollectionEngine] 查找收藏条目失败 ${no}: ${error instanceof Error ? error.message : String(error)}`
@@ -240,9 +273,9 @@ export const releaseCollected = (productNo: string): Promise<void> => {
     // 无论是否真的发出移除请求，都先清掉缓存：旧的 collectId 已不可信，
     // 留着只会让后续 ensureCollected 误判「商品已在收藏夹」而跳过真正加回。
     // 全量索引也要清本商品，否则 TTL 期内会假命中「已收藏」。
-    collectIdCache.delete(no)
-    engine.forgetProduct(no)
-    collectionIndex.remove(no)
+    group.collectIdCache.delete(no)
+    group.engine.forgetProduct(no)
+    group.index.remove(no)
     if (!collectId || collectId === '0') return
 
     try {
@@ -258,86 +291,107 @@ export const releaseCollected = (productNo: string): Promise<void> => {
   })
 }
 
-/** 当前是否还有任务订阅（用于「改账号前拦截」） */
-export const hasCollectionSubscriptions = (): boolean => engine.size > 0
+/** 指定入口（或全部入口）是否还有任务订阅（用于「改账号前拦截」） */
+export const hasCollectionSubscriptions = (ingressKey?: string): boolean => {
+  if (ingressKey !== undefined) {
+    return (groups.get(normalizeKey(ingressKey))?.engine.size ?? 0) > 0
+  }
+  for (const group of groups.values()) {
+    if (group.engine.size > 0) return true
+  }
+  return false
+}
+
+/** 停掉一个分组并清空它的账号相关缓存 */
+const stopGroup = (group: CollectionGroup): void => {
+  if (group.engine.isRunning) group.engine.stop()
+  group.activeAccountId = ''
+  group.index.clear()
+  group.collectIdCache.clear()
+}
 
 /**
- * 同步引擎运行状态：
+ * 同步某个入口（不传则全部入口）的引擎运行状态：
  * - 恢复期不启动，等任务全部恢复完统一拉起；
- * - 有专用账号且当前有订阅 → 启动（账号变了则先停再启）；
- * - 无专用账号 / 无凭证 / 订阅数归零 → 停止。
+ * - 有该入口的账号且当前有订阅 → 启动（账号变了则先停再启）；
+ * - 无账号 / 无凭证 / 订阅数归零 → 停止。
  */
-export const syncCollectionEngine = (): void => {
+export const syncCollectionEngine = (ingressKey?: string): void => {
   if (restoring) return
 
-  const resolved = resolveAccountConfig()
+  const targets = ingressKey === undefined ? [...groups.values()] : [getGroup(ingressKey)]
 
-  if (!resolved) {
-    if (engine.isRunning) {
-      engine.stop()
-      activeAccountId = ''
-      collectionIndex.clear()
+  for (const group of targets) {
+    const resolved = resolveAccountConfig(group.key)
+
+    if (!resolved || group.engine.size === 0) {
+      if (group.engine.isRunning || group.activeAccountId) stopGroup(group)
+      continue
     }
-    return
-  }
 
-  if (engine.size === 0) {
-    if (engine.isRunning) {
-      engine.stop()
-      activeAccountId = ''
-      collectionIndex.clear()
+    // 账号变了：停掉旧循环，清掉旧账号的全量索引，用新账号重新加载
+    if (group.engine.isRunning && group.activeAccountId !== resolved.accountId) {
+      stopGroup(group)
     }
-    return
-  }
 
-  // 账号变了：停掉旧循环，清掉旧账号的全量索引，用新账号重新加载
-  if (engine.isRunning && activeAccountId !== resolved.accountId) {
-    engine.stop()
-    collectionIndex.clear()
-  }
-
-  if (!engine.isRunning) {
-    try {
-      engine.start(resolved.config, {
-        log: (message, level = 'info') => {
-          const line = `[CollectionEngine] ${message}`
-          if (level === 'error') console.error(line)
-          else if (level === 'warn') console.warn(line)
-          else console.log(line)
-        },
-        // 双向对账（收藏夹完全收敛到「订阅清单」这一期望状态）：
-        // - onDirty：扫到但无订阅 → 删除收藏（经 releaseCollected 走闸门 + per-货号队列 + 清缓存）。
-        //   任务删除/完成时只需 unsubscribe，无需再手动 releaseCollected——漏了也能自愈。
-        // - onMissing：有订阅但连续几轮没扫到 → 补收藏（经 ensureCollected，幂等 + 走串行队列）。
-        //   任务创建时不再手动 ensureCollected——失败或收藏夹被外部改动都能在下一轮补回。
-        // 引擎默认的多轮阈值 + 占位保护仍在，防止服务恢复期 / 创建窗口误判。
-        onDirty: item => {
-          void releaseCollected(item.productNo)
-        },
-        onMissing: productNo => {
-          void ensureCollected(productNo).catch(error => {
-            console.warn(
-              `[CollectionEngine] 对账补收藏失败 ${productNo}: ${error instanceof Error ? error.message : String(error)}`
-            )
-          })
-        },
-      })
-      activeAccountId = resolved.accountId
-    } catch (error) {
-      console.error('[CollectionEngine] 启动失败:', error)
+    if (!group.engine.isRunning) {
+      try {
+        group.engine.start(resolved.config, {
+          log: (message, level = 'info') => {
+            const line = `[CollectionEngine][${group.key}] ${message}`
+            if (level === 'error') console.error(line)
+            else if (level === 'warn') console.warn(line)
+            else console.log(line)
+          },
+          // 双向对账（收藏夹完全收敛到「订阅清单」这一期望状态）：
+          // - onDirty：扫到但无订阅 → 删除收藏（经 releaseCollected 走闸门 + per-货号队列 + 清缓存）。
+          //   任务删除/完成时只需 unsubscribe，无需再手动 releaseCollected——漏了也能自愈。
+          // - onMissing：有订阅但连续几轮没扫到 → 补收藏（经 ensureCollected，幂等 + 走串行队列）。
+          //   任务创建时不再手动 ensureCollected——失败或收藏夹被外部改动都能在下一轮补回。
+          // 引擎默认的多轮阈值 + 占位保护仍在，防止服务恢复期 / 创建窗口误判。
+          onDirty: item => {
+            void releaseCollected(item.productNo, group.key)
+          },
+          onMissing: productNo => {
+            void ensureCollected(productNo, group.key).catch(error => {
+              console.warn(
+                `[CollectionEngine][${group.key}] 对账补收藏失败 ${productNo}: ${error instanceof Error ? error.message : String(error)}`
+              )
+            })
+          },
+        })
+        group.activeAccountId = resolved.accountId
+      } catch (error) {
+        console.error(`[CollectionEngine][${group.key}] 启动失败:`, error)
+      }
     }
   }
 }
 
-/** 获取引擎实例（供任务订阅 / 注销） */
-export const getCollectionEngine = (): CollectionMonitorEngine => engine
+/** 获取某个入口的引擎实例（供任务订阅 / 注销） */
+export const getCollectionEngine = (ingressKey?: string): CollectionMonitorEngine =>
+  getGroup(ingressKey).engine
+
+/** 当前各分组订阅情况（诊断 / 测试用） */
+export const listCollectionGroups = (): Array<{
+  key: string
+  size: number
+  running: boolean
+  accountId: string
+}> =>
+  [...groups.values()].map(group => ({
+    key: group.key,
+    size: group.engine.size,
+    running: group.engine.isRunning,
+    accountId: group.activeAccountId,
+  }))
 
 /** 进入恢复期：抑制引擎自动启动 */
 export const beginCollectionRestore = (): void => {
   restoring = true
 }
 
-/** 恢复结束：统一拉起引擎 */
+/** 恢复结束：统一拉起所有入口的引擎 */
 export const endCollectionRestore = (): void => {
   restoring = false
   syncCollectionEngine()

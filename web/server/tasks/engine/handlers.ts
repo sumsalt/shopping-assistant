@@ -11,6 +11,7 @@ import { defineEventHandler, getQuery, readBody, type H3Event } from 'h3'
 import type { TaskCreatedPayload, TaskDetailPayload, TaskListPayload } from '@core/contract'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
+import { resolveIngress } from '../../utils/networkAddresses'
 import type { TaskService } from './service'
 import { TaskApiError } from './types'
 
@@ -40,7 +41,8 @@ export const createTaskHandler = <S>(service: TaskService<S>) =>
     if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
 
     const body = await readBody(event)
-    const record = await service.create({ body, user })
+    const ingress = await resolveIngress(event)
+    const record = await service.create({ body, user, ingress })
     const payload: TaskCreatedPayload = {
       taskId: record.id,
       task: service.project(record, { full: true }),

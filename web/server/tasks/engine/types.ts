@@ -39,6 +39,14 @@ export interface TaskRecordBase<S = unknown> {
   controller?: AbortController
 }
 
+/** 请求入口信息（由 HTTP 层解析，任务只读不信任前端） */
+export interface TaskIngress {
+  /** 用户访问用的公网 IP；识别不到为空 */
+  publicIp: string
+  /** 对应本机网卡地址 */
+  localAddress: string
+}
+
 /** 创建输入 */
 export interface TaskCreateInput {
   body: any
@@ -47,6 +55,8 @@ export interface TaskCreateInput {
   accountId: string
   /** 服务端解析出的凭证；匿名模式为空配置，收藏夹通道无凭证时为空 */
   secret?: AdapterConfig
+  /** 本次请求的入口信息（收藏夹通道按入口选择账号） */
+  ingress?: TaskIngress
 }
 
 /** 运行上下文 */

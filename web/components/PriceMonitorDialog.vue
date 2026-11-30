@@ -571,7 +571,7 @@ watch(
     // 先确保服务端配置已加载：插件是异步 load，弹窗若抢在前面打开会拿到空值误判
     await configStore.load()
     // 有配置收藏夹账号才默认收藏夹；watch(channel) 会同步把触发模式切到目标价
-    channel.value = configStore.collectionAccountId ? 'collection' : 'normal'
+    channel.value = (configStore.effectiveCollectionAccountId || configStore.collectionAccountId) ? 'collection' : 'normal'
   }
 )
 </script>

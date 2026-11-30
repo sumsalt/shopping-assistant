@@ -139,6 +139,53 @@
             <p v-if="formData.collectionAccountId" class="mt-2 text-xs text-amber-600">
               请勿在此账号的收藏夹里手动添加商品，否则会被监控循环自动清理。
             </p>
+
+            <!-- 按公网 IP 分配收藏夹账号 -->
+            <div class="mt-4 rounded-lg border border-gray-200 p-3">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-sm font-medium text-gray-700">按公网 IP 分配（可选）</span>
+                <button
+                  type="button"
+                  class="text-xs text-blue-600 hover:text-blue-700 disabled:text-gray-400"
+                  :disabled="isLoadingAddresses"
+                  @click="fetchServerAddresses(true)"
+                >
+                  {{ isLoadingAddresses ? '刷新中…' : '刷新网卡' }}
+                </button>
+              </div>
+              <p class="mt-1 text-xs text-gray-500">
+                用户从哪个公网 IP 访问，就用该 IP 绑定的收藏夹账号；未单独配置的 IP 回退上面的默认账号。
+                选择后会自动把该账号的出口网卡设成对应 IP。
+              </p>
+              <p v-if="configStore.ingress.publicIp" class="mt-1 text-xs text-blue-600">
+                当前入口：{{ configStore.ingress.publicIp }}
+              </p>
+              <div v-if="publicAddresses.length" class="mt-3 space-y-2">
+                <div
+                  v-for="addr in publicAddresses"
+                  :key="addr.address"
+                  class="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3"
+                >
+                  <span class="flex items-center gap-1.5 text-xs text-gray-600 sm:w-56 sm:shrink-0">
+                    <span class="font-mono">{{ addr.publicIp }}</span>
+                    <span
+                      v-if="addr.publicIp === configStore.ingress.publicIp"
+                      class="rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] text-blue-700"
+                    >当前</span>
+                    <span class="text-gray-400">{{ addr.name }}</span>
+                  </span>
+                  <UiSelect
+                    v-model="formData.collectionAccounts[addr.publicIp]"
+                    :options="collectionAccountOptions"
+                    size="sm"
+                    class="min-w-0 flex-1"
+                  />
+                </div>
+              </div>
+              <p v-else-if="!isLoadingAddresses" class="mt-2 text-xs text-gray-400">
+                没识别到公网 IP（本地环境或云 metadata 不可用），只使用默认账号。
+              </p>
+            </div>
           </div>
 
           <hr class="border-gray-200" />
@@ -275,6 +322,9 @@ const {
   formData,
   isSaving,
   accountList,
+  serverAddresses,
+  isLoadingAddresses,
+  fetchServerAddresses,
   selectedAccountId,
   isLoadingAccounts,
   isSwitchingAccount,
@@ -298,6 +348,9 @@ const accountOptions = computed(() => [
       (item.hasRequestProfile ? '' : ' · 无抓包信息'),
   })),
 ])
+
+/** 有公网 IP 的网卡：每个公网 IP 配一个收藏夹账号 */
+const publicAddresses = computed(() => serverAddresses.value.filter(item => Boolean(item.publicIp)))
 
 /** 收藏夹专用账号下拉：含「不指定」+ 带登录态的账号（无凭证的禁用提示） */
 const collectionAccountOptions = computed(() => [

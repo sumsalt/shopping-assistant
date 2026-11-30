@@ -21,6 +21,8 @@ import {
 export interface TaskCreateRequest {
   body: any
   user: { username: string; email: string }
+  /** 请求入口（公网 IP / 对应网卡），由 HTTP 层解析后传入 */
+  ingress?: { publicIp: string; localAddress: string }
 }
 
 /** 计算已运行秒数 */
@@ -34,7 +36,7 @@ export class TaskService<S> {
   ) {}
 
   /** 创建任务 */
-  async create({ body, user }: TaskCreateRequest): Promise<TaskRecordBase<S>> {
+  async create({ body, user, ingress }: TaskCreateRequest): Promise<TaskRecordBase<S>> {
     // 账号解析统一由各任务定义负责（4 种任务都实现了 resolveAccount）：
     // 跟随当前激活账号，有凭证就用、匿名模式则回退匿名配置。
     // 是否需要登录态由任务在自己的 create/resolveAccount 里按业务校验。
@@ -51,6 +53,7 @@ export class TaskService<S> {
       user,
       accountId,
       ...(resolved.config ? { secret: resolved.config } : {}),
+      ...(ingress ? { ingress } : {}),
     })
 
     const record: TaskRecordBase<S> = {

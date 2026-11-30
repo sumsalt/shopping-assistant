@@ -33,10 +33,17 @@ export const useConfig = () => {
     uidSeconds: number
     enabled: boolean
   }
+  interface ServerAddress {
+    name: string
+    address: string
+    publicIp: string
+  }
   interface ConfigForm {
     proxyUrl: string
     proxyEnabled: boolean
     collectionAccountId: string
+    /** 公网 IP → 收藏夹账号；空字符串表示该 IP 使用默认账号 */
+    collectionAccounts: Record<string, string>
     gateIpSeconds: number
     gateUidSeconds: number
     gateWindows: GateWindowForm[]
@@ -49,6 +56,7 @@ export const useConfig = () => {
     proxyUrl: '',
     proxyEnabled: false,
     collectionAccountId: '',
+    collectionAccounts: {},
     gateIpSeconds: 2,
     gateUidSeconds: 2,
     gateWindows: [],
@@ -59,6 +67,8 @@ export const useConfig = () => {
   const isResetting = ref(false)
 
   const accountList = ref<AccountOption[]>([])
+  const serverAddresses = ref<ServerAddress[]>([])
+  const isLoadingAddresses = ref(false)
   const selectedAccountId = ref('')
   const isLoadingAccounts = ref(false)
   const isSwitchingAccount = ref(false)
@@ -71,6 +81,7 @@ export const useConfig = () => {
       proxyUrl: configStore.proxyUrl || '',
       proxyEnabled: Boolean(configStore.proxyEnabled),
       collectionAccountId: configStore.collectionAccountId || '',
+      collectionAccounts: { ...(configStore.collectionAccounts || {}) },
       gateIpSeconds: msToSec(configStore.gateIpIntervalMs || 2000),
       gateUidSeconds: msToSec(configStore.gateUidIntervalMs || 2000),
       gateWindows: (configStore.gateWindows || []).map(w => ({
@@ -99,6 +110,29 @@ export const useConfig = () => {
       toast.error(error instanceof Error ? error.message : '加载账号列表失败')
     } finally {
       isLoadingAccounts.value = false
+    }
+  }
+
+  /** 拉取本机网卡（用于展示每个公网 IP 的收藏夹账号配置） */
+  const fetchServerAddresses = async (refresh = false): Promise<void> => {
+    isLoadingAddresses.value = true
+    try {
+      const response = await $fetch<ApiResponse<{ addresses: ServerAddress[] }>>(
+        `/api/network/addresses${refresh ? '?refresh=1' : ''}`
+      )
+      if (response.success && response.data) {
+        serverAddresses.value = response.data.addresses
+        // 新出现的公网 IP 补空值，已有选择保留
+        const next = { ...formData.value.collectionAccounts }
+        for (const item of response.data.addresses) {
+          if (item.publicIp && next[item.publicIp] === undefined) next[item.publicIp] = ''
+        }
+        formData.value.collectionAccounts = next
+      }
+    } catch {
+      // 静默：网卡列表拿不到时只影响分 IP 配置的展示
+    } finally {
+      isLoadingAddresses.value = false
     }
   }
 
@@ -161,6 +195,7 @@ export const useConfig = () => {
         proxyUrl: formData.value.proxyUrl.trim(),
         proxyEnabled: Boolean(formData.value.proxyEnabled),
         collectionAccountId: formData.value.collectionAccountId.trim(),
+        collectionAccounts: formData.value.collectionAccounts,
         gateIpIntervalMs: secToMs(formData.value.gateIpSeconds),
         gateUidIntervalMs: secToMs(formData.value.gateUidSeconds),
         gateWindows,
@@ -184,6 +219,7 @@ export const useConfig = () => {
         proxyUrl: '',
         proxyEnabled: false,
         collectionAccountId: '',
+        collectionAccounts: {},
         gateIpIntervalMs: 2000,
         gateUidIntervalMs: 2000,
         gateWindows: [],
@@ -219,6 +255,7 @@ export const useConfig = () => {
       await configStore.load()
       initFormData()
       fetchAccounts()
+      fetchServerAddresses()
     })
   }
 
@@ -228,6 +265,9 @@ export const useConfig = () => {
     isSaving,
     isResetting,
     accountList,
+    serverAddresses,
+    isLoadingAddresses,
+    fetchServerAddresses,
     selectedAccountId,
     isLoadingAccounts,
     isSwitchingAccount,

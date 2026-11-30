@@ -9,8 +9,9 @@
 import { readBody } from 'h3'
 import { createSuccessResponse, createErrorResponse } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
-import { getAccount, setActiveAccount } from '../../utils/accountStore'
+import { getAccount, setActiveAccount, setAccountLocalAddress } from '../../utils/accountStore'
 import { toAccountView } from '../../utils/accountMask'
+import { resolveIngress } from '../../utils/networkAddresses'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -41,7 +42,21 @@ export default defineEventHandler(async (event) => {
       return createErrorResponse('UNKNOWN_ERROR', '设置当前账号失败')
     }
 
-    return createSuccessResponse({ account: account ? toAccountView(account) : null })
+    // 入口绑定：从哪个公网 IP 进来，就把该账号的出口网卡设成同一个 IP，
+    // 之后这个账号的请求会从用户当前访问用的公网 IP 出去。
+    // 识别不到入口（本地开发 / 端口映射未透传）时保持账号原有出口不变。
+    const ingress = await resolveIngress(event)
+    let view = account
+    if (account && ingress.localAddress && account.localAddress !== ingress.localAddress) {
+      if (setAccountLocalAddress(account.id, ingress.localAddress)) {
+        view = getAccount(account.id) ?? account
+      }
+    }
+
+    return createSuccessResponse({
+      account: view ? toAccountView(view) : null,
+      ingress,
+    })
   } catch (error) {
     console.error('[Accounts] 设置当前账号失败:', error)
     return createErrorResponse('UNKNOWN_ERROR', '设置当前账号失败')

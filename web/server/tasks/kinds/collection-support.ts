@@ -12,8 +12,11 @@ import { getAccount } from '../../utils/accountStore'
 import { resolveAdapterConfigForAccount } from '../../utils/adapterConfig'
 import { ErrorCode } from '../../utils/response'
 import { TaskApiError } from '../engine/types'
-import { getCollectionEngine } from '../collection-engine-service'
-import { syncCollectionEngine } from '../collection-engine-service'
+import {
+  collectionAccountIdForIngress,
+  getCollectionEngine,
+  syncCollectionEngine,
+} from '../collection-engine-service'
 
 /** 下单账号解析结果 */
 export interface OrderAccountResolved {
@@ -71,14 +74,32 @@ export const assertOrderAddress = async (adapterConfig: AdapterConfig): Promise<
 export const subscribeCollection = (
   productNo: string,
   subscriberId: string,
-  handler: (item: import('@core').CollectionStockResult) => void | Promise<void>
+  handler: (item: import('@core').CollectionStockResult) => void | Promise<void>,
+  ingressKey?: string
 ): void => {
-  getCollectionEngine().subscribe(productNo, subscriberId, handler)
-  syncCollectionEngine()
+  getCollectionEngine(ingressKey).subscribe(productNo, subscriberId, handler)
+  syncCollectionEngine(ingressKey)
 }
 
 /** 注销某个任务对该货号的订阅并同步引擎（无订阅时自动停） */
-export const unsubscribeCollection = (productNo: string, subscriberId: string): void => {
-  getCollectionEngine().unsubscribe(productNo, subscriberId)
-  syncCollectionEngine()
+export const unsubscribeCollection = (
+  productNo: string,
+  subscriberId: string,
+  ingressKey?: string
+): void => {
+  getCollectionEngine(ingressKey).unsubscribe(productNo, subscriberId)
+  syncCollectionEngine(ingressKey)
+}
+
+/**
+ * 创建收藏夹任务前校验该入口已配置收藏夹账号。
+ * 没有专属配置时回退全局默认账号；两者都没有则明确拒绝，避免任务建出来却永远不扫描。
+ */
+export const assertCollectionAccountForIngress = (ingressKey?: string): void => {
+  if (!collectionAccountIdForIngress(ingressKey)) {
+    throw new TaskApiError(
+      ErrorCode.INVALID_PARAMS,
+      '当前入口还没有配置收藏夹监控账号，请先在「系统配置」里为这个公网 IP 指定账号'
+    )
+  }
 }

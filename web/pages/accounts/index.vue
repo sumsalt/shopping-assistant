@@ -141,9 +141,9 @@
             <span
               v-if="item.localAddress"
               class="inline-flex items-center rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-medium text-purple-700 shrink-0"
-              title="该账号请求绑定的出口网卡 IP"
+              :title="`该账号请求绑定的出口网卡：${item.localAddress}`"
             >
-              出口 {{ item.localAddress }}
+              出口 {{ publicIpOf(item.localAddress) || item.localAddress }}
             </span>
           </div>
           <p v-if="item.title" class="mt-0.5 text-xs text-gray-400 font-mono">{{ item.phone }}</p>
@@ -679,6 +679,10 @@ const hasAnyTag = (item: AccountItem): boolean =>
 
 /** 兼容旧版 UiSwitch 回传的 '1' / '0'（现在统一回传布尔） */
 const toBoolean = (value: boolean | '1' | '0'): boolean => value === true || value === '1'
+
+/** 内网网卡地址 → 对应公网 IP（展示用；查不到则回退内网地址） */
+const publicIpOf = (localAddress: string): string =>
+  networkAddresses.value.find(nic => nic.address === localAddress)?.publicIp || ''
 
 /** 出口 IP 下拉选项：默认路由 + 服务器各网卡 */
 const localAddressOptions = computed(() => {

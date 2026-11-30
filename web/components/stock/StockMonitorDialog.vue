@@ -423,7 +423,7 @@ watch(
     resetAutoOrder()
     // 先确保服务端配置已加载：插件是异步 load，弹窗若抢在前面打开会拿到空值误判
     await configStore.load()
-    channel.value = configStore.collectionAccountId ? 'collection' : 'normal'
+    channel.value = (configStore.effectiveCollectionAccountId || configStore.collectionAccountId) ? 'collection' : 'normal'
   }
 )
 

@@ -53,6 +53,9 @@ export const useConfigStore = defineStore('config', () => {
   const proxyUrl = ref('')
   const proxyEnabled = ref(false)
   const collectionAccountId = ref('')
+  const collectionAccounts = ref<Record<string, string>>({})
+  const ingress = ref<{ publicIp: string; localAddress: string }>({ publicIp: '', localAddress: '' })
+  const effectiveCollectionAccountId = ref('')
   const gateIpIntervalMs = ref(2000)
   const gateUidIntervalMs = ref(2000)
   const gateWindows = ref<GateWindowSetting[]>([])
@@ -70,6 +73,10 @@ export const useConfigStore = defineStore('config', () => {
         proxyUrl.value = response.data.proxyUrl || ''
         proxyEnabled.value = Boolean(response.data.proxyEnabled)
         collectionAccountId.value = response.data.collectionAccountId || ''
+        collectionAccounts.value = response.data.collectionAccounts || {}
+        ingress.value = response.data.ingress || { publicIp: '', localAddress: '' }
+        effectiveCollectionAccountId.value =
+          response.data.effectiveCollectionAccountId || response.data.collectionAccountId || ''
         gateIpIntervalMs.value = response.data.gateIpIntervalMs ?? 2000
         gateUidIntervalMs.value = response.data.gateUidIntervalMs ?? 2000
         gateWindows.value = Array.isArray(response.data.gateWindows) ? response.data.gateWindows : []
@@ -213,6 +220,9 @@ export const useConfigStore = defineStore('config', () => {
     proxyUrl.value = ''
     proxyEnabled.value = false
     collectionAccountId.value = ''
+    collectionAccounts.value = {}
+    ingress.value = { publicIp: '', localAddress: '' }
+    effectiveCollectionAccountId.value = ''
     gateIpIntervalMs.value = 2000
     gateUidIntervalMs.value = 2000
     gateWindows.value = []
@@ -225,6 +235,7 @@ export const useConfigStore = defineStore('config', () => {
     proxyUrl: string
     proxyEnabled: boolean
     collectionAccountId: string
+    collectionAccounts?: Record<string, string>
     gateIpIntervalMs: number
     gateUidIntervalMs: number
     gateWindows: GateWindowSetting[]
@@ -240,6 +251,10 @@ export const useConfigStore = defineStore('config', () => {
       proxyUrl.value = response.data.proxyUrl || ''
       proxyEnabled.value = Boolean(response.data.proxyEnabled)
       collectionAccountId.value = response.data.collectionAccountId || ''
+      collectionAccounts.value = response.data.collectionAccounts || {}
+      ingress.value = response.data.ingress || { publicIp: '', localAddress: '' }
+      effectiveCollectionAccountId.value =
+        response.data.effectiveCollectionAccountId || response.data.collectionAccountId || ''
       gateIpIntervalMs.value = response.data.gateIpIntervalMs ?? 2000
       gateUidIntervalMs.value = response.data.gateUidIntervalMs ?? 2000
       gateWindows.value = Array.isArray(response.data.gateWindows) ? response.data.gateWindows : []
@@ -257,6 +272,9 @@ export const useConfigStore = defineStore('config', () => {
     proxyUrl,
     proxyEnabled,
     collectionAccountId,
+    collectionAccounts,
+    ingress,
+    effectiveCollectionAccountId,
     gateIpIntervalMs,
     gateUidIntervalMs,
     gateWindows,

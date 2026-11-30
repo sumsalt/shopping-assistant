@@ -28,6 +28,12 @@ export interface CollectionCustody {
   productNo: string
   /** 收藏条目 ID（创建时记录，便于排查） */
   collectId: string
+  /**
+   * 创建任务时的入口公网 IP（收藏夹引擎按它选择账号）
+   *
+   * 老任务没有该字段，运行时按 default（全局默认收藏夹账号）处理。
+   */
+  entryIp?: string
 }
 
 /** 到货任务的落盘状态 */

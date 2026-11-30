@@ -1,0 +1,195 @@
+/**
+ * 本机网卡与公网 IP 映射
+ *
+ * 多公网 IP 场景下，服务器每块网卡对应一个 EIP：
+ * - 出网：账号可绑定某块网卡的私网 IP（localAddress），请求就从对应公网 IP 出去；
+ * - 入网：请求到达时，TCP 实际落在哪块网卡，就能反查出用户是从哪个公网 IP 访问的。
+ *
+ * 公网 IP 通过腾讯云 metadata 按 MAC 查询（仅云环境有效），失败时留空。
+ * 结果做进程内缓存，避免每个请求都打 metadata。
+ */
+
+import { networkInterfaces } from 'node:os'
+import { isIP } from 'node:net'
+import { getHeader, type H3Event } from 'h3'
+
+/** 腾讯云 metadata：网卡 MAC → 公网 IP 的查询前缀 */
+const METADATA_MAC_BASE = 'http://metadata.tencentyun.com/latest/meta-data/network/interfaces/macs'
+/** metadata 探测超时，避免非云环境卡住请求 */
+const METADATA_TIMEOUT_MS = 800
+/** 网卡列表缓存：网卡 / EIP 变更不频繁，1 分钟足够 */
+const CACHE_TTL_MS = 60_000
+/** metadata 失败后的短缓存，避免每个请求重试拖慢响应 */
+const FAILURE_TTL_MS = 10_000
+
+export interface NetworkAddress {
+  /** 网卡名，例如 eth0 */
+  name: string
+  /** 本机内网 IP，用于 localAddress */
+  address: string
+  /** 子网掩码 */
+  netmask: string
+  /** MAC 地址 */
+  mac: string
+  /** 对应的公网 IP（查不到时为空字符串） */
+  publicIp: string
+}
+
+/** 请求入口信息 */
+export interface IngressAddress {
+  /** 用户访问服务器用的公网 IP；无法识别时为空 */
+  publicIp: string
+  /** 该公网 IP 对应的本机网卡地址；无法识别时为空 */
+  localAddress: string
+}
+
+/** 归一化 MAC：os 返回 xx:xx:...，metadata 可能带斜杠、大小写不同 */
+const normalizeMac = (mac: string): string => mac.replace(/\/+$/, '').toLowerCase().trim()
+
+/** 从腾讯云 metadata 读取「MAC → 公网 IP」映射 */
+const fetchPublicIpByMac = async (): Promise<Map<string, string>> => {
+  const result = new Map<string, string>()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), METADATA_TIMEOUT_MS)
+  try {
+    const listRes = await fetch(`${METADATA_MAC_BASE}/`, { signal: controller.signal })
+    if (!listRes.ok) return result
+    const macLines = (await listRes.text()).split('\n').map(s => s.trim()).filter(Boolean)
+
+    for (const rawMac of macLines) {
+      const mac = normalizeMac(rawMac)
+      try {
+        const res = await fetch(`${METADATA_MAC_BASE}/${mac}/public-ipv4s`, {
+          signal: controller.signal,
+        })
+        if (!res.ok) continue
+        const publicIp = (await res.text()).trim()
+        if (publicIp) result.set(mac, publicIp)
+      } catch {
+        // 单块网卡查询失败，忽略
+      }
+    }
+  } catch {
+    // 非云环境 / metadata 不可达：静默降级
+  } finally {
+    clearTimeout(timer)
+  }
+  return result
+}
+
+let cache: { at: number; addresses: NetworkAddress[]; degraded: boolean } | null = null
+let inflight: Promise<NetworkAddress[]> | null = null
+
+const buildAddresses = async (): Promise<{ list: NetworkAddress[]; degraded: boolean }> => {
+  const publicIpByMac = await fetchPublicIpByMac()
+  const addresses: NetworkAddress[] = []
+  for (const [name, infos] of Object.entries(networkInterfaces())) {
+    for (const info of infos ?? []) {
+      // 只要 IPv4、非回环（lo）、已分配地址的网卡
+      if (info.family !== 'IPv4' || info.internal) continue
+      const mac = normalizeMac(info.mac || '')
+      addresses.push({
+        name,
+        address: info.address,
+        netmask: info.netmask,
+        mac: info.mac || '',
+        publicIp: mac ? (publicIpByMac.get(mac) ?? '') : '',
+      })
+    }
+  }
+  // 内网 IP 稳定排序，前端展示顺序固定
+  addresses.sort((a, b) => a.address.localeCompare(b.address))
+  return { list: addresses, degraded: publicIpByMac.size === 0 }
+}
+
+/**
+ * 列出本机网卡（含公网 IP 映射）
+ *
+ * @param force 忽略缓存强制刷新（设置页手动刷新时使用）
+ */
+export const listNetworkAddresses = async (force = false): Promise<NetworkAddress[]> => {
+  const now = Date.now()
+  if (!force && cache && now - cache.at < (cache.degraded ? FAILURE_TTL_MS : CACHE_TTL_MS)) {
+    return cache.addresses
+  }
+  if (inflight) return inflight
+
+  inflight = buildAddresses()
+    .then(({ list, degraded }) => {
+      cache = { at: Date.now(), addresses: list, degraded }
+      return list
+    })
+    .finally(() => {
+      inflight = null
+    })
+  return inflight
+}
+
+/** 去掉 IPv6 前缀 / 方括号 / 端口，只留 IPv4 字面量 */
+export const normalizeRemoteAddress = (raw?: string | null): string => {
+  if (!raw) return ''
+  let value = raw.trim()
+  const bracket = value.match(/^\[([^\]]+)\]/)
+  if (bracket) value = bracket[1]
+  value = value.replace(/^::ffff:/i, '')
+  const withPort = value.match(/^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/)
+  if (withPort) value = withPort[1]
+  return isIP(value) === 4 ? value : ''
+}
+
+/** 公网 IP → 入口 key；识别不到时统一归到 default */
+export const ingressKeyOf = (publicIp: string): string => publicIp.trim() || 'default'
+
+/** 按本机地址或公网地址反查入口 */
+const matchIngress = (addresses: NetworkAddress[], candidate: string): IngressAddress => {
+  if (!candidate) return { publicIp: '', localAddress: '' }
+
+  const byLocal = addresses.find(item => item.address === candidate)
+  if (byLocal) return { publicIp: byLocal.publicIp, localAddress: byLocal.address }
+
+  const byPublic = addresses.find(item => item.publicIp && item.publicIp === candidate)
+  if (byPublic) return { publicIp: byPublic.publicIp, localAddress: byPublic.address }
+
+  // 既不是本机网卡也不是已知公网 IP：可能是单网卡 + 端口映射的云主机，按公网 IP 记录，
+  // 但没有可绑定的本机地址（出网本来就只有一条路）
+  return { publicIp: candidate, localAddress: '' }
+}
+
+/**
+ * 解析请求的入口公网 IP / 本机网卡
+ *
+ * 优先用 nginx 透传的 X-Server-Addr（TCP 实际落在哪块网卡）；
+ * 直连 Node 时用 socket.localAddress；两者都没有再用 Host 里的 IP 兜底。
+ */
+export const resolveIngress = async (event: H3Event): Promise<IngressAddress> => {
+  const addresses = await listNetworkAddresses()
+
+  const forwarded = normalizeRemoteAddress(String(getHeader(event, 'x-server-addr') || ''))
+  if (forwarded) {
+    const matched = matchIngress(addresses, forwarded)
+    if (matched.localAddress || matched.publicIp) return matched
+  }
+
+  const socketAddress = normalizeRemoteAddress(event.node.req.socket?.localAddress)
+  if (socketAddress) {
+    const matched = matchIngress(addresses, socketAddress)
+    if (matched.localAddress) return matched
+  }
+
+  // Host 可能是域名，只有 IP 字面量才用于反查
+  const host = normalizeRemoteAddress(String(getHeader(event, 'host') || ''))
+  if (host) {
+    const matched = matchIngress(addresses, host)
+    if (matched.publicIp) return matched
+  }
+
+  return { publicIp: '', localAddress: '' }
+}
+
+/** 按公网 IP 找本机网卡地址（设置收藏夹账号出口时使用） */
+export const localAddressForPublicIp = async (publicIp: string): Promise<string> => {
+  const target = publicIp.trim()
+  if (!target) return ''
+  const addresses = await listNetworkAddresses()
+  return addresses.find(item => item.publicIp === target)?.address ?? ''
+}

@@ -4,12 +4,18 @@
  */
 
 import { readBody } from 'h3'
+import { isIP } from 'node:net'
 import { createSuccessResponse, createErrorResponse } from '../utils/response'
 import { getCurrentUser } from '../utils/session'
 import { getRuntimeSettings, saveRuntimeSettings, type GateWindowSetting } from '../utils/settingsStore'
-import { getAccount } from '../utils/accountStore'
+import { getAccount, setAccountLocalAddress } from '../utils/accountStore'
 import { hasProfileCredential, configureRequestGate } from '@core'
-import { hasCollectionSubscriptions, syncCollectionEngine } from '../tasks/collection-engine-service'
+import {
+  collectionAccountIdForIngress,
+  hasCollectionSubscriptions,
+  syncCollectionEngine,
+} from '../tasks/collection-engine-service'
+import { localAddressForPublicIp, resolveIngress } from '../utils/networkAddresses'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -27,6 +33,7 @@ export default defineEventHandler(async (event) => {
       proxyUrl?: string
       proxyEnabled?: boolean
       collectionAccountId?: string
+      collectionAccounts?: Record<string, string>
       gateIpIntervalMs?: number
       gateUidIntervalMs?: number
       gateWindows?: GateWindowSetting[]
@@ -66,6 +73,55 @@ export default defineEventHandler(async (event) => {
         }
       }
       input.collectionAccountId = accountId
+    }
+    if (body.collectionAccounts !== undefined) {
+      const raw = body.collectionAccounts
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return createErrorResponse('INVALID_PARAMS', '收藏夹分 IP 账号格式错误')
+      }
+      const entries = Object.entries(raw as Record<string, unknown>)
+      if (entries.length > 20) {
+        return createErrorResponse('INVALID_PARAMS', '收藏夹分 IP 账号数量过多')
+      }
+      // 以现有配置为底：未提交的 IP 保留，提交空值表示删除
+      const next: Record<string, string> = { ...getRuntimeSettings().collectionAccounts }
+      for (const [rawIp, rawId] of entries) {
+        const ip = String(rawIp || '').trim()
+        if (!ip || isIP(ip) === 0) {
+          return createErrorResponse('INVALID_PARAMS', `收藏夹账号的公网 IP 格式错误（${ip}）`)
+        }
+        const accountId = String(rawId ?? '').trim()
+        // 空值表示删除该 IP 的专属配置，回退全局默认
+        if (!accountId) {
+          delete next[ip]
+          continue
+        }
+
+        const account = getAccount(accountId)
+        if (!account) {
+          return createErrorResponse('INVALID_PARAMS', `收藏夹账号不存在（${accountId}）`)
+        }
+        if (!hasProfileCredential(account.requestProfile)) {
+          return createErrorResponse('INVALID_PARAMS', '收藏夹账号缺少登录态（uid/token），请先在账号管理抓包登录')
+        }
+
+        // 该入口已有任务在跑时，换账号会让它们失去监控对象
+        const effectiveNow = collectionAccountIdForIngress(ip)
+        if (accountId !== effectiveNow && hasCollectionSubscriptions(ip)) {
+          return createErrorResponse(
+            'INVALID_PARAMS',
+            `公网 IP ${ip} 还有收藏夹监控任务在运行，切换账号会让这些任务失去监控对象，请先删除或等任务结束后再修改`
+          )
+        }
+
+        // 账号的出口网卡跟随这个入口 IP，收藏夹请求才会从对应公网 IP 出去
+        const localAddress = await localAddressForPublicIp(ip)
+        if (localAddress) {
+          setAccountLocalAddress(accountId, localAddress)
+        }
+        next[ip] = accountId
+      }
+      input.collectionAccounts = next
     }
     if (body.gateIpIntervalMs !== undefined) {
       if (typeof body.gateIpIntervalMs !== 'number' || !Number.isFinite(body.gateIpIntervalMs) || body.gateIpIntervalMs < 0 || body.gateIpIntervalMs > 3_600_000) {
@@ -115,8 +171,18 @@ export default defineEventHandler(async (event) => {
       })
     }
     // 收藏夹账号变更：立即同步共享引擎（停旧 / 启新）
-    if (input.collectionAccountId !== undefined) syncCollectionEngine()
-    return createSuccessResponse(saved)
+    // 收藏夹账号变更：立即同步所有入口的共享引擎（停旧 / 启新）
+    if (input.collectionAccountId !== undefined || input.collectionAccounts !== undefined) {
+      syncCollectionEngine()
+    }
+
+    // 与 GET 返回同形：保存后前端直接用返回值刷新 store（含当前入口与生效账号）
+    const ingress = await resolveIngress(event)
+    return createSuccessResponse({
+      ...saved,
+      ingress,
+      effectiveCollectionAccountId: collectionAccountIdForIngress(ingress.publicIp),
+    })
   } catch (error) {
     console.error('[Settings] 保存运行设置失败:', error)
     return createErrorResponse('UNKNOWN_ERROR', '保存失败')

@@ -415,6 +415,29 @@ export const setActiveAccount = (userId: string, id: string | null): AccountReco
 }
 
 /**
+ * 只更新账号的出口网卡地址
+ *
+ * 用于「从某个公网 IP 入口设置当前账号」：该账号之后的请求从同一公网 IP 出去，
+ * 不触碰其他字段，也不要求前端回传手机号等资料。
+ */
+export const setAccountLocalAddress = (id: string, localAddress: string): boolean => {
+  const db = getDb()
+  if (!db) {
+    return false
+  }
+
+  try {
+    const result = db
+      .prepare('UPDATE accounts SET local_address = ?, updated_at = ? WHERE id = ?')
+      .run(localAddress, Date.now(), id) as { changes?: number }
+    return typeof result?.changes !== 'number' || result.changes > 0
+  } catch (error) {
+    console.error(`[AccountStore] 更新账号 ${id} 出口地址失败:`, error)
+    return false
+  }
+}
+
+/**
  * 删除账号
  */
 export const deleteAccount = (id: string): boolean => {
