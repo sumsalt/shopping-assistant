@@ -105,15 +105,8 @@ export default defineEventHandler(async (event) => {
           return createErrorResponse('INVALID_PARAMS', '收藏夹账号缺少登录态（uid/token），请先在账号管理抓包登录')
         }
 
-        // 该入口已有任务在跑时，换账号会让它们失去监控对象
-        const effectiveNow = collectionAccountIdForIngress(ip)
-        if (accountId !== effectiveNow && hasCollectionSubscriptions(ip)) {
-          return createErrorResponse(
-            'INVALID_PARAMS',
-            `公网 IP ${ip} 还有收藏夹监控任务在运行，切换账号会让这些任务失去监控对象，请先删除或等任务结束后再修改`
-          )
-        }
-
+        // 已创建的任务在创建时固化了收藏夹账号，改这里的映射只影响之后新建的任务，
+        // 不会让运行中的任务失去监控对象，因此无需拦截。
         // 账号的出口网卡跟随这个入口 IP，收藏夹请求才会从对应公网 IP 出去
         const localAddress = await localAddressForPublicIp(ip)
         if (localAddress) {

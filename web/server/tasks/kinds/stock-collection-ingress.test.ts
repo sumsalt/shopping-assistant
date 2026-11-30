@@ -41,15 +41,19 @@ describe('收藏夹任务绑定入口 IP', () => {
     state.accounts = {}
   })
 
-  it('创建时记录入口公网 IP，运行期按它选收藏夹账号', async () => {
+  it('创建时记录入口公网 IP，并固化该入口的收藏夹账号', async () => {
     const { state: taskState } = await create('1.13.23.184')
     expect(taskState.collection?.entryIp).toBe('1.13.23.184')
+    expect(taskState.collection?.accountId).toBe('acc_default')
   })
 
-  it('入口没有专属账号时回退默认账号，允许创建', async () => {
+  it('有专属账号的入口用自己的账号，其他入口回退默认账号', async () => {
     state.accounts = { '119.45.202.128': 'acc_b' }
-    const { state: taskState } = await create('1.13.23.184')
-    expect(taskState.collection?.entryIp).toBe('1.13.23.184')
+    const viaPrimary = await create('1.13.23.184')
+    expect(viaPrimary.state.collection?.accountId).toBe('acc_default')
+
+    const viaSecond = await create('119.45.202.128')
+    expect(viaSecond.state.collection?.accountId).toBe('acc_b')
   })
 
   it('默认账号和专属账号都没配时拒绝创建，避免建出永不扫描的任务', async () => {

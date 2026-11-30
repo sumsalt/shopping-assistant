@@ -340,14 +340,16 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
       if (autoOrder?.enabled) {
         await assertOrderAddress(baselineConfig)
       }
-      // 当前入口必须已配置收藏夹账号（专属优先，其次全局默认），否则任务建了也不会被扫描
-      assertCollectionAccountForIngress(ingress?.publicIp)
+      // 当前入口必须已配置收藏夹账号（专属优先，其次全局默认），否则任务建了也不会被扫描。
+      // 账号 ID 固化进任务：之后系统配置改动不影响这条任务用哪个收藏夹。
+      const collectionAccountId = assertCollectionAccountForIngress(ingress?.publicIp)
 
       // 收藏夹完全交给引擎对账托管：任务创建只登记 productNo，不再加收藏。
       // 引擎发现「有订阅但收藏夹里没有」会在下一轮自动补上，失败也能持续自愈。
       custody = {
         productNo: String(productNo),
         collectId: '',
+        accountId: collectionAccountId,
         ...(ingress?.publicIp ? { entryIp: ingress.publicIp } : {}),
       }
     }
@@ -634,7 +636,7 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
 
     // 只注销本任务的订阅：收藏由引擎对账清理（扫到且无订阅 → onDirty → releaseCollected）。
     // 同货号若有其他任务订阅，不受影响；任务不再直接删收藏，漏删也能在下一轮自愈。
-    unsubscribeCollection(productNo, record.id, state.collection?.entryIp)
+    unsubscribeCollection(productNo, record.id, state.collection?.accountId)
   },
 }
 
@@ -742,8 +744,8 @@ const runCollectionPriceMonitor = (
 ) => {
   const controller = new AbortController()
   const productNo = state.collection?.productNo || state.product.productNo || ''
-  // 收藏夹账号按「创建任务时的入口公网 IP」分组；老任务没有该字段，走全局默认账号
-  const ingressKey = state.collection?.entryIp
+  // 收藏夹账号在创建时固化；老任务没有该字段，走全局默认账号
+  const collectionAccountId = state.collection?.accountId
   let settled = false
 
   const promise = new Promise<void>((resolve, reject) => {
@@ -752,7 +754,7 @@ const runCollectionPriceMonitor = (
       settled = true
       clearTimeout(durationTimer)
       // 自然结束 / 删除都走这里：只注销本任务订阅，收藏交给引擎对账清理，任务不直接操作收藏夹
-      unsubscribeCollection(productNo, record.id, ingressKey)
+      unsubscribeCollection(productNo, record.id, collectionAccountId)
       resolve()
     }
     // 不可重试的下单失败：同样注销本任务订阅，但以 reject 结束，
@@ -761,7 +763,7 @@ const runCollectionPriceMonitor = (
       if (settled) return
       settled = true
       clearTimeout(durationTimer)
-      unsubscribeCollection(productNo, record.id, ingressKey)
+      unsubscribeCollection(productNo, record.id, collectionAccountId)
       reject(new Error(message))
     }
 
@@ -966,7 +968,7 @@ const runCollectionPriceMonitor = (
     // 直接订阅即可：收藏完全交给引擎对账托管——有订阅但收藏夹里没有的商品会在下一轮
     // 由 onMissing 自动补收藏，无需任务在订阅前后 ensure/release。订阅已建立，
     // 若启动期间任务已被删除（abort），abort 监听会走 finish 注销订阅。
-    subscribeCollection(productNo, record.id, handler, ingressKey)
+    subscribeCollection(productNo, record.id, handler, collectionAccountId)
 
     controller.signal.addEventListener('abort', () => finish())
 

@@ -14,6 +14,7 @@ import type { ApiResponse, ActiveAccountSummary, RuntimeSettings, GateWindowSett
 const LEGACY_KEY = 'shopping-assistant-config'
 
 interface ActiveAccountPayload {
+  ingress?: { publicIp: string; localAddress: string }
   account: {
     id: string
     phone: string
@@ -207,6 +208,9 @@ export const useConfigStore = defineStore('config', () => {
         return false
       }
       activeAccount.value = toSummary(response.data?.account ?? null)
+      if (response.data?.ingress) {
+        ingress.value = response.data.ingress
+      }
       return true
     } catch {
       return false

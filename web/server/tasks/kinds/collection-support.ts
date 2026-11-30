@@ -75,31 +75,33 @@ export const subscribeCollection = (
   productNo: string,
   subscriberId: string,
   handler: (item: import('@core').CollectionStockResult) => void | Promise<void>,
-  ingressKey?: string
+  accountId?: string
 ): void => {
-  getCollectionEngine(ingressKey).subscribe(productNo, subscriberId, handler)
-  syncCollectionEngine(ingressKey)
+  getCollectionEngine(accountId).subscribe(productNo, subscriberId, handler)
+  syncCollectionEngine(accountId)
 }
 
 /** 注销某个任务对该货号的订阅并同步引擎（无订阅时自动停） */
 export const unsubscribeCollection = (
   productNo: string,
   subscriberId: string,
-  ingressKey?: string
+  accountId?: string
 ): void => {
-  getCollectionEngine(ingressKey).unsubscribe(productNo, subscriberId)
-  syncCollectionEngine(ingressKey)
+  getCollectionEngine(accountId).unsubscribe(productNo, subscriberId)
+  syncCollectionEngine(accountId)
 }
 
 /**
- * 创建收藏夹任务前校验该入口已配置收藏夹账号。
+ * 创建收藏夹任务前校验该入口已配置收藏夹账号，并返回该账号 ID。
  * 没有专属配置时回退全局默认账号；两者都没有则明确拒绝，避免任务建出来却永远不扫描。
  */
-export const assertCollectionAccountForIngress = (ingressKey?: string): void => {
-  if (!collectionAccountIdForIngress(ingressKey)) {
+export const assertCollectionAccountForIngress = (ingressKey?: string): string => {
+  const accountId = collectionAccountIdForIngress(ingressKey)
+  if (!accountId) {
     throw new TaskApiError(
       ErrorCode.INVALID_PARAMS,
       '当前入口还没有配置收藏夹监控账号，请先在「系统配置」里为这个公网 IP 指定账号'
     )
   }
+  return accountId
 }

@@ -162,7 +162,11 @@ export const useConfig = () => {
       } else if (current && !current.hasCredential) {
         toast.warning('该账号的抓包缺少 uid/token，只能用于库存查询与 Tab 监控')
       } else {
-        toast.success(`已切换为「${current ? accountDisplayName(current) : id}」`)
+        const egress = configStore.ingress?.publicIp
+        toast.success(
+          `已切换为「${current ? accountDisplayName(current) : id}」` +
+            (egress ? `，出口 IP 已绑定为 ${egress}` : '')
+        )
       }
     } finally {
       isSwitchingAccount.value = false

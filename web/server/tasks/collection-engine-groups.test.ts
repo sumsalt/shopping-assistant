@@ -28,7 +28,6 @@ const {
   collectionAccountIdForIngress,
   getCollectionEngine,
   hasCollectionSubscriptions,
-  DEFAULT_INGRESS_KEY,
 } = await import('./collection-engine-service')
 
 const reset = () => {
@@ -36,7 +35,7 @@ const reset = () => {
   state.settings.collectionAccounts = {}
 }
 
-describe('收藏夹按入口分组', () => {
+describe('收藏夹按账号分组', () => {
   it('IP 专属账号优先，未配置的 IP 回退默认账号', () => {
     reset()
     state.settings.collectionAccountId = 'acc_default'
@@ -44,7 +43,6 @@ describe('收藏夹按入口分组', () => {
 
     expect(collectionAccountIdForIngress('1.13.23.184')).toBe('acc_main')
     expect(collectionAccountIdForIngress('119.45.202.128')).toBe('acc_default')
-    // 未识别到入口时的 default 组同样回退默认账号
     expect(collectionAccountIdForIngress('')).toBe('acc_default')
   })
 
@@ -53,26 +51,38 @@ describe('收藏夹按入口分组', () => {
     expect(collectionAccountIdForIngress('1.1.1.1')).toBe('')
   })
 
-  it('不同入口拿到不同的引擎实例，订阅互不影响', () => {
+  it('不同账号拿到不同引擎，订阅互不影响', () => {
     reset()
-    const a = getCollectionEngine('1.13.23.184')
-    const b = getCollectionEngine('119.45.202.128')
-    const fallback = getCollectionEngine()
-
+    const a = getCollectionEngine('acc_a')
+    const b = getCollectionEngine('acc_b')
     expect(a).not.toBe(b)
-    expect(fallback).toBe(getCollectionEngine(DEFAULT_INGRESS_KEY))
 
     a.subscribe('PN1', 'task-a', () => {})
     b.subscribe('PN2', 'task-b', () => {})
 
-    expect(hasCollectionSubscriptions('1.13.23.184')).toBe(true)
-    expect(hasCollectionSubscriptions('119.45.202.128')).toBe(true)
-    expect(hasCollectionSubscriptions('8.8.8.8')).toBe(false)
+    expect(hasCollectionSubscriptions('acc_a')).toBe(true)
+    expect(hasCollectionSubscriptions('acc_b')).toBe(true)
+    expect(hasCollectionSubscriptions('acc_c')).toBe(false)
 
     a.unsubscribe('PN1', 'task-a')
-    expect(hasCollectionSubscriptions('1.13.23.184')).toBe(false)
-    expect(hasCollectionSubscriptions('119.45.202.128')).toBe(true)
+    expect(hasCollectionSubscriptions('acc_a')).toBe(false)
+    expect(hasCollectionSubscriptions('acc_b')).toBe(true)
     b.unsubscribe('PN2', 'task-b')
     expect(hasCollectionSubscriptions()).toBe(false)
+  })
+
+  it('多个入口回退到同一默认账号时共用同一个引擎，避免互相清理收藏', () => {
+    reset()
+    state.settings.collectionAccountId = 'acc_default'
+    state.settings.collectionAccounts = { '1.13.23.184': 'acc_main' }
+
+    // 未传账号 → 默认账号；显式传默认账号 → 同一个分组
+    expect(getCollectionEngine()).toBe(getCollectionEngine('acc_default'))
+    // 配置了专属账号的入口走独立分组
+    expect(getCollectionEngine(collectionAccountIdForIngress('1.13.23.184'))).not.toBe(
+      getCollectionEngine()
+    )
+
+    expect(hasCollectionSubscriptions('acc_default')).toBe(false)
   })
 })

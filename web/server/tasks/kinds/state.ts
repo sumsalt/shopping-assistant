@@ -29,11 +29,17 @@ export interface CollectionCustody {
   /** 收藏条目 ID（创建时记录，便于排查） */
   collectId: string
   /**
-   * 创建任务时的入口公网 IP（收藏夹引擎按它选择账号）
+   * 创建任务时的入口公网 IP（诊断用；收藏夹账号已固化为下面的 accountId）
    *
-   * 老任务没有该字段，运行时按 default（全局默认收藏夹账号）处理。
+   * 老任务没有该字段。
    */
   entryIp?: string
+  /**
+   * 创建时选定的收藏夹账号 ID（按入口 IP 解析后固化）
+   *
+   * 老任务没有该字段，运行时回退全局默认收藏夹账号。
+   */
+  accountId?: string
 }
 
 /** 到货任务的落盘状态 */
