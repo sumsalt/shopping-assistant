@@ -183,8 +183,8 @@ export interface TabMonitorTask {
  */
 export type TabMonitorMode = 'accumulate' | 'diff';
 
-/** 全量抓取时最多翻多少页（每页 20 条，100 页约 2000 个商品） */
-export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 100;
+/** 全量抓取时最多翻多少页（每页 40 条，200 页约 8000 个商品） */
+export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 200;
 
 /** 任务内最多记录多少个商品详情（去重仍按全部 ID 进行，超出后只记 ID 不再记详情） */
 export const MAX_TAB_SEEN_PRODUCTS = 5000;
@@ -532,7 +532,7 @@ export const createCancellableTabMonitor = (
       couponId,
       tabId,
       page = 1,
-      pageSize = 20,
+      pageSize = 40,
       sort = 1,
       minPrice = 0,
       maxPrice = 0,

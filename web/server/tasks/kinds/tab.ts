@@ -97,7 +97,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           interval: num(body?.config?.interval, 60),
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
-          ...(body?.config?.pageSize !== undefined ? { pageSize: num(body.config.pageSize, 20) } : {}),
+          ...(body?.config?.pageSize !== undefined ? { pageSize: num(body.config.pageSize, 40) } : {}),
           ...(body?.config?.sort !== undefined ? { sort: num(body.config.sort, 1) } : {}),
           ...(body?.config?.minPrice !== undefined ? { minPrice: num(body.config.minPrice, 0) } : {}),
           ...(body?.config?.maxPrice !== undefined ? { maxPrice: num(body.config.maxPrice, 0) } : {}),

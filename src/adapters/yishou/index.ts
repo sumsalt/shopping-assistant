@@ -251,7 +251,7 @@ export class YishouAdapter extends BaseAdapter {
   async getTabGoodsList(
     tabId: string,
     page: number = 1,
-    pageSize: number = 20,
+    pageSize: number = 40,
     sort: number = 1,
     minPrice: number = 0,
     maxPrice: number = 0
