@@ -15,6 +15,8 @@ import type {
   WaitPayConfirmData,
   KeywordSearchResult,
   AddToCollectionResult,
+  ShopDetail,
+  ShopGoodsPage,
 } from '../types';
 import type { GateFlow } from '../utils/request-gate';
 
@@ -96,6 +98,16 @@ export interface PlatformAdapter {
    * 不是所有平台都支持；未实现时调用方应提示「当前平台不支持订单详情」。
    */
   getOrderDetailFull?(orderSn: string): Promise<OrderDetail>;
+
+  /**
+   * 查询店铺详情（资料 + 第一页商品；匿名可用，登录态价格为拿货价）
+   *
+   * 不是所有平台都支持；未实现时调用方应提示「当前平台不支持店铺详情」。
+   */
+  getShopDetail?(supplyId: string, page?: number, pageSize?: number): Promise<ShopDetail>;
+
+  /** 查询店铺商品列表（单页，用于详情页翻页 / 加载更多） */
+  getShopGoods?(supplyId: string, page?: number, pageSize?: number): Promise<ShopGoodsPage>;
 
   /**
    * 关键词搜索商品（匿名可用；不是所有平台都支持）

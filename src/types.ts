@@ -1015,6 +1015,66 @@ export interface AutoOrderResult {
 }
 
 /**
+ * 店铺详情（一手 get_supply_main_info + supplier_detail_by_supplier_id 合并）
+ */
+export interface ShopDetail {
+  /** 平台类型 */
+  platform: Platform;
+  /** 供应商标识（supply_id） */
+  supplyId: string;
+  /** 店铺名称 */
+  name: string;
+  /** 档口名（stall_name，部分店铺与 name 不同） */
+  stallName: string;
+  /** 所在市场，如「十三行（1~3楼）」 */
+  market: string;
+  /** 店铺图标 */
+  image: string;
+  /** 地址，如「广州-十三行（1~3楼）」 */
+  address: string;
+  /** 粉丝数 */
+  fans: number;
+  /** 综合评分（dsr_total，如 4.7） */
+  dsrTotal: number;
+  /** 入驻时间（YYYY-MM-DD） */
+  joinedAt?: string;
+  /** 店铺简介 */
+  remark?: string;
+  /** 是否实力商家 */
+  isStrength: boolean;
+  /** 直播预告文案，如「11月30日19:30开播」 */
+  liveTitle?: string;
+  /** 店铺标签（「严选品牌」等） */
+  tags: string[];
+  /** 评价标签与选择数，如「版型好 973」 */
+  appraiseTags: Array<{ name: string; count: number }>;
+  /** 累计评价数 */
+  appraiseNum: number;
+  /** 商品总数（来自商品列表接口 totals） */
+  goodsTotal: number;
+  /** 商品总页数 */
+  goodsPageTotal: number;
+  /** 商品列表（第一页） */
+  goods: CollectionStockResult[];
+}
+
+/** 店铺商品列表分页结果 */
+export interface ShopGoodsPage {
+  /** 平台类型 */
+  platform: Platform;
+  /** 供应商标识 */
+  supplyId: string;
+  /** 当前页码（从 1 开始） */
+  page: number;
+  /** 总页数 */
+  pageTotal: number;
+  /** 商品总数 */
+  total: number;
+  /** 当前页商品 */
+  goods: CollectionStockResult[];
+}
+
+/**
  * 关键词搜索结果中的商品
  *
  * 带登录态时 shop_price 为拿货价；登录态缺失时接口隐藏价格（"??.??"），

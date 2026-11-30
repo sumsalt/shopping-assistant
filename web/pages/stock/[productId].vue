@@ -277,20 +277,30 @@
               地址：{{ skuResult.provider.address }}
             </p>
           </div>
-          <button
-            v-if="skuResult.provider.supplyId"
-            type="button"
-            class="shrink-0 rounded-md border px-2 py-1 text-xs transition-colors focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:opacity-40 cursor-pointer"
-            :class="shopRating > 0
-              ? (shopRating === 1
-                ? 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100 focus:ring-red-400'
-                : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-400')
-              : 'border-gray-200 text-gray-500 hover:border-amber-200 hover:bg-amber-50 hover:text-amber-600 focus:ring-amber-400'"
-            :title="shopRating === 1 ? '该店铺已拉黑，点击可修改评分' : '给店铺评分，评 1 星即拉黑'"
-            @click="openShopRating"
-          >
-            {{ shopRating > 0 ? `${shopRating} 星${shopRating === 1 ? ' · 已拉黑' : ''}` : '评分' }}
-          </button>
+          <div class="flex shrink-0 items-center gap-1.5">
+            <button
+              v-if="skuResult.provider.supplyId"
+              type="button"
+              class="rounded-md border px-2 py-1 text-xs transition-colors focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:opacity-40 cursor-pointer"
+              :class="shopRating > 0
+                ? (shopRating === 1
+                  ? 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100 focus:ring-red-400'
+                  : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-400')
+                : 'border-gray-200 text-gray-500 hover:border-amber-200 hover:bg-amber-50 hover:text-amber-600 focus:ring-amber-400'"
+              :title="shopRating === 1 ? '该店铺已拉黑，点击可修改评分' : '给店铺评分，评 1 星即拉黑'"
+              @click="openShopRating"
+            >
+              {{ shopRating > 0 ? `${shopRating} 星${shopRating === 1 ? ' · 已拉黑' : ''}` : '评分' }}
+            </button>
+            <NuxtLink
+              v-if="skuResult.provider.supplyId"
+              :to="`/shops/${skuResult.provider.supplyId}`"
+              class="rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-500 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1"
+              title="查看店铺详情与在售商品"
+            >
+              店铺详情
+            </NuxtLink>
+          </div>
         </div>
 
         <!-- 发货地 -->

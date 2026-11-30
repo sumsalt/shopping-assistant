@@ -116,6 +116,22 @@ export const USER_LOGIN = `${BASE}/users/login`;
 export const GOODS_URL_PREFIX = 'https://www.yishouapp.com/goods/';
 
 /**
+ * 店铺资料（抓包 POST /supplier/get_supply_main_info）
+ *
+ * 入参 supply_id，返回店铺名称 / 市场 / 图标 / 粉丝 / 综合评分 / 标签 / 简介。
+ * 登录态下才带真实店铺数据，匿名也能返回主体字段。
+ */
+export const SUPPLY_MAIN_INFO = `${BASE}/supplier/get_supply_main_info`;
+
+/**
+ * 店铺商品列表（抓包 POST /Supplier/supplier_detail_by_supplier_id）
+ *
+ * 路径首字母大写 Supplier；入参 supplier_id + 分页。返回 data.goods（字段与
+ * Tab 列表同源）与 page_total / totals。登录态下 shop_price 为拿货价。
+ */
+export const SUPPLIER_GOODS_LIST = `${BASE}/Supplier/supplier_detail_by_supplier_id`;
+
+/**
  * 当前用户信息
  *
  * 必须登录，且会校验 uid + token + udid 三元组；用于账号登录态自检。

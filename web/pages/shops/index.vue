@@ -245,6 +245,13 @@
             <div class="flex items-center justify-between border-t border-gray-100 pt-3">
               <span class="text-xs text-gray-400">更新于 {{ formatShopTime(shop.updatedAt) }}</span>
               <div class="flex items-center gap-1">
+                <NuxtLink
+                  v-if="shop.supplyId"
+                  :to="`/shops/${shop.supplyId}`"
+                  class="inline-flex items-center rounded px-2 py-1 text-xs font-medium text-blue-600 transition-colors hover:bg-blue-50"
+                >
+                  店铺详情
+                </NuxtLink>
                 <UiButton variant="ghost" size="xs" @click="openEdit(shop)">
                   编辑
                 </UiButton>
@@ -383,8 +390,9 @@ const {
 
 const { confirm: confirmDialog } = useConfirmDialog()
 
-/** 搜索关键词 */
-const searchKeyword = ref('')
+/** 搜索关键词：支持从店铺详情页带 ?keyword= 跳回来 */
+const route = useRoute()
+const searchKeyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '')
 /** 星级筛选：0 表示全部 */
 const ratingFilter = ref(0)
 /** 排序方式 */

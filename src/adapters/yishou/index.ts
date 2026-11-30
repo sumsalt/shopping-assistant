@@ -22,6 +22,8 @@ import type {
   YishouGoodsData,
   YishouTabGoodsData,
   KeywordSearchResult,
+  ShopDetail,
+  ShopGoodsPage,
 } from '../../types';
 import type { GateFlow } from '../../utils/request-gate';
 import { BaseAdapter } from '../base-adapter';
@@ -38,6 +40,12 @@ import {
   mapToStockResult,
 } from './mappers';
 import type { YishouKeywordSearchData } from './mappers';
+import {
+  fetchSupplierGoods,
+  fetchSupplyMainInfo,
+  mapSupplierGoods,
+  mapSupplyMainInfo,
+} from './shop-api';
 
 /** 商品不存在：统一文案，调用方直接展示 */
 const notFound = (id: string): StockCheckError =>
@@ -398,6 +406,47 @@ export class YishouAdapter extends BaseAdapter {
    */
   getOrderDetailFull(orderSn: string) {
     return this.order.getOrderDetailFull(orderSn, 'manual');
+  }
+
+  // ==================== 店铺（供应商）详情 ====================
+
+  /**
+   * 店铺详情：资料 + 第一页商品
+   *
+   * 人工查看属于低频操作，两个请求都走 manual（bypass），不与后台监控抢闸门队列。
+   */
+  async getShopDetail(supplyId: string, page: number = 1, pageSize: number = 30): Promise<ShopDetail> {
+    const id = String(supplyId ?? '').trim();
+    if (!id) {
+      throw new StockCheckError(StockCheckErrorType.API_ERROR, '缺少供应商标识');
+    }
+
+    const [main, goods] = await Promise.all([
+      fetchSupplyMainInfo(this.client, id, 'manual'),
+      fetchSupplierGoods(this.client, id, page, pageSize, 'manual'),
+    ]);
+
+    const profile = mapSupplyMainInfo(main);
+    const goodsPage = mapSupplierGoods(goods, page, id);
+
+    return {
+      ...profile,
+      supplyId: profile.supplyId || id,
+      goodsTotal: goodsPage.total,
+      goodsPageTotal: goodsPage.pageTotal,
+      goods: goodsPage.goods,
+    };
+  }
+
+  /** 店铺商品分页（详情页「加载更多」/ 翻页只取列表，不重复拉店铺资料） */
+  async getShopGoods(supplyId: string, page: number = 1, pageSize: number = 30): Promise<ShopGoodsPage> {
+    const id = String(supplyId ?? '').trim();
+    if (!id) {
+      throw new StockCheckError(StockCheckErrorType.API_ERROR, '缺少供应商标识');
+    }
+
+    const raw = await fetchSupplierGoods(this.client, id, page, pageSize, 'manual');
+    return mapSupplierGoods(raw, page, id);
   }
 
   // ==================== 合并订单 ====================

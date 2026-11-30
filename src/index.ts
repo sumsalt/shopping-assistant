@@ -84,6 +84,10 @@ export { checkStock, checkCollectionStock, getProductSkus, getOrderList, addProd
 // 订单详情（地址 / 优惠 / 运费拆分 / 包裹物流）
 export { getOrderDetail } from './order-detail';
 export type { OrderDetailRequest } from './order-detail';
+
+// 店铺详情（店铺资料 + 商品列表；匿名可用，登录态为拿货价）
+export { getShopDetail, getShopGoods } from './shop-detail';
+export type { ShopDetailRequest, ShopGoodsRequest } from './shop-detail';
 export type { CheckStockOptions, CollectionStockRequest, ProductSkuRequest, OrderListRequest, AddCollectionRequest, RemoveCollectionRequest } from './stock-check';
 
 // 导出关键词商品搜索（类型 KeywordSearchItem / KeywordSearchResult 由 export * from './types' 带出）
