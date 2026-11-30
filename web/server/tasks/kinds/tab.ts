@@ -34,6 +34,14 @@ const num = (value: unknown, fallback: number): number => {
 }
 
 /**
+ * 每页条数归一：下限 40
+ *
+ * 存量任务落盘的是旧默认 20，表单也不暴露该字段，没有「用户特意选 20」的语义，
+ * 所以启动时统一抬到 40；显式传更大的值（如收藏夹那种 50）保持原样。
+ */
+export const normalizePageSize = (value: unknown): number => Math.max(40, num(value, 40))
+
+/**
  * 规范化每日重建时刻列表：只接受 "HH:mm"（0-23:00-59），去重、排序、最多 10 个。
  * 非法项丢弃；全部非法时返回 undefined（交给 core 用默认值）。
  */
@@ -97,7 +105,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           interval: num(body?.config?.interval, 60),
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
-          ...(body?.config?.pageSize !== undefined ? { pageSize: num(body.config.pageSize, 40) } : {}),
+          ...(body?.config?.pageSize !== undefined ? { pageSize: normalizePageSize(body.config.pageSize) } : {}),
           ...(body?.config?.sort !== undefined ? { sort: num(body.config.sort, 1) } : {}),
           ...(body?.config?.minPrice !== undefined ? { minPrice: num(body.config.minPrice, 0) } : {}),
           ...(body?.config?.maxPrice !== undefined ? { maxPrice: num(body.config.maxPrice, 0) } : {}),
@@ -152,6 +160,13 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       state.currentTotal = 0
       state.lastDetectedAt = undefined
       state.events = []
+    }
+
+    // 每页条数统一提升到 40：存量任务落盘的是旧默认 20，启动时归一并写回，
+    // 保证落盘一致、重新发起也沿用（见 normalizePageSize）
+    const pageSize = normalizePageSize(state.config.pageSize)
+    if (state.config.pageSize !== pageSize) {
+      state.config.pageSize = pageSize
     }
 
     const config: TabMonitorConfig = {

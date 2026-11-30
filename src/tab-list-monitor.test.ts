@@ -354,6 +354,10 @@ describe('monitorTabList 首页触发全量抓取', () => {
     expect(mocks.getTabGoodsList).toHaveBeenCalledTimes(MAX_TAB_FULL_SCAN_PAGE_COUNT)
     expect(lastPage).toBe(MAX_TAB_FULL_SCAN_PAGE_COUNT)
 
+    // 默认分页口径：每页 40 条、全量最多 200 页（改回 20/100 会在这里失败）
+    expect(mocks.getTabGoodsList.mock.calls[0][2]).toBe(40)
+    expect(MAX_TAB_FULL_SCAN_PAGE_COUNT).toBe(200)
+
     controller.abort()
   })
 })

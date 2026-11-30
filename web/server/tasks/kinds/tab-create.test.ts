@@ -2,7 +2,7 @@
  * tab.create：Tab / 优惠券两种来源的入参校验与 state 落盘
  */
 import { describe, expect, it } from 'vitest'
-import { tabDefinition } from './tab'
+import { normalizePageSize, tabDefinition } from './tab'
 import { TaskApiError } from '../engine/types'
 import type { TabTaskState } from './state'
 
@@ -49,5 +49,22 @@ describe('tabDefinition.create 来源校验', () => {
     const state = await createdState({ tabName: '夏季券', couponId: '281914', config: { source: 'coupon' } })
     expect(state.config.couponId).toBe('281914')
     expect(state.tab.id).toBe('281914')
+  })
+})
+
+describe('每页条数归一', () => {
+  it('存量任务的老默认 20 提升到 40', () => {
+    expect(normalizePageSize(20)).toBe(40)
+  })
+
+  it('未配置按 40 处理', () => {
+    expect(normalizePageSize(undefined)).toBe(40)
+    expect(normalizePageSize('')).toBe(40)
+    expect(normalizePageSize('abc')).toBe(40)
+  })
+
+  it('显式传更大值保持不变', () => {
+    expect(normalizePageSize(60)).toBe(60)
+    expect(normalizePageSize('80')).toBe(80)
   })
 })
