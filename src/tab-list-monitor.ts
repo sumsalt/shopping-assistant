@@ -111,6 +111,15 @@ export interface TabMonitorConfig {
    * - 传函数而不是数组，是为了让用户在任务运行中把店铺加入黑名单后立即生效
    */
   getBlacklistedSuppliers?: () => string[] | Promise<string[]>;
+  /**
+   * 手动全量抓取请求的读取函数（可选）
+   *
+   * 运行中每秒轮询一次；返回 true 表示收到一次请求（读取方应同时清掉标记）。
+   * 收到后主循环立刻抓全部页、以当前在售商品重建一次基线：
+   * 新商品只记入已见集合，不进待提醒队列，也不发邮件。
+   * 任务停止时也可以留着请求，下次续跑的第一轮会先执行它。
+   */
+  consumeFullScanRequest?: () => boolean | Promise<boolean>;
 }
 
 /**
@@ -317,6 +326,25 @@ export interface TabMonitorProgress {
    * 否则「清空重新开始」只是内存里的假象，重启后旧记录又会被读回来。
    */
   resetSeen?: boolean;
+  /**
+   * 本次进度对应的是一次手动全量抓取（卡片上点「全量抓取」触发）
+   *
+   * 前端据此把按钮从「抓取中」切回「全量抓取」并提示抓到了多少条；
+   * error 有值表示这次抓取失败（页面数据保持不变）。
+   */
+  manualScan?: TabManualScanProgress;
+}
+
+/** 手动全量抓取的结果摘要 */
+export interface TabManualScanProgress {
+  /** 本次全量抓到的商品数（去重、已过滤黑名单） */
+  scanned: number;
+  /** 本次新记入已见集合的商品数 */
+  added: number;
+  /** 实际翻页数 */
+  pagesFetched: number;
+  /** 失败原因；成功时为空 */
+  error?: string;
 }
 
 /**
@@ -681,7 +709,8 @@ export const createCancellableTabMonitor = (
     const reportProgress = (
       newlySeenProducts?: TabSeenProduct[],
       resetSeen = false,
-      stockUpdates?: TabSeenStockUpdate[]
+      stockUpdates?: TabSeenStockUpdate[],
+      manualScan?: TabManualScanProgress
     ): void => {
       if (!progressCallback) {
         return;
@@ -699,6 +728,7 @@ export const createCancellableTabMonitor = (
         ...(newlySeenProducts && newlySeenProducts.length > 0 ? { newlySeenProducts } : {}),
         ...(stockUpdates && stockUpdates.length > 0 ? { stockUpdates } : {}),
         ...(resetSeen ? { resetSeen } : {}),
+        ...(manualScan ? { manualScan } : {}),
       });
     };
 
@@ -944,6 +974,106 @@ export const createCancellableTabMonitor = (
       previousFirstPageIds = ids;
     };
 
+    /**
+     * 是否有待执行的手动全量抓取请求
+     *
+     * 读取失败按「没有请求」处理：不能因为上层状态读取异常把监控循环搞挂。
+     * 读取方（web 层）负责在返回 true 时清掉标记，这里只做消费。
+     */
+    const consumeFullScanRequest = async (): Promise<boolean> => {
+      if (!config.consumeFullScanRequest) {
+        return false;
+      }
+
+      try {
+        return Boolean(await config.consumeFullScanRequest());
+      } catch (error) {
+        console.warn('[Tab监控] 读取手动抓取请求失败，按无请求处理:', error);
+        return false;
+      }
+    };
+
+    /** 已消费但还没来得及执行的手动抓取请求（等待期间发现，交给主循环处理） */
+    let manualScanPending = false;
+
+    /**
+     * 等待下一轮检测，期间每秒检查一次手动抓取请求
+     *
+     * 手动请求不必等满整个间隔：用户在卡片上点了按钮，就应该在 1 秒内开始抓，
+     * 而不是排在 60 秒后的下一轮。发现请求时提前返回并置 manualScanPending。
+     */
+    const waitForNextRound = async (ms: number): Promise<void> => {
+      // 没有接手动抓取请求时按原样一次性睡眠：不改变既有任务的等待节奏
+      if (!config.consumeFullScanRequest) {
+        await sleepInterruptible(ms, signal);
+        return;
+      }
+
+      const deadline = Date.now() + ms;
+
+      while (!signal.aborted && Date.now() < deadline) {
+        if (manualScanPending) {
+          return;
+        }
+        if (await consumeFullScanRequest()) {
+          manualScanPending = true;
+          return;
+        }
+        await sleepInterruptible(Math.min(1000, deadline - Date.now()), signal);
+      }
+    };
+
+    /**
+     * 手动全量抓取：以当前在售商品重建一次基线
+     *
+     * 与「每日重建」的区别是不清空已见集合——手动抓取只补记录，不重置：
+     * 老商品首次发现时间保留，本次才出现的商品按首次发现时间入账。
+     * 全程不发邮件、不进待提醒队列，避免一次补抓把历史商品全推一遍。
+     */
+    const runManualFullScan = async (): Promise<void> => {
+      try {
+        const { list, newlySeen, pagesFetched } = await fetchAndMarkSeen(
+          MAX_TAB_FULL_SCAN_PAGE_COUNT
+        );
+
+        previousList = list;
+        checkCount++;
+        // 首页顺序基准静默刷新：补抓不是「新商品进首页」，没必要打排序日志
+        observeFirstPageOrder(list.slice(0, pageSize), checkCount, true);
+
+        // 全量抓取等价于「当前在售全量快照」，顺带对账一次在售状态
+        let stockUpdates: TabSeenStockUpdate[] | undefined;
+        if (mode === 'accumulate') {
+          const updates = reconcileSeenStock(seenProducts, new Set(list.map(dedupeKey)));
+          if (updates.length > 0) {
+            stockUpdates = updates;
+          }
+        }
+
+        console.log(
+          `[Tab监控] 手动全量抓取完成：翻页 ${pagesFetched} 页，抓取 ${list.length} 个商品，新记入 ${newlySeen.length} 个，${
+            source === 'coupon' ? `优惠券 ID: ${couponId}` : `Tab ID: ${tabId}`
+          }`
+        );
+
+        reportProgress(newlySeen, false, stockUpdates, {
+          scanned: list.length,
+          added: newlySeen.length,
+          pagesFetched,
+        });
+      } catch (error) {
+        errorCount++;
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('[Tab监控] 手动全量抓取失败:', error);
+        reportProgress(undefined, false, undefined, {
+          scanned: 0,
+          added: 0,
+          pagesFetched: 0,
+          error: message,
+        });
+      }
+    };
+
     // 首次获取商品列表（只记录基线，不发送通知）
     try {
       // 新建任务时翻页抓全部商品建立完整基线，任务创建前就存在的商品不会被当成「新上架」；
@@ -982,8 +1112,8 @@ export const createCancellableTabMonitor = (
       throw new Error(`初始化Tab监控失败: ${error instanceof Error ? error.message : String(error)}`);
     }
 
-    // 等待第一次间隔后再开始监控
-    await sleepInterruptible(interval * 1000, signal);
+    // 等待第一次间隔后再开始监控（等待期间点了「全量抓取」会提前进入循环）
+    await waitForNextRound(interval * 1000);
 
     // 主监控循环
     while (true) {
@@ -997,6 +1127,15 @@ export const createCancellableTabMonitor = (
       // 检查是否达到总时长限制
       if (duration && elapsedTime >= duration) {
         break;
+      }
+
+      // 手动全量抓取：卡片上点按钮后立刻执行，不等下一轮间隔
+      // 本次只做补抓，不进入检测流程，避免把「补记的基线商品」当成新增再提醒一遍
+      if (manualScanPending || (await consumeFullScanRequest())) {
+        manualScanPending = false;
+        await runManualFullScan();
+        await waitForNextRound(interval * 1000);
+        continue;
       }
 
       // 每日定时重建：任务跨天运行时，每天到点清空已见记录，以当下在售商品为起点重新开始
@@ -1029,7 +1168,7 @@ export const createCancellableTabMonitor = (
         }
 
         // 本轮只做重建，不做检测
-        await sleepInterruptible(interval * 1000, signal);
+        await waitForNextRound(interval * 1000);
         continue;
       }
 
@@ -1268,8 +1407,8 @@ export const createCancellableTabMonitor = (
         break;
       }
 
-      // 等待下一次检测
-      await sleepInterruptible(interval * 1000, signal);
+      // 等待下一次检测（期间收到手动抓取请求会提前返回，由循环开头处理）
+      await waitForNextRound(interval * 1000);
     }
 
     // 返回最终结果

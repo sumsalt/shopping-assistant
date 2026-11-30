@@ -123,6 +123,27 @@ export class TaskService<S> {
     return this.project(record, { full: true })
   }
 
+  /**
+   * 请求任务立刻执行一次全量抓取
+   *
+   * 只排队不等待：写标记后由运行中的监控循环在 1 秒内消费并抓取。
+   * 任务没在跑时明确拒绝——否则标记会一直挂着，用户以为抓了其实没抓。
+   */
+  requestFullScan(username: string, taskId: string): TaskRecordBase<S> {
+    const record = this.requireOwned(username, taskId, '操作')
+
+    if (!this.definition.requestFullScan) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '该任务不支持手动抓取')
+    }
+    if (record.status !== 'running') {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '任务未在运行，无法触发全量抓取')
+    }
+
+    this.definition.requestFullScan(record)
+    this.registry.touch(record, 'now')
+    return record
+  }
+
   /** 删除 */
   async remove(username: string, taskId: string): Promise<void> {
     const record = this.requireOwned(username, taskId, '删除')

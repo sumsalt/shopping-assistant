@@ -159,6 +159,21 @@ export interface TabTaskState {
   lastDetectedAt?: number
   seenProductIds?: string[]
   seenProducts?: TabSeenItem[]
+  /**
+   * 手动全量抓取状态（卡片按钮触发）
+   *
+   * 按钮只写 pending，由运行循环消费后改成 running / done / failed；
+   * 抓取失败时页面数据保持原样，只把错误落在 error 上。
+   */
+  manualScan?: {
+    status: 'pending' | 'running' | 'done' | 'failed'
+    requestedAt: number
+    startedAt?: number
+    finishedAt?: number
+    scanned?: number
+    added?: number
+    error?: string
+  }
   events: TaskEvent[]
 }
 

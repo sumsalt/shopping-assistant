@@ -117,6 +117,14 @@ export interface TaskKindDefinition<S> {
   /** 重新发起：以原任务为模板生成新状态 */
   restart(record: TaskRecordBase<S>): { state: S }
 
+  /**
+   * 手动全量抓取（可选）
+   *
+   * 只负责把「请抓一次全量」的标记写进 state，真正的抓取由运行中的循环消费执行；
+   * 未实现的任务在 service 层直接拒绝，不会出现「点了没反应」。
+   */
+  requestFullScan?(record: TaskRecordBase<S>): void
+
   /** 任务时长（秒），用于重启后计算剩余时长；undefined 表示不限时 */
   durationOf(record: TaskRecordBase<S>): number | undefined
 

@@ -128,6 +128,16 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     }
   },
 
+  /**
+   * 手动触发一次全量抓取
+   *
+   * 只写 pending 标记，实际抓取由运行中的循环在执行前消费（见 run 里的
+   * consumeFullScanRequest）。覆盖上一次的结果，避免按钮读到旧状态。
+   */
+  requestFullScan(record) {
+    record.state.manualScan = { status: 'pending', requestedAt: Date.now() }
+  },
+
   run(record: TaskRecordBase<TabTaskState>, ctx: TaskRunContext) {
     const state = record.state
     const task: TabMonitorTask = {
@@ -162,9 +172,18 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
             initialSeenProductIds: state.seenProductIds ?? [],
           }
         : { fullInitialScan: true }),
+      // 卡片上的「全量抓取」按钮只往 state 里写 pending，这里消费它：
+      // 读取即清零（改 running），核心循环收到 true 后立刻抓全部页重建一次基线
+      consumeFullScanRequest: () => {
+        const scan = state.manualScan
+        if (!scan || scan.status !== 'pending') return false
+        state.manualScan = { ...scan, status: 'running', startedAt: Date.now() }
+        ctx.save('now')
+        return true
+      },
     }
 
-    return createCancellableTabMonitor(
+    const runner = createCancellableTabMonitor(
       task,
       config,
       progress => {
@@ -197,6 +216,31 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
             return next === undefined || item.inStock === next ? item : { ...item, inStock: next }
           })
           state.seenProducts = products
+        }
+
+        // 手动全量抓取的收尾：running → done / failed，卡片据此提示结果
+        if (progress.manualScan) {
+          const finishedAt = Date.now()
+          const previous = state.manualScan
+          const requestedAt = previous?.requestedAt ?? finishedAt
+          const startedAt = previous?.startedAt ?? finishedAt
+
+          state.manualScan = progress.manualScan.error
+            ? {
+                status: 'failed',
+                requestedAt,
+                startedAt,
+                finishedAt,
+                error: progress.manualScan.error,
+              }
+            : {
+                status: 'done',
+                requestedAt,
+                startedAt,
+                finishedAt,
+                scanned: progress.manualScan.scanned,
+                added: progress.manualScan.added,
+              }
         }
 
         ctx.save()
@@ -234,6 +278,24 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         ctx.save()
       }
     )
+
+    // 循环结束时（停止 / 到期 / 异常）把没来得及执行的请求收尾：
+    // 否则前端按钮会一直停在「抓取中」，等到轮询超时才提示
+    return {
+      controller: runner.controller,
+      promise: runner.promise.finally(() => {
+        const scan = state.manualScan
+        if (scan && (scan.status === 'pending' || scan.status === 'running')) {
+          state.manualScan = {
+            ...scan,
+            status: 'failed',
+            finishedAt: Date.now(),
+            error: '任务已结束，本次全量抓取未完成',
+          }
+          ctx.save('now')
+        }
+      }),
+    }
   },
 
   project(record, options = {}) {
@@ -287,6 +349,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       events,
       order: null,
       notice: null,
+      ...(state.manualScan ? { scan: { ...state.manualScan } } : {}),
     } satisfies TaskSummary
   },
 

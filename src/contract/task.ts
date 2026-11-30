@@ -141,6 +141,28 @@ export interface TaskAccountBrief {
 }
 
 /**
+ * 手动全量抓取的状态（Tab 监控用）
+ *
+ * 卡片上的「全量抓取」按钮只负责排队，真正的抓取由运行中的监控循环执行，
+ * 所以这里要暴露 pending / running 两个中间态，页面据此显示按钮进度。
+ */
+export interface TaskScanView {
+  status: 'pending' | 'running' | 'done' | 'failed'
+  /** 请求发起时间（毫秒时间戳） */
+  requestedAt: number
+  /** 实际开始抓取的时间 */
+  startedAt?: number
+  /** 抓取结束时间 */
+  finishedAt?: number
+  /** 本次抓到的商品总数 */
+  scanned?: number
+  /** 本次新记入记录的商品数 */
+  added?: number
+  /** 失败原因 */
+  error?: string
+}
+
+/**
  * 任务列表/详情统一视图
  */
 export interface TaskSummary {
@@ -162,6 +184,8 @@ export interface TaskSummary {
   orderedNum?: number
   notice?: TaskNotice | null
   lastError?: string
+  /** 手动全量抓取状态；只有实现该能力的任务（Tab 监控）才有 */
+  scan?: TaskScanView
   /** 绑定的请求账号；未选账号（匿名）或无凭证时为 undefined */
   account?: TaskAccountBrief
 }

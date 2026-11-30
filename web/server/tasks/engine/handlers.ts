@@ -116,3 +116,26 @@ export const restartTaskHandler = <S>(service: TaskService<S>) =>
     }
     return createSuccessResponse(payload)
   })
+
+/**
+ * 手动触发一次全量抓取
+ *
+ * 只排队、不等待抓取完成：返回当前任务视图（scan 为 pending），
+ * 前端轮询 status 拿到 done / failed 后再提示结果。
+ */
+export const fullScanTaskHandler = <S>(service: TaskService<S>) =>
+  safeHandler(`触发${service.definition.label}全量抓取`, async event => {
+    const user = requireUser(event)
+    if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
+
+    const body = await readBody(event)
+    const taskId = body?.taskId as string
+    if (!taskId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '缺少任务 ID')
+
+    const record = service.requestFullScan(user.username, taskId)
+    const payload: TaskDetailPayload & { message: string } = {
+      task: service.project(record, { full: true }),
+      message: '已开始全量抓取',
+    }
+    return createSuccessResponse(payload)
+  })

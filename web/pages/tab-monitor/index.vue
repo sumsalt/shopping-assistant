@@ -73,6 +73,20 @@
       >
         <template #actions="{ task: item }">
           <UiButton
+            v-if="item.status === 'running'"
+            variant="outline"
+            size="sm"
+            class="text-indigo-600 border-indigo-200 hover:bg-indigo-50 hover:border-indigo-300"
+            :loading="isScanning(item)"
+            :disabled="isScanning(item)"
+            :title="isScanning(item)
+              ? '正在全量抓取，完成后会提示抓到了多少条'
+              : '立刻抓取该监控的全量商品，补记到「累计商品」里（不发提醒）'"
+            @click="triggerFullScan(item)"
+          >
+            {{ isScanning(item) ? '抓取中' : '全量抓取' }}
+          </UiButton>
+          <UiButton
             v-if="item.config.mode !== 'diff' && seenCountOf(item) > 0"
             variant="outline"
             size="sm"
@@ -295,7 +309,7 @@
 <script setup lang="ts">
 import { taskEndpoint } from '@/utils/taskApi'
 import { formatDiscount } from '@/utils/discount'
-import type { TaskSummary } from '@core/contract'
+import type { TaskSummary, TaskScanView } from '@core/contract'
 import type { AutoOrderResult, ProductSkuResult } from '@core'
 import type { ApiResponse } from '@/types'
 import type { TabSeenProductItem } from '@/composables/useTabSeen'
@@ -331,6 +345,117 @@ const showAddDialog = ref(false)
 const seenCountOf = (task: TaskSummary): number => {
   const stat = task.stats.find(item => item.key === 'seen')
   return Number(stat?.value ?? 0) || 0
+}
+
+/* ---------------- 手动全量抓取 ---------------- */
+
+/**
+ * 正在等待结果的任务 id
+ *
+ * 按钮点击后要一直转到抓取结束：请求本身只排队，真正的抓取在服务端循环里跑，
+ * 所以这里靠轮询 status 拿 scan 状态，而不是等 POST 返回。
+ */
+const scanBusyId = ref('')
+
+/** 卡片按钮是否处于「抓取中」：本地刚触发，或服务端状态还在 pending / running */
+const isScanning = (task: TaskSummary): boolean =>
+  scanBusyId.value === task.id ||
+  task.scan?.status === 'pending' ||
+  task.scan?.status === 'running'
+
+/**
+ * 轮询等待全量抓取结束
+ *
+ * 抓取页数取决于监控体量（几十页可能要几十秒），这里最多等 2 分钟；
+ * 任务被删掉（连续 3 次查不到）或超时返回 null，由调用方给出「稍后刷新」的提示。
+ */
+const waitForScanResult = async (
+  taskId: string,
+  timeoutMs = 120_000
+): Promise<TaskScanView | null> => {
+  const deadline = Date.now() + timeoutMs
+  let failures = 0
+
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 1500))
+    try {
+      const response = await $fetch<ApiResponse<{ task: TaskSummary }>>('/api/tab-monitor/status', {
+        query: { taskId },
+      })
+      if (!response.success || !response.data) {
+        if (++failures >= 3) return null
+        continue
+      }
+      failures = 0
+
+      const scan = response.data.task.scan
+      if (scan && (scan.status === 'done' || scan.status === 'failed')) return scan
+    } catch {
+      if (++failures >= 3) return null
+    }
+  }
+
+  return null
+}
+
+/** 把抓取结果翻译成提示文案 */
+const notifyScanResult = (result: TaskScanView | null) => {
+  if (!result) {
+    toast.warning('全量抓取仍在进行，稍后刷新查看结果')
+    return
+  }
+  if (result.status === 'failed') {
+    toast.error(`全量抓取失败：${result.error || '未知错误'}`)
+    return
+  }
+  toast.success(`全量抓取完成：共 ${result.scanned ?? 0} 个商品，新记入 ${result.added ?? 0} 个`)
+}
+
+/** 手动触发一次全量抓取：排队 → 轮询结果 → 提示 → 刷新统计 */
+const triggerFullScan = async (task: TaskSummary) => {
+  if (scanBusyId.value || isScanning(task)) return
+
+  scanBusyId.value = task.id
+  try {
+    const response = await $fetch<ApiResponse<{ task: TaskSummary; message: string }>>(
+      '/api/tab-monitor/scan',
+      { method: 'POST', body: { taskId: task.id } }
+    )
+    if (!response.success) {
+      toast.error(response.error?.message || '触发全量抓取失败')
+      return
+    }
+
+    toast.info('已开始全量抓取，完成后会提示结果')
+    notifyScanResult(await waitForScanResult(task.id))
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '网络请求失败')
+  } finally {
+    scanBusyId.value = ''
+    await fetchTasks()
+  }
+}
+
+/**
+ * 页面刷新 / 切回时接上仍在进行的抓取
+ *
+ * 抓取在服务端独立跑，用户中途刷新页面不会中断它；这里把按钮接回「抓取中」
+ * 并继续等结果，避免用户以为任务卡住了又点一次。
+ */
+const resumeRunningScan = async () => {
+  if (scanBusyId.value) return
+  const running = tasks.value.find(
+    task => task.scan?.status === 'pending' || task.scan?.status === 'running'
+  )
+  if (!running) return
+
+  scanBusyId.value = running.id
+  try {
+    notifyScanResult(await waitForScanResult(running.id))
+  } finally {
+    scanBusyId.value = ''
+    await fetchTasks()
+  }
 }
 
 const handleCreated = async () => {
@@ -562,7 +687,7 @@ onActivated(() => {
   if (isFirstActivation) {
     isFirstActivation = false
   } else {
-    fetchTasks()
+    void fetchTasks().then(() => resumeRunningScan())
   }
 
   // 恢复累计商品弹窗的滚动位置（见上方说明）
@@ -751,7 +876,11 @@ const formatSeenClock = (iso: string): string => {
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
 }
 
-onMounted(fetchTasks)
+onMounted(async () => {
+  await fetchTasks()
+  // 服务端可能还有上一轮没抓完的全量抓取，接上它的进度
+  void resumeRunningScan()
+})
 </script>
 
 <style scoped>
