@@ -187,7 +187,7 @@ export type TabMonitorMode = 'accumulate' | 'diff';
 export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 200;
 
 /** 任务内最多记录多少个商品详情（去重仍按全部 ID 进行，超出后只记 ID 不再记详情） */
-export const MAX_TAB_SEEN_PRODUCTS = 5000;
+export const MAX_TAB_SEEN_PRODUCTS = 10000;
 
 /**
  * 商品去重键：优先用一手货号 goods_no（productNo），缺失时退回商品 ID。
