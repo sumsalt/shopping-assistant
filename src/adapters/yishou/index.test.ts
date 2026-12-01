@@ -251,6 +251,13 @@ describe('mapCollectionItemToResult - 收藏夹商品数据转换', () => {
       salesOf7: 22,
       message: '商品有货，可以购买',
       collectId: '352571190',
+      // 商品级状态位原样保留：与商品详情对比时才看得出是哪一项不同步
+      flags: {
+        is_stockout: '0',
+        is_on_sale: '1',
+        goods_status: '1',
+        is_replenish: '2',
+      },
     });
   });
 

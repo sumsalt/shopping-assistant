@@ -267,6 +267,21 @@ const failure = (
   ...extra,
 });
 
+/**
+ * 规格阶段失败时附带的现场快照
+ *
+ * 商品级状态位 + 全部规格的两级库存原样带出，供上层在「收藏夹说有货、下单说没货」
+ * 时把两侧数据一起记下来，事后判断到底是状态位滞后还是可售库存为 0。
+ */
+const skuSnapshotOf = (result: ProductSkuResult): AutoOrderResult['skuSnapshot'] => ({
+  ...(result.flags ? { flags: result.flags } : {}),
+  inStock: result.inStock,
+  stockMessage: result.stockMessage,
+  restrictionNumber: result.restrictionNumber,
+  ...(result.saleNote ? { saleNote: result.saleNote } : {}),
+  skuList: result.skuList,
+});
+
 /** 结算准备后的中间态 */
 interface PreparedOrder {
   address: YishouAddress;
@@ -319,6 +334,7 @@ const prepareOrder = async (
         result: failure('sku', skuResult.stockMessage || '商品当前不可下单', {
           retryable: true,
           num: requestedNum,
+          skuSnapshot: skuSnapshotOf(skuResult),
         }),
       };
     }
@@ -338,6 +354,7 @@ const prepareOrder = async (
         result: failure('sku', hasFilter ? '所选规格当前都没有货' : '该商品当前没有可售规格', {
           retryable: true,
           num: requestedNum,
+          skuSnapshot: skuSnapshotOf(skuResult),
         }),
       };
     }

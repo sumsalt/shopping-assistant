@@ -159,6 +159,10 @@ describe('placeAutoOrder', () => {
     expect(adapter.prepareCheckout).not.toHaveBeenCalled()
     // 先查规格再取地址：规格全无货时不该白白多打一次地址接口
     expect(adapter.getAddresses).not.toHaveBeenCalled()
+    // 失败结果要带上规格现场快照，供上层采样「收藏夹说有货、下单说没货」
+    expect(result.skuSnapshot?.inStock).toBe(true)
+    expect(result.skuSnapshot?.skuList).toHaveLength(2)
+    expect(result.skuSnapshot?.skuList.every(item => item.saleStock === 0)).toBe(true)
   })
 
   it('结算时已无库存：放弃结算并标记可重试', async () => {

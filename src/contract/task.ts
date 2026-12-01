@@ -39,12 +39,91 @@ export interface TaskStat {
   tone?: Tone
 }
 
+/**
+ * 一手的商品级库存状态位
+ *
+ * 收藏夹列表（collection_list）与商品详情（get_goods_info_v2）共用同一套字段名，
+ * 但两个接口的刷新节奏不同，实际取值可能不一致——这正是需要采样对比的地方。
+ */
+export interface GoodsStockFlags {
+  /** 是否缺货：1 缺货 / 0 有货 */
+  is_stockout?: string
+  /** 是否在售：1 在售 / 0 停售 */
+  is_on_sale?: string
+  /** 商品状态：1 正常 / 2 下架 */
+  goods_status?: string
+  /** 是否有货标记：1 有货（详情接口额外返回） */
+  goods_in_stock?: string
+  /** 是否补货中：1 补货中 / 2 未补货 */
+  is_replenish?: string
+  /** 一手内部购买状态机（详情接口返回） */
+  buy_status?: string
+  /** 是否满足起订量（详情接口返回） */
+  enough_number?: string
+  /** 限购数量，-1 表示不限购 */
+  restriction_number?: number
+}
+
+/** 单条规格的两级库存快照 */
+export interface SkuStockSample {
+  skuId: string
+  color: string
+  size: string
+  /** 总库存（一手 stock） */
+  stock: number
+  /** 可售库存（一手 sale_stock） */
+  saleStock: number
+  /** 该规格是否可下单（saleStock > 0） */
+  inStock: boolean
+}
+
+/**
+ * 「收藏夹说有货、下单说没货」的现场采样
+ *
+ * 两侧数据原样保留，用于事后分析商品级状态位与规格级可售库存的口径差异。
+ * 只存分析必需字段，不落整份详情响应（图集/优惠券等与该问题无关）。
+ */
+export interface StockVarianceSample {
+  at: number
+  productId: string
+  productNo: string
+  productName: string
+  /** 收藏夹侧（触发源） */
+  collection: {
+    inStock: boolean
+    message: string
+    price: number
+    collectId: string
+    flags: GoodsStockFlags
+  }
+  /** 商品详情侧（下单预检） */
+  goods: {
+    inStock: boolean
+    stockMessage: string
+    flags: GoodsStockFlags
+    restrictionNumber: number
+    /** 一手的销售/发货文案（详情接口 sale_note），判断补货状态用 */
+    saleNote?: string
+    skuTotal: number
+    skuInStock: number
+    /** 全部规格总库存之和 */
+    stockSum: number
+    /** 全部规格可售库存之和 */
+    saleStockSum: number
+    skus: SkuStockSample[]
+  }
+  /** 下单失败阶段与原始文案 */
+  stage: string
+  message: string
+}
+
 /** 任务事件的统一类型 */
 export type TaskEventType =
   | 'price.changed'
   | 'coupon.changed'
   | 'stock.arrived'
   | 'stock.sku_waiting'
+  | 'stock.variance'
   | 'tab.new_items'
   | 'order.created'
   | 'order.failed'
@@ -88,6 +167,8 @@ export interface TaskEvent {
   remainingBefore?: number
   expireAfter?: number
   verified?: boolean
+  /** 库存口径不一致的现场采样（仅 stock.variance 事件携带） */
+  diagnostics?: StockVarianceSample
 }
 
 /** 需要单独强调的提示（不进入事件流） */
@@ -215,6 +296,7 @@ export const TASK_EVENT_LABELS: Record<TaskEventType, string> = {
   'coupon.changed': '优惠券变化',
   'stock.arrived': '到货',
   'stock.sku_waiting': '等待规格',
+  'stock.variance': '库存不一致',
   'tab.new_items': '新商品',
   'order.created': '已下单',
   'order.failed': '下单失败',

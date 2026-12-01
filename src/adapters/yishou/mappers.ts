@@ -7,6 +7,7 @@
 
 import type {
   CollectionStockResult,
+  GoodsStockFlags,
   OrderDetail,
   OrderDetailDiscount,
   OrderDetailGoods,
@@ -104,6 +105,36 @@ export const isInStock = (data: YishouGoodsData): boolean => isAvailable(data);
 
 export const isCollectionItemInStock = (data: YishouCollectionGoodsData): boolean =>
   isAvailable(data);
+
+/**
+ * 抽出商品级库存状态位（原样保留字符串，不做归一化）
+ *
+ * 只取与「有没有货」相关的字段，收藏夹与详情两边同名同义，
+ * 放在一起才能直接对比谁先变、谁没变。
+ */
+export const pickStockFlags = (
+  data: {
+    is_stockout?: string;
+    is_on_sale?: string;
+    goods_status?: string;
+    goods_in_stock?: string;
+    is_replenish?: string;
+    buy_status?: string | number;
+    enough_number?: string | number;
+    restriction_number?: number;
+  }
+): GoodsStockFlags => ({
+  ...(data.is_stockout !== undefined ? { is_stockout: String(data.is_stockout) } : {}),
+  ...(data.is_on_sale !== undefined ? { is_on_sale: String(data.is_on_sale) } : {}),
+  ...(data.goods_status !== undefined ? { goods_status: String(data.goods_status) } : {}),
+  ...(data.goods_in_stock !== undefined ? { goods_in_stock: String(data.goods_in_stock) } : {}),
+  ...(data.is_replenish !== undefined ? { is_replenish: String(data.is_replenish) } : {}),
+  ...(data.buy_status !== undefined ? { buy_status: String(data.buy_status) } : {}),
+  ...(data.enough_number !== undefined ? { enough_number: String(data.enough_number) } : {}),
+  ...(typeof data.restriction_number === 'number'
+    ? { restriction_number: data.restriction_number }
+    : {}),
+});
 
 /** 商品详情状态文案 */
 export const getStockMessage = (data: YishouGoodsData, inStock: boolean): string => {
@@ -221,6 +252,7 @@ export const mapCollectionItemToResult = (
     salesOf7: data.sales_of_7 || 0,
     message: getCollectionItemMessage(data, inStock),
     collectId: data.collect_id || '',
+    flags: pickStockFlags(data),
   };
 };
 
@@ -407,6 +439,7 @@ export const mapGoodsToSkuResult = (
     totalSkuCount: skuList.length,
     restrictionNumber:
       typeof data.restriction_number === 'number' ? data.restriction_number : -1,
+    flags: pickStockFlags(data),
     ...(data.collect_id !== undefined && data.collect_id !== ''
       ? { collectId: String(data.collect_id) }
       : {}),

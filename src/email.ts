@@ -5,6 +5,7 @@
 import { createTransport } from 'nodemailer';
 import type { SentMessageInfo, Transporter } from 'nodemailer';
 import type { AutoOrderItem } from './types';
+import type { GoodsStockFlags, StockVarianceSample } from './contract/task';
 import { buildYishouProductLink, buildYishouDeepLink, YISHOU_ROUTES } from './yishou-deeplink';
 
 /**
@@ -1472,6 +1473,99 @@ export function createAutoOrderFailedTemplate(params: {
           <div class="msg">${message}</div>
           ${uncertain ? '<p style="color:#c62828;font-size:14px;margin-top:14px;">建单请求中断，订单<strong>可能已经生成</strong>，请先到 App「我的订单」核对，避免重复下单或漏付款。</p>' : ''}
           <p style="font-size:14px;color:#666;margin-top:14px;">任务已停止。排除问题后可重新发起监控。</p>
+        </div>
+        <div class="footer">本邮件由购物助手自动发送，请勿直接回复。</div>
+      </div>
+    </body>
+    </html>
+  `;
+}
+
+/**
+ * 库存口径不一致采样
+ *
+ * 收藏夹通道只按商品级状态位判有货，下单预检却要看每个规格的 sale_stock；
+ * 两者对不上时把现场两侧数据一起发出来，用于判断是「商品级状态位滞后」
+ * 还是「商品在架但可售库存为 0」。这是诊断邮件，任务仍在继续重试，不需要人工处理。
+ */
+export function createStockVarianceTemplate(sample: StockVarianceSample): string {
+  const { collection, goods } = sample;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const at = new Date(sample.at);
+  const atText = `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`;
+
+  const flagText = (flags: GoodsStockFlags): string => {
+    const parts = Object.entries(flags)
+      .filter(([, value]) => value !== undefined && value !== '')
+      .map(([key, value]) => `${key}=${String(value)}`);
+    return parts.length ? parts.join(' · ') : '—';
+  };
+
+  const preview = goods.skus.slice(0, 20);
+  const skuRows = preview
+    .map(
+      sku => `
+            <tr>
+              <td>${escapeHtmlText([sku.color, sku.size].filter(Boolean).join(' / ') || sku.skuId)}</td>
+              <td style="text-align:right">${sku.stock}</td>
+              <td style="text-align:right;color:${sku.saleStock > 0 ? '#2e7d32' : '#c62828'}">${sku.saleStock}</td>
+            </tr>`
+    )
+    .join('');
+  const moreText =
+    goods.skus.length > preview.length
+      ? `<p style="font-size:12px;color:#888;">仅展示前 ${preview.length} 个规格，完整 ${goods.skus.length} 个已写入服务端日志。</p>`
+      : '';
+
+  return `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <style>
+        body {
+          font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+          line-height: 1.6; color: #333; max-width: 640px; margin: 0 auto; padding: 20px;
+        }
+        .container { background: #fff8e1; border-radius: 8px; padding: 28px; }
+        .header { text-align: center; margin-bottom: 20px; border-bottom: 2px solid #ffe0a3; padding-bottom: 16px; }
+        .header h1 { color: #e65100; margin: 0; font-size: 20px; }
+        .content { background: white; padding: 22px; border-radius: 6px; }
+        h2 { font-size: 15px; color: #555; margin: 20px 0 8px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { padding: 6px 4px; border-bottom: 1px solid #f0f0f0; text-align: left; }
+        th { color: #888; font-weight: normal; }
+        .msg { background: #fafafa; border-left: 4px solid #ffb300; padding: 10px 14px; border-radius: 4px; font-size: 13px; }
+        .footer { text-align: center; margin-top: 20px; color: #999; font-size: 12px; }
+      </style>
+    </head>
+    <body>
+      <div class="container">
+        <div class="header">
+          <h1>🔍 库存口径不一致</h1>
+        </div>
+        <div class="content">
+          <p>商品：<strong>${escapeHtmlText(sample.productName)}</strong></p>
+          <p style="font-size:13px;color:#666;">货号 ${escapeHtmlText(sample.productNo || '-')} · ID ${escapeHtmlText(sample.productId)} · ${atText}</p>
+          <div class="msg">收藏夹判定有货，下单预检查规格却买不到：${escapeHtmlText(sample.message || '-')}</div>
+
+          <h2>收藏夹侧（触发源）</h2>
+          <p style="font-size:13px;">inStock=${collection.inStock} · ${escapeHtmlText(collection.message || '-')} · 拿货价 ${collection.price} · collect_id=${escapeHtmlText(collection.collectId || '-')}</p>
+          <p style="font-size:12px;color:#666;word-break:break-all;">${flagText(collection.flags)}</p>
+
+          <h2>商品详情侧（下单预检）</h2>
+          <p style="font-size:13px;">inStock=${goods.inStock} · ${escapeHtmlText(goods.stockMessage || '-')} · 限购 ${goods.restrictionNumber}${goods.saleNote ? ` · ${escapeHtmlText(goods.saleNote)}` : ''}</p>
+          <p style="font-size:12px;color:#666;word-break:break-all;">${flagText(goods.flags)}</p>
+          <p style="font-size:13px;">规格 ${goods.skuTotal} 个（可下单 ${goods.skuInStock} 个） · 总库存合计 ${goods.stockSum} · 可售库存合计 ${goods.saleStockSum}</p>
+
+          ${preview.length ? `
+          <table>
+            <tr><th>规格</th><th style="text-align:right">总库存</th><th style="text-align:right">可售库存</th></tr>
+            ${skuRows}
+          </table>
+          ${moreText}` : '<p style="font-size:13px;color:#888;">详情接口未返回任何规格。</p>'}
+
+          <p style="font-size:12px;color:#888;margin-top:18px;">这是一封采样通知，任务仍在按原节奏重试，不需要人工处理。完整的原始数据见服务端日志中的「[库存不一致]」条目。</p>
         </div>
         <div class="footer">本邮件由购物助手自动发送，请勿直接回复。</div>
       </div>

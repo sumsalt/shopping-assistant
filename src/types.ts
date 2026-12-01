@@ -3,11 +3,13 @@
  */
 
 import type { Platform } from './contract/platform';
+import type { GoodsStockFlags } from './contract/task';
 
 // ==================== 平台通用类型 ====================
 
 // 平台标识定义在共享契约层，这里 re-export，保持既有 import 不变
 export type { Platform } from './contract/platform';
+export type { GoodsStockFlags } from './contract/task';
 
 /**
  * 库存查询请求参数
@@ -318,6 +320,12 @@ export interface CollectionStockResult {
   message: string;
   /** 收藏ID */
   collectId: string;
+  /**
+   * 一手的商品级库存状态位（原样保留）
+   *
+   * 收藏夹只给商品级判定，没有 SKU 明细；与商品详情对比时靠这几个字段定位差异。
+   */
+  flags?: GoodsStockFlags;
 }
 
 /**
@@ -492,6 +500,8 @@ export interface ProductSkuResult {
    * `"0"` 表示未收藏，非 0 数字是 collect_id；匿名请求恒为 `"0"`。
    */
   collectId?: string;
+  /** 一手的商品级库存状态位（原样保留，用于和收藏夹侧对比口径） */
+  flags?: GoodsStockFlags;
 }
 
 // ==================== 价格相关类型 ====================
@@ -1012,6 +1022,21 @@ export interface AutoOrderResult {
    * 这段冷却期内只检测、不重复建单，避免撞锁后被判成服务端错误。
    */
   cooldownMs?: number;
+  /**
+   * 规格阶段的现场快照（仅 stage='sku' 失败时携带）
+   *
+   * 收藏夹通道只有商品级判定，下单预检却能拿到 SKU 明细；把两侧数据一起留下来，
+   * 才能在「收藏夹说有货、下单说没货」时判断是商品级状态位滞后，还是可售库存为 0。
+   */
+  skuSnapshot?: {
+    flags?: GoodsStockFlags;
+    inStock: boolean;
+    stockMessage: string;
+    restrictionNumber: number;
+    /** 一手的销售/发货文案（如「今日已拼 12 件」），有助于判断补货状态 */
+    saleNote?: string;
+    skuList: SkuInfo[];
+  };
 }
 
 /**

@@ -13,17 +13,20 @@ import {
   createBackInStockTemplate,
   createAutoOrderTemplate,
   createAutoOrderFailedTemplate,
+  createStockVarianceTemplate,
   MAX_AUTO_ORDER_NUM,
   orderNumForRound,
   isFullNumReached,
   normalizeNum,
   type AutoOrderConfig,
+  type AutoOrderResult,
   type CollectionStockResult,
   type MonitorResult,
   type MonitorTask,
   type StockMonitorConfig,
 } from '@core'
 import type { OrderBrief, TaskKind, TaskSummary, Tone } from '@core/contract'
+import type { StockVarianceSample, SkuStockSample } from '@core/contract'
 import { ErrorCode } from '../../utils/response'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
 import { ingressKeyOf } from '../../utils/networkAddresses'
@@ -47,6 +50,8 @@ const MAX_EVENTS = 50
 const LIST_EVENT_LIMIT = 5
 const MAX_MONITOR_SKUS = 50
 const DEFAULT_DURATION = 6 * 60 * 60 // 6 小时，与前端统一的时长档位默认值一致
+/** 库存口径不一致的采样通知间隔：同一任务 30 分钟内只发一次邮件/事件，日志不受限 */
+const VARIANCE_NOTIFY_INTERVAL_MS = 30 * 60_000
 
 const num = (value: unknown, fallback: number): number => {
   const parsed = Number(value)
@@ -291,7 +296,10 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
   project(record, options = {}) {
     const state = record.state
     const policy = state.config.autoOrder
-    const events = options.full ? state.events : state.events.slice(0, LIST_EVENT_LIMIT)
+    // 列表模式剥掉差异采样的明细：一条事件可能带几十个规格，列表页不需要，详情页才给
+    const events = options.full
+      ? state.events
+      : state.events.slice(0, LIST_EVENT_LIMIT).map(({ diagnostics, ...rest }) => rest)
 
     return {
       id: record.id,
@@ -334,6 +342,17 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
                 key: 'ordered',
                 label: '已买件数',
                 value: `${state.result.orderedNum ?? 0}/${policy.num ?? 1}`,
+                tone: 'warning' as Tone,
+              },
+            ]
+          : []),
+        // 收藏夹说「有货」但下单买不到的次数：只做观测，不影响任务节奏
+        ...(state.result.varianceCount
+          ? [
+              {
+                key: 'variance',
+                label: '次库存不一致',
+                value: state.result.varianceCount,
                 tone: 'warning' as Tone,
               },
             ]
@@ -455,6 +474,109 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
     // 同货号若有其他任务订阅，不受影响；任务不再直接删收藏，漏删也能在下一轮自愈。
     unsubscribeCollection(productNo, record.id, state.collection?.accountId)
   },
+}
+
+/** 把「收藏夹说有货 + 下单说没货」的现场拼成采样（两侧数据原样保留） */
+export const buildVarianceSample = (
+  state: StockTaskState,
+  item: CollectionStockResult,
+  failure: AutoOrderResult
+): StockVarianceSample => {
+  const snapshot = failure.skuSnapshot
+  const skus: SkuStockSample[] = (snapshot?.skuList ?? []).map(sku => ({
+    skuId: sku.skuId,
+    color: sku.color,
+    size: sku.size,
+    stock: sku.stock,
+    saleStock: sku.saleStock,
+    inStock: sku.inStock,
+  }))
+
+  return {
+    at: Date.now(),
+    productId: item.productId,
+    productNo: item.productNo,
+    productName: item.productName || state.product.productName || item.productId,
+    collection: {
+      inStock: item.inStock,
+      message: item.message,
+      price: item.price,
+      collectId: item.collectId,
+      flags: item.flags ?? {},
+    },
+    goods: {
+      inStock: snapshot?.inStock ?? false,
+      stockMessage: snapshot?.stockMessage ?? '',
+      flags: snapshot?.flags ?? {},
+      restrictionNumber: snapshot?.restrictionNumber ?? -1,
+      ...(snapshot?.saleNote ? { saleNote: snapshot.saleNote } : {}),
+      skuTotal: skus.length,
+      skuInStock: skus.filter(sku => sku.inStock).length,
+      stockSum: skus.reduce((total, sku) => total + sku.stock, 0),
+      saleStockSum: skus.reduce((total, sku) => total + sku.saleStock, 0),
+      skus,
+    },
+    stage: failure.stage,
+    message: failure.message ?? '',
+  }
+}
+
+/**
+ * 记录一次库存口径不一致
+ *
+ * 日志每次全量写（单行 JSON，可直接 grep「[库存不一致]」取完整数据）；
+ * 事件与邮件按 30 分钟节流，避免同一商品等补货期间反复刷屏。
+ * 只做采集，不改变任务的重试节奏。
+ */
+const recordStockVariance = async (
+  record: TaskRecordBase<StockTaskState>,
+  state: StockTaskState,
+  item: CollectionStockResult,
+  failure: AutoOrderResult,
+  ctx: TaskRunContext
+): Promise<void> => {
+  const sample = buildVarianceSample(state, item, failure)
+  state.result.varianceCount = (state.result.varianceCount ?? 0) + 1
+
+  // 每次都留一行摘要（能看出频率与两侧状态位），完整快照只在节流窗口内写一次，
+  // 避免商品长期等补货时把日志刷爆。
+  const summary = [
+    `task=${record.id}`,
+    `product=${sample.productId}`,
+    `collect={inStock:${sample.collection.inStock},is_stockout:${sample.collection.flags.is_stockout ?? '-'},msg:${sample.collection.message}}`,
+    `detail={inStock:${sample.goods.inStock},sku:${sample.goods.skuInStock}/${sample.goods.skuTotal},saleSum:${sample.goods.saleStockSum},msg:${sample.goods.stockMessage}}`,
+    `failure=${sample.stage}:${sample.message}`,
+  ].join(' ')
+  ctx.log(`[库存不一致] ${summary}`, 'info')
+
+  if (Date.now() - (state.result.varianceNotifiedAt ?? 0) < VARIANCE_NOTIFY_INTERVAL_MS) return
+  state.result.varianceNotifiedAt = Date.now()
+  ctx.log(`[库存不一致-完整] ${JSON.stringify(sample)}`, 'info')
+
+  const detail = [
+    `收藏夹：${sample.collection.message || '有货'}${
+      sample.collection.flags.is_stockout ? `（is_stockout=${sample.collection.flags.is_stockout}）` : ''
+    }`,
+    `详情：${sample.goods.stockMessage || sample.message}`,
+    `${sample.goods.skuTotal} 个规格，可售合计 ${sample.goods.saleStockSum}`,
+  ].join(' · ')
+
+  const email = await sendEmail({
+    to: record.userEmail,
+    subject: `🔍 库存不一致：${sample.productName}`,
+    html: createStockVarianceTemplate(sample),
+  }).catch(() => ({ success: false as const }))
+
+  pushEvent(
+    state,
+    makeEvent('stock.variance', {
+      title: '收藏夹说有货，下单说没货',
+      detail,
+      tone: 'warning',
+      emailSent: Boolean(email.success),
+      diagnostics: sample,
+    })
+  )
 }
 
 /** 把一轮结果映射到 state + 事件 */
@@ -717,6 +839,11 @@ const runCollectionStockMonitor = (
             result.orderError = orderResult.message
             result.orderUncertain = orderResult.uncertain
             ctx.log(`收藏夹通道下单失败：${orderResult.message}`, 'warn')
+            // 收藏夹说「有货」、下单预检说「买不到」：把两侧现场采样下来，
+            // 用于事后判断是商品级状态位滞后，还是可售库存为 0。只采集，不改重试节奏。
+            if (orderResult.stage === 'sku' && item.inStock) {
+              await recordStockVariance(record, state, item, orderResult, ctx)
+            }
             // 可重试（无货 / 被抢完 / 冷却中）：本轮不结束任务，下一轮再试
             applyResult(record, state, result, ctx)
             ctx.save()

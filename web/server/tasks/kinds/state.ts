@@ -73,6 +73,10 @@ export interface StockTaskState {
     orderStage?: string
     orderUncertain?: boolean
     orderAttempts?: number
+    /** 收藏夹与商品详情库存口径不一致的累计次数（每次采集 +1，不等同于重试次数） */
+    varianceCount?: number
+    /** 最近一次不一致采样通知的时间（邮件/事件 30 分钟节流用） */
+    varianceNotifiedAt?: number
   }
   events: TaskEvent[]
   /** 自动续期钩子的一次性守卫 */
