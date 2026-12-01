@@ -241,8 +241,13 @@ payload 顶层，新 stock/price 任务固化到 record；**老任务没有 `acc
 | 价格监控 | 登录态（强制） | 5s |
 
 到货检测的代价是价格回退 `alone_price`，邮件带「游客参考价」标注；有货判定
-（`is_stockout` / `is_on_sale` / `goods_status`）与下单所需的 `goods_no`、`color/size`
-实测匿名与登录态完全一致。
+（`is_stockout` / `is_on_sale` / `goods_status` / `is_apply_replenishment`）与下单所需的
+`goods_no`、`color/size` 实测匿名与登录态完全一致。
+
+> 判货必须带 `is_apply_replenishment`：售罄商品的 `is_stockout` / `is_on_sale` /
+> `goods_status` 仍是 `0 / 1 / 1`（与正常商品相同），只有该字段从 `1` 变成 `3`。
+> 取值：1 正常 / 2 断货 / 3 售罄 / 4 下架。另注 `goods_in_stock` 不可作判据——
+> 实测正常商品为 `0`、售罄商品反而是 `1`。
 
 ## 四、下单与规格
 

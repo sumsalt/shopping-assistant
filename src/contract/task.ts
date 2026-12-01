@@ -50,12 +50,14 @@ export interface GoodsStockFlags {
   is_stockout?: string
   /** 是否在售：1 在售 / 0 停售 */
   is_on_sale?: string
-  /** 商品状态：1 正常 / 2 下架 */
+  /** 商品状态：1 正常 / 2 断货（下架看 is_apply_replenishment） */
   goods_status?: string
   /** 是否有货标记：1 有货（详情接口额外返回） */
   goods_in_stock?: string
   /** 是否补货中：1 补货中 / 2 未补货 */
   is_replenish?: string
+  /** 商品可售状态：1 正常 / 2 断货 / 3 售罄 / 4 下架（售罄唯一可辨识字段） */
+  is_apply_replenishment?: string
   /** 一手内部购买状态机（详情接口返回） */
   buy_status?: string
   /** 是否满足起订量（详情接口返回） */

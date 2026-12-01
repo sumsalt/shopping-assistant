@@ -60,7 +60,12 @@ describe('mapToPriceSnapshot - 价格快照同时带出库存状态', () => {
 
   it('下架时 inStock 为 false，文案取 remind_off_sale', () => {
     const snapshot = mapToPriceSnapshot(
-      createMockGoodsData({ goods_status: '2', remind_off_sale: '已下架，不再补货' })
+      createMockGoodsData({
+        goods_status: '1',
+        is_stockout: '1',
+        is_apply_replenishment: '4',
+        remind_off_sale: '已下架，不再补货',
+      })
     );
     expect(snapshot.inStock).toBe(false);
     expect(snapshot.stockMessage).toContain('下架');
@@ -79,20 +84,33 @@ describe('getStockMessage - 库存状态描述', () => {  it('当有货时，应
 
   it('当下架时，应返回下架提示信息', () => {
     const data = createMockGoodsData({
-      goods_status: '2',
+      goods_status: '1',
+      is_stockout: '1',
+      is_apply_replenishment: '4',
       remind_off_sale: '该商品已经下架，无法购买',
     });
     expect(getStockMessage(data, false)).toBe('该商品已经下架，无法购买');
   });
 
   it('当下架且无提示信息时，应返回默认下架信息', () => {
-    const data = createMockGoodsData({ goods_status: '2', remind_off_sale: '' });
+    const data = createMockGoodsData({
+      goods_status: '1',
+      is_stockout: '1',
+      is_apply_replenishment: '4',
+      remind_off_sale: '',
+    });
     expect(getStockMessage(data, false)).toBe('商品已下架');
   });
 
   it('当停售时，应返回"商品已停售"', () => {
     const data = createMockGoodsData({ is_on_sale: '0' });
     expect(getStockMessage(data, false)).toBe('商品已停售');
+  });
+
+  it('当售罄时，应返回"商品已售罄"（其余三个状态位都还是正常值）', () => {
+    // 抓包实测：is_stockout=0 / is_on_sale=1 / goods_status=1，只有 is_apply_replenishment=3
+    const data = createMockGoodsData({ is_apply_replenishment: '3' });
+    expect(getStockMessage(data, false)).toBe('商品已售罄');
   });
 });
 
@@ -199,8 +217,19 @@ describe('isCollectionItemInStock - 收藏夹商品库存状态判断', () => {
     expect(isCollectionItemInStock(data)).toBe(false);
   });
 
-  it('当 goods_status 为 "2" 时，应返回 false（下架）', () => {
+  it('当 goods_status 为 "2" 时，应返回 false（断货）', () => {
     const data = createMockCollectionData({ goods_status: '2' });
+    expect(isCollectionItemInStock(data)).toBe(false);
+  });
+
+  it('当 is_apply_replenishment 为 "3" 时，应返回 false（售罄）', () => {
+    // 售罄是唯一一个三个状态位都显示「正常」的不可售状态
+    const data = createMockCollectionData({ is_apply_replenishment: '3' });
+    expect(isCollectionItemInStock(data)).toBe(false);
+  });
+
+  it('当 is_apply_replenishment 为 "4" 时，应返回 false（下架）', () => {
+    const data = createMockCollectionData({ is_apply_replenishment: '4' });
     expect(isCollectionItemInStock(data)).toBe(false);
   });
 });
@@ -222,8 +251,18 @@ describe('getCollectionItemMessage - 收藏夹商品状态描述', () => {
   });
 
   it('当下架时，应返回"商品已下架"', () => {
-    const data = createMockCollectionData({ goods_status: '2' });
+    const data = createMockCollectionData({ is_stockout: '1', is_on_sale: '0', is_apply_replenishment: '4' });
     expect(getCollectionItemMessage(data, false)).toBe('商品已下架');
+  });
+
+  it('当售罄时，应返回"商品已售罄"', () => {
+    const data = createMockCollectionData({ is_apply_replenishment: '3' });
+    expect(getCollectionItemMessage(data, false)).toBe('商品已售罄');
+  });
+
+  it('当断货时，应返回"商品已断货"', () => {
+    const data = createMockCollectionData({ goods_status: '2', is_stockout: '1', is_apply_replenishment: '2' });
+    expect(getCollectionItemMessage(data, false)).toBe('商品已断货');
   });
 
   it('当停售时，应返回"商品已停售"', () => {

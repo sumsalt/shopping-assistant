@@ -49,7 +49,8 @@
 | `goods_id` | 商品 ID | 333816379 |
 | `goods_no` | 商品货号 | 1350300027 |
 | `goods_name` | 商品标题 | 冬上新！【美美桑蕾】…HL103#WT3 |
-| `goods_status` | 商品状态：1 正常 / 2 下架 | 1 |
+| `goods_status` | 商品状态：1 正常 / 2 断货（下架看 `is_apply_replenishment=4`） | 1 |
+| `is_apply_replenishment` | 可售状态：1 正常 / 2 断货 / 3 售罄 / 4 下架；**售罄唯一可辨识字段** | 1 |
 | `is_on_sale` | 是否在售：1 在售 / 0 停售 | 1 |
 | `is_stockout` | 是否缺货：1 缺货 / 0 有货 | 0 |
 | `goods_in_stock` | 是否有货标记（1 有货） | 1 |

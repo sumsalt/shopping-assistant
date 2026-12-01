@@ -86,15 +86,26 @@ export const mapYishouAddress = (raw: YishouAddressRaw): YishouAddress => ({
  * 有货判定（商品详情 / 收藏夹 / Tab 列表共用）
  *
  * 任一条件成立即视为无货：
- *   1. is_stockout === '1'（缺货）
- *   2. is_on_sale === '0'（停售）
- *   3. goods_status === '2'（下架）
+ *   1. is_apply_replenishment === '2' / '3' / '4'（断货 / 售罄 / 下架）
+ *   2. is_stockout === '1'（缺货）
+ *   3. is_on_sale === '0'（停售）
+ *   4. goods_status === '2'（断货）
+ *
+ * 第 1 条是关键：售罄商品的 is_stockout / is_on_sale / goods_status 与正常商品
+ * 完全一致（0 / 1 / 1），只有 is_apply_replenishment 从 1 变成 3。漏掉它就会
+ * 把「已售罄」一直当有货，监控每轮都去加购结算，而 SKU 可售库存全是 0。
+ *
+ * 用黑名单而非白名单：一手可能新增状态值，未知值维持原有判断，避免误伤在售商品。
+ * 注意 goods_in_stock 不能当判据——实测正常商品是 0、售罄商品反而是 1。
  */
 const isAvailable = (data: {
   is_stockout?: string;
   is_on_sale?: string;
   goods_status?: string;
+  is_apply_replenishment?: string;
 }): boolean => {
+  const saleState = data.is_apply_replenishment;
+  if (saleState === '2' || saleState === '3' || saleState === '4') return false;
   if (data.is_stockout === '1') return false;
   if (data.is_on_sale === '0') return false;
   if (data.goods_status === '2') return false;
@@ -119,6 +130,7 @@ export const pickStockFlags = (
     goods_status?: string;
     goods_in_stock?: string;
     is_replenish?: string;
+    is_apply_replenishment?: string;
     buy_status?: string | number;
     enough_number?: string | number;
     restriction_number?: number;
@@ -129,6 +141,9 @@ export const pickStockFlags = (
   ...(data.goods_status !== undefined ? { goods_status: String(data.goods_status) } : {}),
   ...(data.goods_in_stock !== undefined ? { goods_in_stock: String(data.goods_in_stock) } : {}),
   ...(data.is_replenish !== undefined ? { is_replenish: String(data.is_replenish) } : {}),
+  ...(data.is_apply_replenishment !== undefined
+    ? { is_apply_replenishment: String(data.is_apply_replenishment) }
+    : {}),
   ...(data.buy_status !== undefined ? { buy_status: String(data.buy_status) } : {}),
   ...(data.enough_number !== undefined ? { enough_number: String(data.enough_number) } : {}),
   ...(typeof data.restriction_number === 'number'
@@ -139,8 +154,11 @@ export const pickStockFlags = (
 /** 商品详情状态文案 */
 export const getStockMessage = (data: YishouGoodsData, inStock: boolean): string => {
   if (inStock) return '商品有货，可以购买';
+  if (data.is_apply_replenishment === '3') return '商品已售罄';
+  // 断货：goods_status=2；下架：saleState=4（详情侧断货也带 4，靠 goods_status 区分）
+  if (data.goods_status === '2' || data.is_apply_replenishment === '2') return '商品已断货';
+  if (data.is_apply_replenishment === '4') return data.remind_off_sale || '商品已下架';
   if (data.is_stockout === '1') return '商品暂时缺货';
-  if (data.goods_status === '2') return data.remind_off_sale || '商品已下架';
   if (data.is_on_sale === '0') return '商品已停售';
   return '商品无货';
 };
@@ -151,10 +169,16 @@ export const getCollectionItemMessage = (
   inStock: boolean
 ): string => {
   if (inStock) return '商品有货，可以购买';
+  const saleState = data.is_apply_replenishment;
+  if (saleState === '3') return '商品已售罄';
+  // 收藏夹：2=断货（goods_status 也是 2），4=下架；详情侧断货同样落在 4，靠 goods_status 区分
+  if (saleState === '2' || data.goods_status === '2') {
+    return data.is_replenish === '1' ? '商品缺货补货中' : '商品已断货';
+  }
+  if (saleState === '4') return '商品已下架';
   if (data.is_stockout === '1') {
     return data.is_replenish === '1' ? '商品缺货补货中' : '商品暂时缺货';
   }
-  if (data.goods_status === '2') return '商品已下架';
   if (data.is_on_sale === '0') return '商品已停售';
   return '商品无货';
 };

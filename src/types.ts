@@ -76,12 +76,19 @@ export interface YishouGoodsData {
   shop_price: string;
   /** 商品缩略图 */
   goods_thumb: string;
-  /** 商品状态：1-正常，2-下架 */
+  /** 商品状态：1-正常，2-断货（下架看 is_apply_replenishment=4） */
   goods_status: string;
   /** 是否在售：1-在售，0-停售 */
   is_on_sale: string;
   /** 是否缺货：1-缺货，0-有货 */
   is_stockout: string;
+  /**
+   * 商品可售状态枚举：1-正常，2-断货，3-售罄，4-下架
+   *
+   * 售罄时 is_stockout / is_on_sale / goods_status 仍与正常商品一致，
+   * 只有这个字段能区分，判定有货必须带上它。
+   */
+  is_apply_replenishment?: string;
   /** 收藏 ID：0-未收藏，非 0-已收藏（登录态下返回） */
   collect_id?: string;
   /** 颜色（可能为空） */
@@ -198,7 +205,7 @@ export interface YishouCollectionGoodsData {
   goods_thumb: string;
   /** 商品主图 */
   goods_img: string;
-  /** 商品状态：1-正常，2-下架 */
+  /** 商品状态：1-正常，2-断货（下架看 is_apply_replenishment=4） */
   goods_status: string;
   /** 是否在售：1-在售，0-停售 */
   is_on_sale: string;
@@ -206,6 +213,13 @@ export interface YishouCollectionGoodsData {
   is_stockout: string;
   /** 是否补货：1-补货中，2-未补货 */
   is_replenish: string;
+  /**
+   * 商品可售状态枚举：1-正常，2-断货，3-售罄，4-下架
+   *
+   * 售罄时 is_stockout / is_on_sale / goods_status 仍与正常商品一致，
+   * 只有这个字段能区分，判定有货必须带上它。
+   */
+  is_apply_replenishment?: string;
   /** 收藏ID */
   collect_id?: string;
   /** 市场名称 */
@@ -240,7 +254,7 @@ export interface YishouTabGoodsData {
   goods_thumb: string;
   /** 商品主图 */
   goods_img: string;
-  /** 商品状态：1-正常，2-下架 */
+  /** 商品状态：1-正常，2-断货（下架看 is_apply_replenishment=4） */
   goods_status: string;
   /** 是否在售：1-在售，0-停售 */
   is_on_sale: string;
@@ -248,6 +262,13 @@ export interface YishouTabGoodsData {
   is_stockout: string;
   /** 是否补货：1-补货中，2-未补货 */
   is_replenish: string;
+  /**
+   * 商品可售状态枚举：1-正常，2-断货，3-售罄，4-下架
+   *
+   * 售罄时 is_stockout / is_on_sale / goods_status 仍与正常商品一致，
+   * 只有这个字段能区分，判定有货必须带上它。
+   */
+  is_apply_replenishment?: string;
   /** 收藏 ID：0-未收藏，非 0-已收藏（登录态下返回） */
   collect_id?: string;
   /** 商品货号 */
