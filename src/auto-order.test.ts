@@ -1,5 +1,5 @@
 /**
- * 自动下单编排层：地址 → 规格 → 结算准备 → 建单
+ * 自动下单编排层：规格 → 地址 → 结算准备 → 建单
  *
  * 编排层只做业务决策，协议细节由适配器封装。这里用假的 prepareCheckout / createOrder
  * 覆盖：多规格合单、库存削减、残留检测、失败语义、支付方式回落、precheck 不建单。
@@ -157,6 +157,8 @@ describe('placeAutoOrder', () => {
     expect(result.stage).toBe('sku')
     expect(result.retryable).toBe(true)
     expect(adapter.prepareCheckout).not.toHaveBeenCalled()
+    // 先查规格再取地址：规格全无货时不该白白多打一次地址接口
+    expect(adapter.getAddresses).not.toHaveBeenCalled()
   })
 
   it('结算时已无库存：放弃结算并标记可重试', async () => {

@@ -285,7 +285,10 @@ type PrepareOutcome =
   | { ok: false; result: AutoOrderResult };
 
 /**
- * 准备阶段：地址 → 规格 → 结算准备（适配器内部完成加购/购物车/算折/结算）
+ * 准备阶段：规格 → 地址 → 结算准备（适配器内部完成加购/购物车/算折/结算）
+ *
+ * 先查规格再取地址：规格级无货是最常见的失败（收藏夹通道尤其明显——商品级说有货，
+ * 每个规格的 saleStock 却都是 0），先查能省掉一次取地址请求，失败阶段也更准确。
  *
  * 适配器 prepareCheckout 内部会自己清理失败时残留的购物车；
  * 这里只在「结算成功但业务校验不通过」时主动 discardCheckout。
@@ -299,24 +302,10 @@ const prepareOrder = async (
   let num = requestedNum;
   const wantedSkus = (skus || []).filter(Boolean);
   let ready: CheckoutReady | null = null;
-  let stage: AutoOrderStage = 'address';
+  let stage: AutoOrderStage = 'sku';
 
   try {
-    // ① 地址：优先用指定地址；指定地址已被删除/改 ID 时回退到第一个，
-    //    避免账号地址变动就让自动下单整个失败。仅当账号完全无地址才报错。
-    const addresses = await adapter.getAddresses();
-    const address = (config.addressId
-      ? addresses.find(item => item.addressId === config.addressId)
-      : undefined) ?? addresses[0];
-
-    if (!address) {
-      return {
-        ok: false,
-        result: failure('address', '一手账号没有收货地址，请先在 App 中添加', { num: requestedNum }),
-      };
-    }
-
-    // ② 规格：指定了 SKU 就只在这些里挑，否则全部规格都可参与。
+    // ① 规格：指定了 SKU 就只在这些里挑，否则全部规格都可参与。
     // 下单预检走适配器的 bypass 通道（order.checkout），不受闸门排队拖慢；
     // 库存监控的检测链路走闸门，两条链路互不影响。
     stage = 'sku';
@@ -356,6 +345,21 @@ const prepareOrder = async (
     num = allocation.reduce((total, item) => total + item.num, 0);
     const skuLabel = allocation.map(item => skuLabelOf(item.sku)).join('、');
     const addedSkus = new Set(allocation.map(item => item.sku.skuId));
+
+    // ② 地址：优先用指定地址；指定地址已被删除/改 ID 时回退到第一个，
+    //    避免账号地址变动就让自动下单整个失败。仅当账号完全无地址才报错。
+    stage = 'address';
+    const addresses = await adapter.getAddresses();
+    const address = (config.addressId
+      ? addresses.find(item => item.addressId === config.addressId)
+      : undefined) ?? addresses[0];
+
+    if (!address) {
+      return {
+        ok: false,
+        result: failure('address', '一手账号没有收货地址，请先在 App 中添加', { num: requestedNum }),
+      };
+    }
 
     // ③ 结算准备：协议层一次做完加购 → 购物车明细 → 算折 → 结算确认
     stage = 'cart';
@@ -515,7 +519,7 @@ export const placeAutoOrder = async (
 };
 
 /**
- * 预检：完整走一遍「地址 → 规格 → 结算准备」，然后清掉购物车
+ * 预检：完整走一遍「规格 → 地址 → 结算准备」，然后清掉购物车
  *
  * 用来在创建监控任务前确认参数正确、大概多少钱，不会生成订单。
  */
