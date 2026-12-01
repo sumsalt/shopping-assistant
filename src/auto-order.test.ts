@@ -8,7 +8,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { StockCheckError, StockCheckErrorType } from './types'
 import type { AutoOrderAdapter } from './auto-order'
-import { placeAutoOrder, precheckAutoOrder } from './auto-order'
+import { DISCOUNT_RECHECK_COOLDOWN_MS, placeAutoOrder, precheckAutoOrder } from './auto-order'
 import type {
   CheckoutReady,
   YishouAddress,
@@ -200,6 +200,27 @@ describe('placeAutoOrder', () => {
     expect(result.stage).toBe('create')
     expect(result.uncertain).toBe(true)
     expect(result.message).toContain('锁单')
+    expect(adapter.discardCheckout).toHaveBeenCalled()
+  })
+
+  it('建单时补贴优惠变动：按可重试处理，30 秒后重新结算', async () => {
+    const adapter = createAdapter({
+      createOrder: vi
+        .fn()
+        .mockRejectedValue(
+          new StockCheckError(
+            StockCheckErrorType.API_ERROR,
+            '一手平台 API 错误: 有商品补贴发生优惠变动，订单优惠价格已重新计算'
+          )
+        ),
+    })
+    const result = await placeAutoOrder(adapter, params)
+
+    expect(result.success).toBe(false)
+    expect(result.stage).toBe('create')
+    expect(result.retryable).toBe(true)
+    expect(result.cooldownMs).toBe(DISCOUNT_RECHECK_COOLDOWN_MS)
+    // 结算上下文已失效，购物车必须清掉，下一轮重新加购结算
     expect(adapter.discardCheckout).toHaveBeenCalled()
   })
 

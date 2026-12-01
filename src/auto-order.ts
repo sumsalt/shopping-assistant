@@ -132,6 +132,20 @@ export const CREATE_LOCK_COOLDOWN_MS = 3 * 60_000;
 const isOutOfStockMessage = (message: string): boolean =>
   /库存不足|售罄|抢完|已售完|下架|补货|无货|已抢光|该规格|不存在/.test(message);
 
+/**
+ * 结算优惠变动后的重新结算间隔
+ *
+ * 平台在「确认结算 → 提交订单」之间会复核补贴/优惠，促销名额或档位一变就拒绝
+ * 按旧价建单。这类失败还不算没货，下一轮重新走加购 + 结算即可拿到新价；
+ * 但重试前必须重新准备结算，给 30 秒缓冲既避免 1 秒监控间隔下连续打建单接口，
+ * 也不用像「订单支付中」锁单那样等满 3 分钟。
+ */
+export const DISCOUNT_RECHECK_COOLDOWN_MS = 30_000;
+
+/** 判断错误是否属于「结算优惠变了，需要按新价重新结算」 */
+const isDiscountChangedMessage = (message: string): boolean =>
+  /补贴|优惠.{0,8}(变动|变化|调整)|优惠价格已重新计算/.test(message);
+
 /** 判断错误是否属于登录态问题 */
 const isAuthMessage = (message: string): boolean => /登录|token|未授权/i.test(message);
 
@@ -513,6 +527,14 @@ export const placeAutoOrder = async (
     }
     if (isOutOfStockMessage(message)) {
       return failure('create', message, { retryable: true, cooldownMs: CREATE_LOCK_COOLDOWN_MS, num });
+    }
+    // 优惠变动不是没货，商品仍在架；下一轮重新结算拿新价即可，不必停任务
+    if (isDiscountChangedMessage(message)) {
+      return failure('create', message, {
+        retryable: true,
+        cooldownMs: DISCOUNT_RECHECK_COOLDOWN_MS,
+        num,
+      });
     }
     return failure('create', message, { cooldownMs: CREATE_LOCK_COOLDOWN_MS, num });
   }
