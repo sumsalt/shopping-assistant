@@ -270,6 +270,8 @@ export {
 export type { AuditEvent, AuditSnapshot } from './utils/request-audit';
 export { getAuditPolicy } from './utils/audit-policy';
 export type { AuditPolicy, AuditThresholds } from './utils/audit-policy';
+// 运维邮箱：审计告警、库存口径采样这类「系统自查」邮件统一发这里（自发自收）
+export { opsMailbox } from './utils/ops-mailbox';
 
 // ==================== 共享契约层 ====================
 // 任务与商品/订单的统一类型，服务端与前端共用；Platform/AdapterConfig 仍从原出口导出。

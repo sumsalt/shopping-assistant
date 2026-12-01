@@ -15,6 +15,7 @@
  */
 
 import { getAuditPolicy, type AuditPolicy } from './audit-policy';
+import { opsMailbox } from './ops-mailbox';
 import { getGateStats, onGateIntervalChange, type GateIdentity, type GateFlow } from './request-gate';
 import { isGateBypassed } from './rate-policy';
 import { ensureEmailServiceConfigured, sendEmail } from '../email';
@@ -147,8 +148,7 @@ const canSend = (): boolean => {
 };
 
 /** 告警收件人：优先 AUDIT_ALERT_TO，否则自发自收（SMTP_USER） */
-const recipientOf = (policy: AuditPolicy): string =>
-  policy.alertTo || process.env.SMTP_USER?.trim() || 'sumsalt@qq.com';
+const recipientOf = (policy: AuditPolicy): string => policy.alertTo || opsMailbox();
 
 /** 异步发信，异常吞掉 */
 const deliver = (policy: AuditPolicy, subject: string, text: string): void => {

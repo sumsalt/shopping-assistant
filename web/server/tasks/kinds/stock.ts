@@ -14,6 +14,7 @@ import {
   createAutoOrderTemplate,
   createAutoOrderFailedTemplate,
   createStockVarianceTemplate,
+  opsMailbox,
   MAX_AUTO_ORDER_NUM,
   orderNumForRound,
   isFullNumReached,
@@ -526,6 +527,7 @@ export const buildVarianceSample = (
  *
  * 日志每次全量写（单行 JSON，可直接 grep「[库存不一致]」取完整数据）；
  * 事件与邮件按 30 分钟节流，避免同一商品等补货期间反复刷屏。
+ * 邮件发运维邮箱（与审计告警一致，自发自收），不占用户信箱。
  * 只做采集，不改变任务的重试节奏。
  */
 const recordStockVariance = async (
@@ -561,8 +563,10 @@ const recordStockVariance = async (
     `${sample.goods.skuTotal} 个规格，可售合计 ${sample.goods.saleStockSum}`,
   ].join(' · ')
 
+  // 与审计告警一致：这类「系统自查」邮件自发自收，发到运维邮箱而非任务创建者，
+  // 避免排查类噪音占用用户信箱；用户侧只保留任务卡上的「N 次库存不一致」与事件。
   const email = await sendEmail({
-    to: record.userEmail,
+    to: opsMailbox(),
     subject: `🔍 库存不一致：${sample.productName}`,
     html: createStockVarianceTemplate(sample),
   }).catch(() => ({ success: false as const }))
