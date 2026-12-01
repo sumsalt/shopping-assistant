@@ -2,7 +2,7 @@
  * tab.create：Tab / 优惠券两种来源的入参校验与 state 落盘
  */
 import { describe, expect, it } from 'vitest'
-import { normalizePageSize, tabDefinition } from './tab'
+import { normalizeInterval, normalizePageSize, tabDefinition } from './tab'
 import { TaskApiError } from '../engine/types'
 import type { TabTaskState } from './state'
 
@@ -66,5 +66,37 @@ describe('每页条数归一', () => {
   it('显式传更大值保持不变', () => {
     expect(normalizePageSize(60)).toBe(60)
     expect(normalizePageSize('80')).toBe(80)
+  })
+})
+
+describe('检测间隔归一', () => {
+  it('允许低到 1 秒', () => {
+    expect(normalizeInterval(1)).toBe(1)
+    expect(normalizeInterval('1')).toBe(1)
+  })
+
+  it('0 / 负数抬到 1 秒，避免核心循环启动校验失败', () => {
+    expect(normalizeInterval(0)).toBe(1)
+    expect(normalizeInterval(-5)).toBe(1)
+  })
+
+  it('未配置按 60 秒', () => {
+    expect(normalizeInterval(undefined)).toBe(60)
+    expect(normalizeInterval('')).toBe(60)
+    expect(normalizeInterval('abc')).toBe(60)
+  })
+
+  it('常规值原样保留', () => {
+    expect(normalizeInterval(30)).toBe(30)
+    expect(normalizeInterval('120')).toBe(120)
+  })
+
+  it('create 落盘使用归一后的间隔', async () => {
+    const state = await createdState({
+      tabId: '146453',
+      tabName: '女装',
+      config: { mode: 'accumulate', interval: 1 },
+    })
+    expect(state.config.interval).toBe(1)
   })
 })

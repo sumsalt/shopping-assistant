@@ -43,6 +43,19 @@ const num = (value: unknown, fallback: number): number => {
 export const normalizePageSize = (value: unknown): number => Math.max(40, num(value, 40))
 
 /**
+ * 检测间隔归一：最低 1 秒，未配置按 60 秒
+ *
+ * Tab 监控一轮只有几次翻页请求，间隔调小能更快发现上新；核心循环内部有
+ * 请求闸门兜底，1 秒不会打出突发流量。存量任务的 interval 可能为 0 / 负数，
+ * 统一抬到 1，避免 createCancellableMonitor 启动时校验失败。
+ */
+export const normalizeInterval = (value: unknown): number => {
+  // 空串在 Number('') 里是 0，会被误抬成 1 秒；未填就是默认 60 秒
+  if (value === undefined || value === null || String(value).trim() === '') return 60
+  return Math.max(1, Math.round(num(value, 60)))
+}
+
+/**
  * 规范化每日重建时刻列表：只接受 "HH:mm"（0-23:00-59），去重、排序、最多 10 个。
  * 非法项丢弃；全部非法时返回 undefined（交给 core 用默认值）。
  */
@@ -104,7 +117,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           source,
           ...(source === 'coupon' ? { couponId } : {}),
           mode: body?.config?.mode === 'diff' ? 'diff' : 'accumulate',
-          interval: num(body?.config?.interval, 60),
+          interval: normalizeInterval(body?.config?.interval),
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
           ...(body?.config?.pageSize !== undefined ? { pageSize: normalizePageSize(body.config.pageSize) } : {}),
@@ -169,6 +182,12 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     const pageSize = normalizePageSize(state.config.pageSize)
     if (state.config.pageSize !== pageSize) {
       state.config.pageSize = pageSize
+    }
+
+    // 检测间隔同样归一：老任务可能落盘 0 / 负数，抬到 1 秒再交给核心循环
+    const interval = normalizeInterval(state.config.interval)
+    if (state.config.interval !== interval) {
+      state.config.interval = interval
     }
 
     const config: TabMonitorConfig = {
