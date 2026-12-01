@@ -118,7 +118,6 @@ export {
   createPriceChangeTemplate,
   createAutoOrderTemplate,
   createAutoOrderFailedTemplate,
-  createStockVarianceTemplate,
   createRenewEndingSoonTemplate,
 } from './email';
 export type {
