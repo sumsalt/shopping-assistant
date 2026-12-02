@@ -66,6 +66,43 @@ describe('任务视图投影', () => {
     expect(summary.stats.find(s => s.key === 'stock')).toBeUndefined()
   })
 
+  it('price：补收藏熔断优先于下单提示，直接告诉用户去取消收藏', () => {
+    const state: PriceTaskState = {
+      product: { productId: '339789599', productName: '测试商品', productNo: 'PN1' },
+      config: { interval: 60, notifyOn: 'any', minPriceDelta: 0.01, channel: 'collection' },
+      collection: {
+        productNo: 'PN1',
+        collectId: '',
+        accountId: 'acc_1',
+        blocked: { at: 1_700_000_000_000, attempts: 3, message: '请到 App 取消收藏后重新收藏' },
+      },
+      checkCount: 0,
+      detectedCount: 0,
+      events: [],
+    }
+    const summary = priceDefinition.project(base({ state }))
+    expect(summary.notice?.type).toBe('collection_blocked')
+    expect(summary.notice?.tone).toBe('danger')
+    expect(summary.notice?.detail).toContain('取消收藏')
+  })
+
+  it('stock：补收藏熔断时展示人工处理提示', () => {
+    const state: StockTaskState = {
+      product: { productId: '339789599', productName: '测试商品', productNo: 'PN1' },
+      config: { interval: 60, duration: 3600, channel: 'collection' },
+      collection: {
+        productNo: 'PN1',
+        collectId: '',
+        blocked: { at: 1_700_000_000_000, attempts: 4, message: '请到 App 取消收藏后重新收藏' },
+      },
+      result: { checkCount: 0, errorCount: 0, detected: false },
+      events: [],
+    }
+    const summary = stockDefinition.project(base({ kind: 'stock', state }))
+    expect(summary.notice?.type).toBe('collection_blocked')
+    expect(summary.notice?.tone).toBe('danger')
+  })
+
   it('price：快照有货 → 列表多一个「有货」胶囊', () => {
     const state: PriceTaskState = {
       product: { productId: '339789599', productName: '测试商品' },
