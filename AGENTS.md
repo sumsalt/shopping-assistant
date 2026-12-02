@@ -48,6 +48,7 @@ sshpass -p '<服务器密码>' ssh ubuntu@43.143.118.204 \
   - 排队上限 60 秒（`GATE_MAX_WAIT_MS`，超过即丢弃并计入审计告警）；正常排队 = 间隔 × 队列深度，实测个位数，60 秒已足够。订单续期 `order.renew` 豁免闸门（时效敏感，排队即过期），改由策略表 300ms 读间隔 / 5s 写间隔控节奏。
   - 到货 / 价格监控去掉了固定 `sleep` 检测间隔，轮次节奏完全交给闸门；`interval` 仅作配置展示与时长边界预估。
   - 账号表新增 `localAddress`（出口网卡 IP），可在账号管理里手动分配；HTTP 出口用 `localAddress` 绑定网卡并进对应 IP 桶。留空进 `ip:default`。
+  - **IP 桶按「出口」归并，不按网卡地址**：`GateOptions.ipAliases` 把同一公网出口的多条路径映射到同一个桶键。启动时 `buildEgressAliases()` 用 UDP connect（只让内核选路、不发包）探测默认路由的本机地址，`default` 归到该网卡；有公网 IP 的网卡按公网 IP 归并（两块网卡经 NAT 共用 EIP 也会合并）。否则「匿名/未绑定走 default」与「绑定网卡账号」会各占一个桶，合计放行速率翻倍，等于绕过限流。多网卡且探测失败时不猜，`default` 保持独立；设置页「刷新网卡」（`/api/network/addresses?refresh=1`）会同步重建别名表。
 - 实验服务器：`ubuntu@1.13.23.184`（密码同主线），应用目录同为 `/var/www/shopping-assistant`，PM2 名 `shopping-assistant`。数据是主线库的一致性快照（accounts 13 / tasks 52 / shop_blacklist 2）。
   - 访问地址：`http://1.13.23.184/`（Nginx 监听 80 反代到本机 3000，未绑域名，server_name `_`）。本机 80 / 公网 80 均已验证通（302 → /login）。
   - 从主线拷到实验机的四类东西：`.output`（应用代码）、`ecosystem.config.cjs`（环境变量，7 个 key，md5 与主线一致）、`data/tasks.db`（SQLite 一致性快照）、`config/users.json`（应用登录账号 yanxia/wxt；初次迁移漏了，已补，热加载生效）。

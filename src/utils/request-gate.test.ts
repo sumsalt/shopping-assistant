@@ -397,3 +397,67 @@ describe('request-gate 分时段窗口', () => {
     expect(opts.windows[0].uidMs).toBe(3_000);
   });
 });
+
+describe('出口别名', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    resetRequestGate();
+    configureRequestGate({ ipIntervalMs: 1_000, uidIntervalMs: 2_000, maxWaitMs: 60_000 });
+  });
+
+  afterEach(() => {
+    resetRequestGate();
+    vi.useRealTimers();
+  });
+
+  it('default 与绑定该出口的网卡地址共用一个 IP 桶', async () => {
+    // 线上形态：匿名监控走默认路由，账号绑定 10.10.0.14，实际是同一条公网出口
+    configureRequestGate({ ipAliases: { default: '10.10.0.14' } });
+
+    await acquireRequestSlot(identity({ flow: 'monitor.stock', queueKey: 'anon' }));
+
+    let granted = false;
+    const bound = acquireRequestSlot(
+      identity({ flow: 'collection.sync', queueKey: 'bound', localAddress: '10.10.0.14' })
+    ).then(() => {
+      granted = true;
+    });
+
+    await advance(900);
+    // 不合并的话这里会立刻放行（两个桶各有一个令牌），合计速率翻倍
+    expect(granted).toBe(false);
+
+    await advance(200);
+    await bound;
+    expect(granted).toBe(true);
+    expect(getGateOptions().ipAliases).toEqual({ default: '10.10.0.14' });
+  });
+
+  it('没有别名时两个地址互不影响（行为与改动前一致）', async () => {
+    await acquireRequestSlot(identity({ flow: 'monitor.stock', queueKey: 'anon' }));
+
+    let granted = false;
+    const other = acquireRequestSlot(
+      identity({ flow: 'collection.sync', queueKey: 'bound', localAddress: '10.10.0.14' })
+    ).then(() => {
+      granted = true;
+    });
+
+    await advance(50);
+    await other;
+    expect(granted).toBe(true);
+  });
+
+  it('别名表丢弃空值、自引用，避免配置错误把桶改坏', () => {
+    const opts = configureRequestGate({
+      ipAliases: { default: '10.10.0.14', '10.10.0.15': '', '10.10.0.16': '10.10.0.16' },
+    });
+    expect(opts.ipAliases).toEqual({ default: '10.10.0.14' });
+  });
+
+  it('reset 会清掉别名，测试与重载之间不串味', () => {
+    configureRequestGate({ ipAliases: { default: '10.10.0.14' } });
+    resetRequestGate();
+    expect(getGateOptions().ipAliases).toEqual({});
+  });
+});

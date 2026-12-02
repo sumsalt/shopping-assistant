@@ -88,6 +88,17 @@ export interface GateOptions {
   maxWaitMs: number;
   /** 分时段窗口；按顺序匹配，取第一个命中的启用窗口 */
   windows: GateWindow[];
+  /**
+   * 出口别名表：把「网卡地址 / default」映射到同一个出口键，用于跨网卡合并限流。
+   *
+   * 同一张公网出口可能对应多个 localAddress：未绑定网卡的请求走系统默认路由（`default`），
+   * 绑定该网卡的账号用自己的内网地址。两者内网地址不同，但公网出口是同一个——
+   * 若不归一，会被拆成两个 IP 桶，实际放行速率翻倍（相当于绕过限流）。
+   *
+   * 例：`{ default: '10.10.0.14', '10.0.0.7': '10.10.0.14' }` 表示这三条路径共用一个桶。
+   * 只解析一层，不做递归，避免配置成环。
+   */
+  ipAliases: Record<string, string>;
 }
 
 const readEnvInt = (name: string, fallback: number): number => {
@@ -108,6 +119,7 @@ const options: GateOptions = {
   // 超过 60 秒还没拿到令牌，说明桶已经不正常，继续等只会把故障拖成订单过期（旧上限是 10 分钟）。
   maxWaitMs: readEnvInt('GATE_MAX_WAIT_MS', 60_000),
   windows: [],
+  ipAliases: {},
 };
 
 /** 解析 HH:mm 为当天的分钟数；非法返回 null */
@@ -235,6 +247,9 @@ export const configureRequestGate = (patch: Partial<GateOptions>): GateOptions =
   if (patch.windows !== undefined) {
     options.windows = normalizeWindows(patch.windows);
   }
+  if (patch.ipAliases !== undefined) {
+    options.ipAliases = normalizeIpAliases(patch.ipAliases);
+  }
   // 配置变化后，强制刷新当前时段间隔并重排所有桶
   activeIpMs = -1;
   activeUidMs = -1;
@@ -246,7 +261,30 @@ export const configureRequestGate = (patch: Partial<GateOptions>): GateOptions =
 export const getGateOptions = (): GateOptions => ({
   ...options,
   windows: options.windows.map(window => ({ ...window })),
+  ipAliases: { ...options.ipAliases },
 });
+
+/** 归一化别名表：丢掉空值、自引用与非字符串，避免运行期再判断 */
+const normalizeIpAliases = (aliases: Record<string, string>): Record<string, string> => {
+  const result: Record<string, string> = {};
+  for (const [rawKey, rawValue] of Object.entries(aliases ?? {})) {
+    const key = String(rawKey ?? '').trim();
+    const value = typeof rawValue === 'string' ? rawValue.trim() : '';
+    if (!key || !value || key === value) continue;
+    result[key] = value;
+  }
+  return result;
+};
+
+/**
+ * 把网卡地址解析成出口键
+ *
+ * 未配置别名时原样返回，行为与加别名前完全一致。
+ */
+const resolveEgressKey = (address: string): string => {
+  const alias = options.ipAliases[address];
+  return alias && alias !== address ? alias : address;
+};
 
 /** 排队超时错误 */
 export class GateTimeoutError extends Error {
@@ -645,8 +683,9 @@ export const acquireRequestSlot = async (identity: GateIdentity): Promise<void> 
   refreshForTimeWindow();
   const queueKey = identity.queueKey?.trim() || identity.flow;
 
-  // 第一层：出口 IP。所有请求都过，未指定 localAddress 时共享 ip:default
-  const address = identity.localAddress?.trim() || 'default';
+  // 第一层：出口 IP。所有请求都过；未指定 localAddress 时是 default，
+  // 再由别名表把「同一公网出口的不同网卡 / default」合并进同一个桶。
+  const address = resolveEgressKey(identity.localAddress?.trim() || 'default');
   await acquireBucket(getBucket(`ip:${address}`, 'ip'), identity, queueKey);
 
   // 第二层：账号闸门只约束「账号」。匿名请求没有账号身份，只过 IP 桶即可。
@@ -751,6 +790,7 @@ export const resetRequestGate = (): void => {
   diagWindowStart = 0;
   diagWindowCount = 0;
   options.windows = [];
+  options.ipAliases = {};
   activeIpMs = options.ipIntervalMs;
   activeUidMs = options.uidIntervalMs;
 };

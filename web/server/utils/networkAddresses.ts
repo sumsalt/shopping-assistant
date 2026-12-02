@@ -9,6 +9,7 @@
  * 结果做进程内缓存，避免每个请求都打 metadata。
  */
 
+import { createSocket } from 'node:dgram'
 import { networkInterfaces } from 'node:os'
 import { isIP } from 'node:net'
 import { getHeader, type H3Event } from 'h3'
@@ -196,4 +197,91 @@ export const localAddressForPublicIp = async (publicIp: string): Promise<string>
   if (!target) return ''
   const addresses = await listNetworkAddresses()
   return addresses.find(item => item.publicIp === target)?.address ?? ''
+}
+
+/** 默认出口探测：UDP connect 只让内核选路，不发送任何数据报 */
+const PROBE_TIMEOUT_MS = 500
+const PROBE_HOST = '223.5.5.5'
+const PROBE_PORT = 53
+
+/**
+ * 探测系统默认路由使用的本机地址
+ *
+ * 对 UDP socket 做 connect 只设置对端并让内核完成选路，不会真的发出数据包；
+ * `socket.address()` 随后返回内核为这条路由选定的源地址，也就是「不绑定网卡时」的出口地址。
+ * 非 Linux / 受限容器可能直接报错，此时返回空串，由调用方降级处理。
+ */
+export const probeDefaultLocalAddress = (): Promise<string> =>
+  new Promise(resolve => {
+    const socket = createSocket('udp4')
+    let settled = false
+    const finish = (value: string): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      try {
+        socket.close()
+      } catch {
+        // 已关闭，忽略
+      }
+      resolve(value)
+    }
+    const timer = setTimeout(() => finish(''), PROBE_TIMEOUT_MS)
+
+    socket.once('error', () => finish(''))
+    try {
+      socket.connect(PROBE_PORT, PROBE_HOST, () => {
+        try {
+          finish(socket.address().address)
+        } catch {
+          finish('')
+        }
+      })
+    } catch {
+      finish('')
+    }
+  })
+
+/**
+ * 由网卡列表推导「出口别名表」
+ *
+ * 目标：让同一个公网出口的多条路径共用一个 IP 桶。
+ * - 有公网 IP 的网卡：内网地址 → 公网 IP；
+ * - `default`（未绑定网卡、走系统默认路由）：→ 默认网卡的公网 IP，没有公网 IP 时用其内网地址。
+ *
+ * 拿不到默认网卡时，只有在「仅一块非回环网卡」这种无歧义场景才把 default 合并过去，
+ * 多网卡且探测失败则保持 default 独立——宁可少合并，也不能把两个真实出口错并成一个。
+ */
+export const egressAliasesOf = (
+  addresses: NetworkAddress[],
+  defaultLocalAddress: string
+): Record<string, string> => {
+  const aliases: Record<string, string> = {}
+  const egressOf = (item: NetworkAddress): string => item.publicIp || item.address
+
+  for (const item of addresses) {
+    if (item.publicIp) aliases[item.address] = item.publicIp
+  }
+
+  const local = defaultLocalAddress.trim()
+  const matched = local ? addresses.find(item => item.address === local) : undefined
+  if (matched) {
+    aliases.default = egressOf(matched)
+  } else if (local) {
+    // 探测到的地址不在网卡列表里（容器 / 策略路由）：仍按它归并，方向保守
+    aliases.default = local
+  } else if (addresses.length === 1) {
+    aliases.default = egressOf(addresses[0])
+  }
+
+  return aliases
+}
+
+/** 构建当前机器的出口别名表（探测默认路由 + 网卡公网 IP 映射） */
+export const buildEgressAliases = async (): Promise<Record<string, string>> => {
+  const [addresses, defaultLocalAddress] = await Promise.all([
+    listNetworkAddresses(),
+    probeDefaultLocalAddress(),
+  ])
+  return egressAliasesOf(addresses, defaultLocalAddress)
 }
