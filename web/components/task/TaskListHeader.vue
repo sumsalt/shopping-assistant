@@ -1,6 +1,18 @@
 <template>
   <LayoutPageHeader :title="title" :description="description">
     <template #actions>
+      <!-- 搜索：前端本地过滤，匹配商品名 / 货号 / 任务 ID / 账号 / 订单号 -->
+      <div v-if="total > 0" class="w-44 sm:w-56">
+        <UiInput
+          :model-value="searchQuery"
+          type="search"
+          size="sm"
+          placeholder="搜索商品 / 货号 / 订单号"
+          clearable
+          aria-label="搜索任务"
+          @update:model-value="emit('update:searchQuery', $event)"
+        />
+      </div>
       <!-- 状态筛选：下拉形式，与刷新等操作按钮同一行 -->
       <UiSelect
         v-if="total > 0"
@@ -32,6 +44,18 @@
         </svg>
         刷新
       </UiButton>
+      <!-- 批量删除入口：只在有任务时出现，进入后可勾选已结束的任务 -->
+      <UiButton
+        v-if="total > 0"
+        class="shrink-0"
+        :variant="bulkMode ? 'primary' : 'outline'"
+        size="sm"
+        :disabled="isLoading || counts.completed + counts.stopped === 0"
+        :title="counts.completed + counts.stopped === 0 ? '没有可删除的已结束任务' : '批量删除已结束的任务'"
+        @click="emit('update:bulkMode', !bulkMode)"
+      >
+        {{ bulkMode ? '退出批量' : '批量删除' }}
+      </UiButton>
       <slot name="actions" />
     </template>
   </LayoutPageHeader>
@@ -41,7 +65,7 @@
 /**
  * 任务列表页统一头部：标题 + 状态筛选下拉 + 统一刷新按钮
  *
- * 四个任务列表页（到货 / 价格 / Tab / 续期）共用，保证按钮样式与筛选交互一致。
+ * 五个任务列表页（到货 / 价格 / Tab / 续期 / 定时下单）共用，保证按钮样式与筛选交互一致。
  * 各页特有的操作按钮（新增监控 / 新建任务）通过 actions 插槽追加。
  */
 import {
@@ -64,11 +88,17 @@ const props = defineProps<{
   /** 账号筛选项（由列表数据聚合） */
   accountOptions: TaskAccountOption[]
   accountFilter: TaskAccountFilter
+  /** 关键词搜索（前端本地过滤） */
+  searchQuery: string
+  /** 是否处于批量删除模式 */
+  bulkMode: boolean
 }>()
 
 const emit = defineEmits<{
   'update:modelValue': [value: TaskStatusFilter]
   'update:accountFilter': [value: TaskAccountFilter]
+  'update:searchQuery': [value: string]
+  'update:bulkMode': [value: boolean]
   refresh: []
 }>()
 

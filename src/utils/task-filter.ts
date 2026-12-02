@@ -78,3 +78,39 @@ export const filterTasksByAccount = (
   if (filter === NO_ACCOUNT_FILTER) return tasks.filter(task => !task.account?.id)
   return tasks.filter(task => task.account?.id === filter)
 }
+
+/**
+ * 搜索关键词：空格分隔，多个关键词需要全部命中（AND）。
+ *
+ * 大小写不敏感——商品名里有英文品牌，货号和订单号都是数字，统一转小写比较。
+ */
+export const parseTaskQuery = (query: string): string[] =>
+  String(query || '')
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+
+/** 一个任务的可搜索文本：商品名 / 货号 / 商品 ID / 任务 ID / 账号 / 订单号 */
+export const taskSearchText = (task: TaskSummary): string => {
+  const parts: Array<string | undefined> = [
+    task.target?.name,
+    task.target?.productNo,
+    task.target?.subtitle,
+    task.id,
+    task.account?.label,
+    task.order?.orderSn,
+    ...(task.orders ?? []).map(order => order.orderSn),
+  ]
+  return parts.filter(Boolean).join(' ').toLowerCase()
+}
+
+/** 按关键词过滤；空查询直接返回原数组（引用相同，避免无谓重渲染） */
+export const filterTasksByQuery = (tasks: TaskSummary[], query: string): TaskSummary[] => {
+  const keywords = parseTaskQuery(query)
+  if (keywords.length === 0) return tasks
+  return tasks.filter(task => {
+    const text = taskSearchText(task)
+    return keywords.every(keyword => text.includes(keyword))
+  })
+}

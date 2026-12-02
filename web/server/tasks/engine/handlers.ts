@@ -133,6 +133,61 @@ export const restartTaskHandler = <S>(service: TaskService<S>) =>
   })
 
 /**
+ * 批量删除已结束的任务
+ *
+ * 只删「完成 / 停止」的任务：运行中的一律跳过并回传原因，避免前端勾选状态过期
+ * 或并发操作导致正在跑的任务被误删。逐个删除，单个失败不影响其余。
+ */
+export const deleteTasksHandler = <S>(service: TaskService<S>) =>
+  safeHandler(`批量删除${service.definition.label}任务`, async event => {
+    const user = requireUser(event)
+    if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
+
+    const body = await readBody(event)
+    const raw: unknown[] = Array.isArray(body?.taskIds) ? body.taskIds : []
+    const taskIds = [
+      ...new Set(
+        raw
+          .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+          .map(id => id.trim())
+      ),
+    ]
+    if (taskIds.length === 0) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '请选择要删除的任务')
+    if (taskIds.length > 200) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '一次最多删除 200 个任务')
+    }
+
+    const removed: string[] = []
+    const failed: Array<{ taskId: string; message: string }> = []
+
+    for (const taskId of taskIds) {
+      try {
+        const record = service.requireOwned(user.username, taskId, '删除')
+        if (record.status === 'running') {
+          failed.push({ taskId, message: '任务运行中，请先停止' })
+          continue
+        }
+        await service.remove(user.username, taskId)
+        removed.push(taskId)
+      } catch (error) {
+        failed.push({
+          taskId,
+          message: error instanceof Error ? error.message : '删除失败',
+        })
+      }
+    }
+
+    return createSuccessResponse({
+      removed,
+      failed,
+      message:
+        failed.length > 0
+          ? `已删除 ${removed.length} 个任务，${failed.length} 个未删除`
+          : `已删除 ${removed.length} 个任务`,
+    })
+  })
+
+/**
  * 手动触发一次全量抓取
  *
  * 只排队、不等待抓取完成：返回当前任务视图（scan 为 pending），

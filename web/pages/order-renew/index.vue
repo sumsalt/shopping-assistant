@@ -3,6 +3,8 @@
     <TaskListHeader
       v-model="statusFilter"
       v-model:account-filter="accountFilter"
+      v-model:search-query="searchQuery"
+      v-model:bulk-mode="selectionMode"
       title="订单续期"
       description="每分钟扫描账号下的待支付订单，自动为支付有效期不足 5 分钟的订单刷新有效期"
       :is-loading="isLoading"
@@ -72,11 +74,25 @@
         :key="task.id"
         :task="task"
         :busy="busyId === task.id"
+        :selectable="selectionMode"
+        :selected="isSelected(task.id)"
+        @select="toggleSelect(task.id)"
         @stop="handleStop"
         @restart="handleRestart"
         @delete="handleDelete"
       />
     </div>
+
+    <TaskBulkBar
+      v-if="selectionMode"
+      :selected="selectedCount"
+      :completed-count="completedInView.length"
+      :all-completed-selected="allCompletedSelected"
+      :loading="isBulkRemoving"
+      @toggle-all="toggleSelectAllCompleted"
+      @cancel="exitSelection"
+      @remove="handleBulkDelete"
+    />
 
     <div class="mt-6 p-4 bg-blue-50 rounded-lg">
       <h4 class="text-sm font-medium text-blue-800 mb-2">使用说明</h4>
@@ -99,7 +115,9 @@ import type { TaskSummary } from '@core/contract'
 
 definePageMeta({ title: '订单续期' })
 
-const { tasks, isLoading, error, busyId, statusFilter, accountFilter, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart } =
+const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
+  selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
+  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected } =
   useTaskList(taskEndpoint('renew'))
 
 const resetFilters = () => {
@@ -132,6 +150,17 @@ const handleDelete = async (task: TaskSummary) => {
     cancelText: '取消',
   })
   if (confirmed) await remove(task)
+}
+
+/** 批量删除：只处理已结束的任务，确认后一次请求删完 */
+const handleBulkDelete = async () => {
+  const confirmed = await confirmDialog.confirm({
+    title: '批量删除任务',
+    message: `确定删除所选的 ${selectedCount.value} 个任务吗？删除后无法恢复。`,
+    confirmText: '删除',
+    cancelText: '取消',
+  })
+  if (confirmed) await removeSelected()
 }
 
 onMounted(fetchTasks)

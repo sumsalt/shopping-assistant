@@ -1,7 +1,7 @@
 /**
  * 任务列表的通用逻辑
  *
- * 四类任务的列表接口形状完全一致：
+ * 五类任务的列表接口形状完全一致：
  *   GET    {base}/list    -> { tasks: TaskSummary[], total }
  *   DELETE {base}/delete  -> { taskId, message }
  *   POST   {base}/stop    -> { task }
@@ -18,6 +18,7 @@ import {
   filterTasksByStatus,
   collectAccountOptions,
   filterTasksByAccount,
+  filterTasksByQuery,
   type TaskStatusFilter,
   type TaskStatusCounts,
   type TaskAccountFilter,
@@ -37,12 +38,65 @@ export const useTaskList = (baseUrl: string) => {
   const statusFilter = ref<TaskStatusFilter>('all')
   /** 账号筛选：从列表任务聚合，切页不影响各自状态 */
   const accountFilter = ref<TaskAccountFilter>('all')
+  /** 关键词搜索：商品名 / 货号 / 任务 ID / 账号 / 订单号，前端本地过滤，不发请求 */
+  const searchQuery = ref('')
   /** 账号选项基于全量任务，与状态筛选正交，切换状态时账号选项保持稳定 */
   const accountOptions = computed(() => collectAccountOptions(tasks.value))
   const filteredTasks = computed(() =>
-    filterTasksByAccount(filterTasksByStatus(tasks.value, statusFilter.value), accountFilter.value)
+    filterTasksByQuery(
+      filterTasksByAccount(filterTasksByStatus(tasks.value, statusFilter.value), accountFilter.value),
+      searchQuery.value
+    )
   )
   const statusCounts = computed<TaskStatusCounts>(() => countTasksByStatus(tasks.value))
+
+  /** 批量删除：只允许操作已结束（完成 / 停止）的任务，运行中的不参与勾选 */
+  const selectionMode = ref(false)
+  const selectedIds = ref<string[]>([])
+  const isBulkRemoving = ref(false)
+  /** 当前筛选结果里可以勾选的任务 */
+  const selectableTasks = computed(() => filteredTasks.value.filter(task => task.status !== 'running'))
+  const selectedCount = computed(() => selectedIds.value.length)
+
+  const isSelected = (taskId: string): boolean => selectedIds.value.includes(taskId)
+
+  const toggleSelect = (taskId: string): void => {
+    selectedIds.value = isSelected(taskId)
+      ? selectedIds.value.filter(id => id !== taskId)
+      : [...selectedIds.value, taskId]
+  }
+
+  /** 全选只覆盖「已完成」：停止的任务可能还要重发，不跟着一起选 */
+  const completedInView = computed(() => filteredTasks.value.filter(task => task.status === 'completed'))
+  const allCompletedSelected = computed(
+    () =>
+      completedInView.value.length > 0 &&
+      completedInView.value.every(task => selectedIds.value.includes(task.id))
+  )
+
+  const toggleSelectAllCompleted = (): void => {
+    if (allCompletedSelected.value) {
+      const ids = new Set(completedInView.value.map(task => task.id))
+      selectedIds.value = selectedIds.value.filter(id => !ids.has(id))
+      return
+    }
+    const merged = new Set([...selectedIds.value, ...completedInView.value.map(task => task.id)])
+    selectedIds.value = [...merged]
+  }
+
+  const enterSelection = (): void => {
+    selectionMode.value = true
+  }
+
+  const exitSelection = (): void => {
+    selectionMode.value = false
+    selectedIds.value = []
+  }
+
+  const toggleSelectionMode = (): void => {
+    if (selectionMode.value) exitSelection()
+    else enterSelection()
+  }
 
   const fetchTasks = async (): Promise<void> => {
     isLoading.value = true
@@ -85,6 +139,50 @@ export const useTaskList = (baseUrl: string) => {
       return false
     } finally {
       busyId.value = ''
+    }
+  }
+
+  /**
+   * 批量删除已结束的任务
+   *
+   * 一次请求交给服务端逐个删除：服务端会复核所有权与状态，运行中的任务留在列表里
+   * 并在 failed 里回传原因，前端据此提示「部分未删除」。
+   */
+  const removeSelected = async (): Promise<boolean> => {
+    const ids = [...selectedIds.value]
+    if (ids.length === 0) return false
+    isBulkRemoving.value = true
+    try {
+      const response = await $fetch<
+        ApiResponse<{
+          removed: string[]
+          failed: Array<{ taskId: string; message: string }>
+          message: string
+        }>
+      >(`${baseUrl}/delete-batch`, { method: 'POST', body: { taskIds: ids } })
+
+      if (!response.success || !response.data) {
+        toast.error(response.error?.message || '批量删除失败')
+        return false
+      }
+
+      const removed = new Set(response.data.removed)
+      tasks.value = tasks.value.filter(task => !removed.has(task.id))
+      selectedIds.value = selectedIds.value.filter(id => !removed.has(id))
+
+      const failed = response.data.failed ?? []
+      if (failed.length > 0) {
+        toast.warning(`已删除 ${removed.size} 个任务，${failed.length} 个未删除：${failed[0].message}`)
+      } else {
+        toast.success(`已删除 ${removed.size} 个任务`)
+      }
+      if (selectedIds.value.length === 0) selectionMode.value = false
+      return true
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '网络请求失败')
+      return false
+    } finally {
+      isBulkRemoving.value = false
     }
   }
 
@@ -139,12 +237,27 @@ export const useTaskList = (baseUrl: string) => {
     busyId,
     fetchTasks,
     remove,
+    removeSelected,
     stop,
     restart,
     statusFilter,
     accountFilter,
+    searchQuery,
     accountOptions,
     filteredTasks,
     statusCounts,
+    // 批量删除
+    selectionMode,
+    selectedIds,
+    selectedCount,
+    selectableTasks,
+    isBulkRemoving,
+    allCompletedSelected,
+    completedInView,
+    isSelected,
+    toggleSelect,
+    toggleSelectAllCompleted,
+    toggleSelectionMode,
+    exitSelection,
   }
 }

@@ -3,6 +3,8 @@
     <TaskListHeader
       v-model="statusFilter"
       v-model:account-filter="accountFilter"
+      v-model:search-query="searchQuery"
+      v-model:bulk-mode="selectionMode"
       title="价格监控"
       description="监控登录态下的商品拿货价，价格与优惠券变化时发送邮件提醒；任务在商品详情页创建"
       :is-loading="isLoading"
@@ -65,11 +67,25 @@
         :key="task.id"
         :task="task"
         :busy="busyId === task.id"
+        :selectable="selectionMode"
+        :selected="isSelected(task.id)"
+        @select="toggleSelect(task.id)"
         @stop="handleStop"
         @restart="handleRestart"
         @delete="handleDelete"
       />
     </div>
+
+    <TaskBulkBar
+      v-if="selectionMode"
+      :selected="selectedCount"
+      :completed-count="completedInView.length"
+      :all-completed-selected="allCompletedSelected"
+      :loading="isBulkRemoving"
+      @toggle-all="toggleSelectAllCompleted"
+      @cancel="exitSelection"
+      @remove="handleBulkDelete"
+    />
 
     <div class="mt-6 p-4 bg-blue-50 rounded-lg">
       <h4 class="text-sm font-medium text-blue-800 mb-2">使用说明</h4>
@@ -91,7 +107,9 @@ import type { TaskSummary } from '@core/contract'
 
 definePageMeta({ title: '价格监控', keepalive: true })
 
-const { tasks, isLoading, error, busyId, statusFilter, accountFilter, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart } =
+const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
+  selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
+  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected } =
   useTaskList(taskEndpoint('price'))
 
 const resetFilters = () => {
@@ -115,6 +133,15 @@ const handleDelete = async (task: TaskSummary) => {
 
 const handleRestart = async (task: TaskSummary) => {
   await restart(task)
+}
+
+/** 批量删除：只处理已结束的任务，确认后一次请求删完 */
+const handleBulkDelete = async () => {
+  const confirmed = await confirmDelete(
+    `确定删除所选的 ${selectedCount.value} 个任务吗？删除后无法恢复。`,
+    '批量删除任务'
+  )
+  if (confirmed) await removeSelected()
 }
 
 onMounted(fetchTasks)

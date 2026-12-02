@@ -3,6 +3,8 @@
     <TaskListHeader
       v-model="statusFilter"
       v-model:account-filter="accountFilter"
+      v-model:search-query="searchQuery"
+      v-model:bulk-mode="selectionMode"
       title="定时下单"
       description="在商品详情页指定时间点，到点自动下单；没货 / 下架时每 30 秒重试一次（最多 120 次），成功或最终失败都会发邮件通知"
       :is-loading="isLoading"
@@ -71,11 +73,25 @@
         :key="task.id"
         :task="task"
         :busy="busyId === task.id"
+        :selectable="selectionMode"
+        :selected="isSelected(task.id)"
+        @select="toggleSelect(task.id)"
         @stop="handleStop"
         @restart="handleRestart"
         @delete="handleDelete"
       />
     </div>
+
+    <TaskBulkBar
+      v-if="selectionMode"
+      :selected="selectedCount"
+      :completed-count="completedInView.length"
+      :all-completed-selected="allCompletedSelected"
+      :loading="isBulkRemoving"
+      @toggle-all="toggleSelectAllCompleted"
+      @cancel="exitSelection"
+      @remove="handleBulkDelete"
+    />
 
     <div class="mt-6 p-4 bg-blue-50 rounded-lg">
       <h4 class="text-sm font-medium text-blue-800 mb-2">使用说明</h4>
@@ -104,6 +120,7 @@ const {
   busyId,
   statusFilter,
   accountFilter,
+  searchQuery,
   accountOptions,
   filteredTasks,
   statusCounts,
@@ -111,6 +128,16 @@ const {
   remove,
   stop,
   restart,
+  selectionMode,
+  selectedCount,
+  completedInView,
+  allCompletedSelected,
+  isBulkRemoving,
+  isSelected,
+  toggleSelect,
+  toggleSelectAllCompleted,
+  exitSelection,
+  removeSelected,
 } = useTaskList(taskEndpoint('timed-order'))
 
 const resetFilters = () => {
@@ -148,6 +175,17 @@ const handleDelete = async (task: TaskSummary) => {
     cancelText: '取消',
   })
   if (confirmed) await remove(task)
+}
+
+/** 批量删除：只处理已结束的任务，确认后一次请求删完 */
+const handleBulkDelete = async () => {
+  const confirmed = await confirmDialog.confirm({
+    title: '批量删除任务',
+    message: `确定删除所选的 ${selectedCount.value} 个任务吗？删除后无法恢复。`,
+    confirmText: '删除',
+    cancelText: '取消',
+  })
+  if (confirmed) await removeSelected()
 }
 
 onMounted(fetchTasks)

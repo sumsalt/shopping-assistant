@@ -5,6 +5,7 @@ import {
   filterTasksByStatus,
   collectAccountOptions,
   filterTasksByAccount,
+  filterTasksByQuery,
   NO_ACCOUNT_FILTER,
   TASK_STATUS_VALUES,
   type TaskStatusFilter,
@@ -134,5 +135,55 @@ describe('filterTasksByAccount', () => {
 
   it('无匹配的账号返回空数组', () => {
     expect(filterTasksByAccount(tasks, '没有的账号')).toEqual([])
+  })
+})
+
+const makeSearchTask = (overrides: Partial<TaskSummary>): TaskSummary =>
+  ({
+    id: 'price_1_abc',
+    status: 'running',
+    target: { type: 'product', id: '339789599', name: '山羊绒磨毛牛仔裤', productNo: '1382902892' },
+    ...overrides,
+  }) as unknown as TaskSummary
+
+describe('filterTasksByQuery', () => {
+  const tasks = [
+    makeSearchTask({ id: 'price_1_abc' }),
+    makeSearchTask({
+      id: 'stock_2_xyz',
+      target: { type: 'product', id: '340000001', name: 'ONIVINTAGE 微喇水洗牛仔裤', productNo: '1374700657' },
+      account: { id: 'acc1', label: '测试账号' } as TaskSummary['account'],
+    }),
+    makeSearchTask({
+      id: 'renew_3_qwe',
+      target: { type: 'account', id: '12643615385102', name: '订单续期' },
+      order: { orderSn: '12643615385102' } as TaskSummary['order'],
+    }),
+  ]
+
+  it('空查询返回原数组（引用相同）', () => {
+    expect(filterTasksByQuery(tasks, '')).toBe(tasks)
+    expect(filterTasksByQuery(tasks, '   ')).toBe(tasks)
+  })
+
+  it('按商品名关键词匹配，大小写不敏感', () => {
+    expect(filterTasksByQuery(tasks, '牛仔裤').map(t => t.id)).toEqual(['price_1_abc', 'stock_2_xyz'])
+    expect(filterTasksByQuery(tasks, 'onivintage').map(t => t.id)).toEqual(['stock_2_xyz'])
+  })
+
+  it('按货号 / 订单号 / 任务 ID / 账号名搜索', () => {
+    expect(filterTasksByQuery(tasks, '1382902892').map(t => t.id)).toEqual(['price_1_abc'])
+    expect(filterTasksByQuery(tasks, '12643615385102').map(t => t.id)).toEqual(['renew_3_qwe'])
+    expect(filterTasksByQuery(tasks, 'stock_2').map(t => t.id)).toEqual(['stock_2_xyz'])
+    expect(filterTasksByQuery(tasks, '测试账号').map(t => t.id)).toEqual(['stock_2_xyz'])
+  })
+
+  it('多个关键词需要全部命中（AND）', () => {
+    expect(filterTasksByQuery(tasks, '牛仔裤 1374').map(t => t.id)).toEqual(['stock_2_xyz'])
+    expect(filterTasksByQuery(tasks, '牛仔裤 不存在的货号')).toEqual([])
+  })
+
+  it('没有命中时返回空数组', () => {
+    expect(filterTasksByQuery(tasks, '连衣裙')).toEqual([])
   })
 })

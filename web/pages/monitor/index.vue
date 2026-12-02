@@ -3,6 +3,8 @@
     <TaskListHeader
       v-model="statusFilter"
       v-model:account-filter="accountFilter"
+      v-model:search-query="searchQuery"
+      v-model:bulk-mode="selectionMode"
       title="监控任务"
       description="管理商品到货监控任务"
       :is-loading="isLoading"
@@ -67,11 +69,25 @@
         :key="task.id"
         :task="task"
         :busy="busyId === task.id"
+        :selectable="selectionMode"
+        :selected="isSelected(task.id)"
+        @select="toggleSelect(task.id)"
         @stop="handleStop"
         @restart="handleRestart"
         @delete="handleDelete"
       />
     </div>
+
+    <TaskBulkBar
+      v-if="selectionMode"
+      :selected="selectedCount"
+      :completed-count="completedInView.length"
+      :all-completed-selected="allCompletedSelected"
+      :loading="isBulkRemoving"
+      @toggle-all="toggleSelectAllCompleted"
+      @cancel="exitSelection"
+      @remove="handleBulkDelete"
+    />
   </div>
 </template>
 
@@ -81,7 +97,9 @@ import type { TaskSummary } from '@core/contract'
 
 definePageMeta({ title: '监控任务', keepalive: true })
 
-const { tasks, isLoading, error, busyId, statusFilter, accountFilter, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart } =
+const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
+  selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
+  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected } =
   useTaskList(taskEndpoint('stock'))
 
 const resetFilters = () => {
@@ -104,6 +122,15 @@ const handleDelete = async (task: TaskSummary) => {
 const handleRestart = async (task: TaskSummary) => {
   const confirmed = await confirmRestart('确定要重新发起此监控任务吗？将创建新的监控任务。')
   if (confirmed) await restart(task)
+}
+
+/** 批量删除：只处理已结束的任务，确认后一次请求删完 */
+const handleBulkDelete = async () => {
+  const confirmed = await confirmDelete(
+    `确定删除所选的 ${selectedCount.value} 个任务吗？删除后无法恢复。`,
+    '批量删除任务'
+  )
+  if (confirmed) await removeSelected()
 }
 
 onMounted(fetchTasks)

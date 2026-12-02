@@ -2,7 +2,9 @@
   <div
     :class="[
       'bg-white rounded-lg border border-gray-200 overflow-hidden hover:shadow-md transition-shadow',
-      href ? 'cursor-pointer hover:border-blue-300 transition-colors' : '',
+      href && !selectable ? 'cursor-pointer hover:border-blue-300 transition-colors' : '',
+      selectable && task.status !== 'running' ? 'cursor-pointer' : '',
+      selected ? 'ring-2 ring-blue-300 border-blue-300' : '',
     ]"
     :title="href ? '点击卡片查看商品详情' : undefined"
     :tabindex="href ? 0 : undefined"
@@ -11,6 +13,25 @@
     @keydown.enter="handleCardActivate"
   >
     <div class="p-4 sm:p-6">
+      <!-- 批量选择：只有非运行中的任务可以勾选 -->
+      <label
+        v-if="selectable"
+        class="-m-1 mb-3 inline-flex items-center gap-2 rounded-lg px-1 py-1 text-sm text-gray-600 cursor-pointer select-none"
+        @click.stop
+      >
+        <input
+          type="checkbox"
+          class="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+          :checked="selected"
+          :disabled="task.status === 'running'"
+          :title="task.status === 'running' ? '运行中的任务不能批量删除，请先停止' : '选择此任务'"
+          @change="emit('select', task)"
+        />
+        <span :class="task.status === 'running' ? 'text-gray-400' : ''">
+          {{ task.status === 'running' ? '运行中，不可选择' : '选择' }}
+        </span>
+      </label>
+
       <!-- 状态 + 目标 + 时间 -->
       <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
         <div class="flex flex-wrap items-center gap-3 min-w-0">
@@ -172,12 +193,16 @@ import {
 const props = defineProps<{
   task: TaskSummary
   busy?: boolean
+  /** 批量删除模式：卡片左上角出现勾选框，点击卡片本身不再跳转详情 */
+  selectable?: boolean
+  selected?: boolean
 }>()
 
 const emit = defineEmits<{
   stop: [task: TaskSummary]
   restart: [task: TaskSummary]
   delete: [task: TaskSummary]
+  select: [task: TaskSummary]
 }>()
 
 const KIND_LABEL: Record<TaskKind, string> = {
@@ -228,11 +253,21 @@ const isInteractiveTarget = (target: EventTarget | null): boolean =>
   !!target.closest('a, button, input, select, textarea, label, [role="button"], [role="link"]')
 
 const handleCardClick = (event: MouseEvent) => {
+  // 批量模式下整卡点击都是「选中 / 取消」，避免用户误跳详情
+  if (props.selectable) {
+    if (isInteractiveTarget(event.target)) return
+    if (props.task.status !== 'running') emit('select', props.task)
+    return
+  }
   if (!href.value || isInteractiveTarget(event.target)) return
   navigateTo(href.value)
 }
 
 const handleCardActivate = (event: KeyboardEvent) => {
+  if (props.selectable) {
+    if (props.task.status !== 'running') emit('select', props.task)
+    return
+  }
   if (!href.value || isInteractiveTarget(event.target)) return
   navigateTo(href.value)
 }
