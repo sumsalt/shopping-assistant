@@ -189,6 +189,14 @@ const findCollectId = async (group: CollectionGroup, productNo: string): Promise
 const isAlreadyCollectedError = (error: unknown): boolean =>
   /已(?:经)?收藏/.test(error instanceof Error ? error.message : String(error))
 
+/** 兜底刷新索引的冷却：病态商品（收藏夹接口永远扫不到）不能每轮都全量翻页 */
+const INDEX_REFRESH_COOLDOWN_MS = 10 * 60_000
+const lastIndexRefreshAt = new Map<string, number>()
+
+/** 补收藏失败后的退避：避免同一条商品每轮都发一次必然失败的写请求 */
+const MISSING_RETRY_COOLDOWN_MS = 5 * 60_000
+const missingRetryAfter = new Map<string, number>()
+
 /**
  * 确保商品在收藏夹里（幂等）。
  *
@@ -241,15 +249,20 @@ export const ensureCollected = (productNo: string, accountId?: string): Promise<
       // 商品仍在收藏夹，但本地已经忘了它的 collectId；此后每轮都判定缺失、每轮去加、每轮报已收藏，
       // 商品永远扫不到、checkCount 卡在 0。这里强制刷新一次全量索引再查，命中就复用。
       if (isAlreadyCollectedError(error)) {
-        try {
-          await group.index.refresh()
-          const found = await group.index.find(no)
-          if (found) {
-            group.collectIdCache.set(no, found)
-            return found
+        const refreshKey = `${group.accountId}:${no}`
+        const lastAt = lastIndexRefreshAt.get(refreshKey) ?? 0
+        if (Date.now() - lastAt >= INDEX_REFRESH_COOLDOWN_MS) {
+          lastIndexRefreshAt.set(refreshKey, Date.now())
+          try {
+            await group.index.refresh()
+            const found = await group.index.find(no)
+            if (found) {
+              group.collectIdCache.set(no, found)
+              return found
+            }
+          } catch {
+            // 刷新失败（接口超时等）：按原始错误抛出，下一轮再试
           }
-        } catch {
-          // 刷新失败（接口超时等）：按原始错误抛出，下一轮再试
         }
       }
       group.engine.unreserve(no)
@@ -372,11 +385,19 @@ export const syncCollectionEngine = (accountId?: string): void => {
             void releaseCollected(item.productNo, group.accountId)
           },
           onMissing: productNo => {
-            void ensureCollected(productNo, group.accountId).catch(error => {
-              console.warn(
-                `[CollectionEngine][${group.accountId}] 对账补收藏失败 ${productNo}: ${error instanceof Error ? error.message : String(error)}`
-              )
-            })
+            const retryKey = `${group.accountId}:${productNo}`
+            // 失败退避：一手返回「已收藏」又扫不到的病态商品，不能每轮都发一次必然失败的写请求
+            if (Date.now() < (missingRetryAfter.get(retryKey) ?? 0)) return
+            void ensureCollected(productNo, group.accountId)
+              .then(() => {
+                missingRetryAfter.delete(retryKey)
+              })
+              .catch(error => {
+                missingRetryAfter.set(retryKey, Date.now() + MISSING_RETRY_COOLDOWN_MS)
+                console.warn(
+                  `[CollectionEngine][${group.accountId}] 对账补收藏失败 ${productNo}: ${error instanceof Error ? error.message : String(error)}`
+                )
+              })
           },
         })
         group.activeAccountId = resolved.accountId
