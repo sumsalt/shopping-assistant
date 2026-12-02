@@ -87,4 +87,22 @@ describe('createCollectionIndex', () => {
     expect(await index.find('no-3')).toBe('')
     expect(loader).toHaveBeenCalledTimes(2) // clear 后重新加载
   })
+
+  it('refresh 忽略 TTL 重新加载，用于纠正本地与真实收藏夹错位', async () => {
+    let snapshot = new Map([['no-1', 'cid-1']])
+    const loader = vi.fn(async () => new Map(snapshot))
+    const index = createCollectionIndex(loader, 10_000)
+
+    await index.find('no-1')
+    // 模拟「索引被误删、但商品其实还在收藏夹」：remove 后 TTL 内查不到
+    index.remove('no-1')
+    expect(await index.find('no-1')).toBe('')
+    expect(loader).toHaveBeenCalledTimes(1)
+
+    // 强制刷新后应重新翻页并命中
+    snapshot = new Map([['no-1', 'cid-1']])
+    await index.refresh()
+    expect(await index.find('no-1')).toBe('cid-1')
+    expect(loader).toHaveBeenCalledTimes(2)
+  })
 })

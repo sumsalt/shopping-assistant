@@ -185,6 +185,10 @@ const groupKeyOrFallback = (accountId?: string): string =>
 const findCollectId = async (group: CollectionGroup, productNo: string): Promise<string> =>
   group.index.find(productNo)
 
+/** 一手在「商品已在收藏夹」时抛的错误：本地索引与真实状态错位，按已收藏兜底处理 */
+const isAlreadyCollectedError = (error: unknown): boolean =>
+  /已(?:经)?收藏/.test(error instanceof Error ? error.message : String(error))
+
 /**
  * 确保商品在收藏夹里（幂等）。
  *
@@ -232,6 +236,22 @@ export const ensureCollected = (productNo: string, accountId?: string): Promise<
       }
       return added.collectId
     } catch (error) {
+      // 一手说「该商品已收藏」，本地索引里却没有：索引和真实收藏夹错位了。
+      // 最典型的成因是 releaseCollected 先清缓存/索引、再发删除请求，删除超时或被风控拦下后
+      // 商品仍在收藏夹，但本地已经忘了它的 collectId；此后每轮都判定缺失、每轮去加、每轮报已收藏，
+      // 商品永远扫不到、checkCount 卡在 0。这里强制刷新一次全量索引再查，命中就复用。
+      if (isAlreadyCollectedError(error)) {
+        try {
+          await group.index.refresh()
+          const found = await group.index.find(no)
+          if (found) {
+            group.collectIdCache.set(no, found)
+            return found
+          }
+        } catch {
+          // 刷新失败（接口超时等）：按原始错误抛出，下一轮再试
+        }
+      }
       group.engine.unreserve(no)
       throw error
     }

@@ -20,6 +20,8 @@ export interface CollectionIndexHandle {
   set(productNo: string, collectId: string): void
   /** 增量删除（移出收藏成功后调用） */
   remove(productNo: string): void
+  /** 强制重新加载（本地状态与真实收藏夹疑似错位时使用） */
+  refresh(): Promise<void>
   /** 清空索引（账号变更时调用） */
   clear(): void
 }
@@ -72,6 +74,11 @@ export const createCollectionIndex = (
     },
     remove(productNo: string): void {
       map.delete(String(productNo || '').trim())
+    },
+    async refresh(): Promise<void> {
+      // 丢掉 TTL 让它重新全量加载；进行中的加载直接复用，避免并发翻页
+      loadedAt = 0
+      await load()
     },
     clear(): void {
       map = new Map()
