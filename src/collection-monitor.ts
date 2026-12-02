@@ -162,6 +162,12 @@ export class CollectionMonitorEngine {
     return (this.subscriptions.get(String(productNo || '').trim())?.size ?? 0) > 0;
   }
 
+  /** 订阅了该商品的任务 ID（补收藏熔断时用来定位该标记哪些任务） */
+  subscriberIds(productNo: string): string[] {
+    const subs = this.subscriptions.get(String(productNo || '').trim());
+    return subs ? Array.from(subs.keys()) : [];
+  }
+
   get isRunning(): boolean {
     return this.running;
   }

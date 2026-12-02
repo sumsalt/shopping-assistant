@@ -92,7 +92,7 @@ export interface TaskEvent {
 
 /** 需要单独强调的提示（不进入事件流） */
 export interface TaskNotice {
-  type: 'sku_waiting' | 'no_stock' | 'order_failed' | 'uncertain'
+  type: 'sku_waiting' | 'no_stock' | 'order_failed' | 'uncertain' | 'collection_blocked'
   title: string
   detail?: string
   tone: Tone

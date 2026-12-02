@@ -558,6 +558,15 @@ const applyResult = (
 
 const buildNotice = (state: StockTaskState): TaskSummary['notice'] => {
   const result = state.result
+  // 收藏夹是否健康优先展示：商品压根扫不到时，0 次检测远比下单失败更需要用户处理
+  if (state.collection?.blocked) {
+    return {
+      type: 'collection_blocked',
+      title: '收藏夹异常，需人工处理',
+      detail: state.collection.blocked.message,
+      tone: 'danger',
+    }
+  }
   if (result.orderUncertain) {
     return {
       type: 'uncertain',

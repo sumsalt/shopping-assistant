@@ -29,6 +29,7 @@ import { getAccount } from '../utils/accountStore'
 import { resolveAdapterConfigForAccount } from '../utils/adapterConfig'
 import { collectionAccountIdForIngress } from '../utils/accountBindings'
 import { createCollectionIndex, type CollectionIndexHandle } from './collection-index'
+import { createCollectionCircuit } from './collection-circuit'
 import {
   COLLECTION_INDEX_TTL_MS,
   COLLECTION_WRITE_GAP_MS,
@@ -198,6 +199,93 @@ const MISSING_RETRY_COOLDOWN_MS = 5 * 60_000
 const missingRetryAfter = new Map<string, number>()
 
 /**
+ * 熔断：连续 3 次补收藏失败（典型是「已收藏但列表不返回」）就停止重试，
+ * 之后每 30 分钟探一次。继续硬试只会白刷日志、白翻全量索引、白占闸门配额。
+ */
+const collectCircuit = createCollectionCircuit({
+  blockAfter: 3,
+  probeMs: 30 * 60_000,
+})
+
+/** 熔断提示文案：直接给到任务卡片，用户知道下一步该做什么 */
+const COLLECTION_BLOCKED_MESSAGE =
+  '该商品在收藏夹里显示「已收藏」，但收藏夹列表接口不返回它，自动补收藏已停止。请到 App 里取消收藏后重新收藏，或删除任务后重建。'
+
+export interface CollectionBlockEvent {
+  /** true=熔断，false=已恢复 */
+  blocked: boolean
+  productNo: string
+  accountId: string
+  /** 连续失败次数（恢复时传 0） */
+  attempts: number
+  /** 熔断时间戳（恢复时为 0） */
+  blockedAt: number
+  message: string
+}
+
+type CollectionBlockListener = (event: CollectionBlockEvent, subscriberIds: string[]) => void
+
+let collectionBlockListener: CollectionBlockListener | null = null
+
+/** 任务层注册：熔断状态变化时把标记写进任务 state（服务层不反向依赖任务层） */
+export const setCollectionBlockListener = (listener: CollectionBlockListener | null): void => {
+  collectionBlockListener = listener
+}
+
+/** 通知任务层；listener 抛错不能影响引擎循环 */
+const notifyCollectionBlock = (
+  group: CollectionGroup,
+  productNo: string,
+  blocked: boolean,
+  attempts: number
+): void => {
+  if (!collectionBlockListener) return
+  const state = collectCircuit.peek(`${group.accountId}:${productNo}`)
+  try {
+    collectionBlockListener(
+      {
+        blocked,
+        productNo,
+        accountId: group.accountId,
+        attempts,
+        blockedAt: blocked ? (state?.blockedAt ?? Date.now()) : 0,
+        message: blocked ? COLLECTION_BLOCKED_MESSAGE : '',
+      },
+      group.engine.subscriberIds(productNo)
+    )
+  } catch (error) {
+    console.warn(
+      `[CollectionEngine][${group.accountId}] 通知熔断状态失败 ${productNo}: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    )
+  }
+}
+
+/** 当前熔断状态（诊断 / 测试用） */
+export const getCollectionBlockState = (
+  productNo: string,
+  accountId?: string
+): { attempts: number; blockedAt: number } | null =>
+  collectCircuit.peek(`${groupKeyOrFallback(accountId)}:${String(productNo || '').trim()}`)
+
+/**
+ * 重启恢复：把任务 state 里的熔断标记种回内存。
+ *
+ * 不种的话，每次部署重启都会重新试 3 次（约 15 分钟）才再次熔断，
+ * 期间又会白翻几轮全量索引，卡片上的提示也会短暂消失。
+ */
+export const seedCollectionBlock = (
+  productNo: string,
+  accountId: string | undefined,
+  state: { attempts: number; blockedAt: number }
+): void => {
+  const no = String(productNo || '').trim()
+  if (!no) return
+  collectCircuit.seed(`${groupKeyOrFallback(accountId)}:${no}`, state)
+}
+
+/**
  * 确保商品在收藏夹里（幂等）。
  *
  * 已在收藏夹则复用原条目，不重复添加；添加失败抛错，由任务创建流程转为创建失败。
@@ -268,6 +356,13 @@ export const ensureCollected = (productNo: string, accountId?: string): Promise<
       group.engine.unreserve(no)
       throw error
     }
+  }).then(collectId => {
+    // 任何路径成功（缓存命中 / 索引命中 / 新加 / 自愈刷新）都算恢复正常，
+    // 顺手解掉熔断标记：用户手动取消收藏后重建任务时，不必等探针周期。
+    if (collectCircuit.recordSuccess(`${group.accountId}:${no}`)) {
+      notifyCollectionBlock(group, no, false, 0)
+    }
+    return collectId
   })
 }
 
@@ -386,6 +481,9 @@ export const syncCollectionEngine = (accountId?: string): void => {
           },
           onMissing: productNo => {
             const retryKey = `${group.accountId}:${productNo}`
+            // 熔断期内直接跳过：病态商品（已收藏但列表不返回）再试也是同样的错，
+            // 只会白刷日志、白翻索引、白占闸门配额。到探针时间会放行一次。
+            if (!collectCircuit.shouldAttempt(retryKey)) return
             // 失败退避：一手返回「已收藏」又扫不到的病态商品，不能每轮都发一次必然失败的写请求
             if (Date.now() < (missingRetryAfter.get(retryKey) ?? 0)) return
             void ensureCollected(productNo, group.accountId)
@@ -394,8 +492,20 @@ export const syncCollectionEngine = (accountId?: string): void => {
               })
               .catch(error => {
                 missingRetryAfter.set(retryKey, Date.now() + MISSING_RETRY_COOLDOWN_MS)
+                const { state, justBlocked } = collectCircuit.recordFailure(retryKey)
+                const reason = error instanceof Error ? error.message : String(error)
+                if (justBlocked) {
+                  // 连续失败到阈值：停手，并把「需人工处理」推给任务卡片
+                  notifyCollectionBlock(group, productNo, true, state.attempts)
+                  console.warn(
+                    `[CollectionEngine][${group.accountId}] 补收藏连续失败 ${state.attempts} 次，已停止重试 ${productNo}: ${reason}（请在 App 取消收藏后重新收藏）`
+                  )
+                  return
+                }
+                // 熔断后的探针失败：只留一行，不再逐次刷屏
+                if (state.blockedAt) return
                 console.warn(
-                  `[CollectionEngine][${group.accountId}] 对账补收藏失败 ${productNo}: ${error instanceof Error ? error.message : String(error)}`
+                  `[CollectionEngine][${group.accountId}] 对账补收藏失败 ${productNo}: ${reason}`
                 )
               })
           },

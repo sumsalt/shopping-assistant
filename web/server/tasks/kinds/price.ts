@@ -544,17 +544,24 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
         ? { orders: state.orders ?? [], orderedNum: state.orderedNum ?? 0 }
         : {}),
       notice:
-        state.orderError && !state.order
+        state.collection?.blocked
           ? {
-              type: state.orderSkipped === 'no_stock' ? 'no_stock' : 'order_failed',
-              title:
-                state.orderSkipped === 'no_stock'
-                  ? '已到目标价，等待补货'
-                  : '已到目标价，但自动下单未成功',
-              detail: state.orderError,
-              tone: state.orderSkipped === 'no_stock' ? 'warning' : 'danger',
+              type: 'collection_blocked',
+              title: '收藏夹异常，需人工处理',
+              detail: state.collection.blocked.message,
+              tone: 'danger',
             }
-          : null,
+          : state.orderError && !state.order
+            ? {
+                type: state.orderSkipped === 'no_stock' ? 'no_stock' : 'order_failed',
+                title:
+                  state.orderSkipped === 'no_stock'
+                    ? '已到目标价，等待补货'
+                    : '已到目标价，但自动下单未成功',
+                detail: state.orderError,
+                tone: state.orderSkipped === 'no_stock' ? 'warning' : 'danger',
+              }
+            : null,
       ...(state.lastError ? { lastError: state.lastError } : {}),
     } satisfies TaskSummary
   },

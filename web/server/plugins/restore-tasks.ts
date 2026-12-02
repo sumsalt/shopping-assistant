@@ -11,15 +11,35 @@
 
 import { startAuditReporter, stopAuditReporter } from '@core'
 import { closeDb } from '../utils/db'
-import { flushTasks } from '../tasks/engine/store'
+import { flushTasks, listRunningTasks } from '../tasks/engine/store'
 import { taskServices } from '../tasks/kinds'
 import {
   beginCollectionRestore,
   endCollectionRestore,
+  seedCollectionBlock,
 } from '../tasks/collection-engine-service'
 
 /** 避免开发环境热更新时重复执行 */
 let restored = false
+
+/**
+ * 把任务里的收藏夹熔断标记种回内存
+ *
+ * 任务 state 是持久化的，熔断状态是内存态。不种回去的话，每次重启都要重新失败
+ * 3 次才再次熔断，期间白翻几轮全量索引，卡片上的提示也会短暂消失。
+ */
+const seedCollectionBlocks = () => {
+  for (const kind of ['price', 'stock'] as const) {
+    for (const row of listRunningTasks<{ collection?: { productNo?: string; accountId?: string; blocked?: { at: number; attempts: number } } }>(kind)) {
+      const custody = row.state?.collection
+      if (!custody?.productNo || !custody.blocked) continue
+      seedCollectionBlock(custody.productNo, custody.accountId, {
+        attempts: custody.blocked.attempts,
+        blockedAt: custody.blocked.at,
+      })
+    }
+  }
+}
 
 const restoreAllTasks = () => {
   if (restored) return
@@ -29,6 +49,7 @@ const restoreAllTasks = () => {
   // 其余任务尚未注册，脏数据清理会误删它们刚恢复的商品。
   beginCollectionRestore()
   try {
+    seedCollectionBlocks()
     const counts: Record<string, number> = {}
     let total = 0
 
