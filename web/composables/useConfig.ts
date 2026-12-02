@@ -1,5 +1,4 @@
-import type { ApiResponse, ActiveAccountSummary, GateWindowSetting } from '@/types'
-import { accountDisplayName } from '@/utils/accountName'
+import type { ApiResponse, GateWindowSetting } from '@/types'
 
 /**
  * 系统配置组合式函数
@@ -14,6 +13,8 @@ import { accountDisplayName } from '@/utils/accountName'
 interface AccountOption {
   id: string
   phone: string
+  /** 备注名，展示时优先于手机号 */
+  title?: string
   uin: string
   hasRequestProfile: boolean
   requestChannel: 'wx' | 'app' | null
@@ -73,7 +74,6 @@ export const useConfig = () => {
   const isLoadingAddresses = ref(false)
   const selectedAccountId = ref('')
   const isLoadingAccounts = ref(false)
-  const isSwitchingAccount = ref(false)
 
   const activeAccount = computed(() => configStore.activeAccount)
 
@@ -131,58 +131,7 @@ export const useConfig = () => {
     }
   }
 
-  /**
-   * 把选中的账号设为当前账号
-   *
-   * 只提交 id；账号快照留在服务端，不再取回浏览器。
-   */
-  const selectAccount = async (): Promise<void> => {
-    const id = selectedAccountId.value
-    isSwitchingAccount.value = true
-    try {
-      const result = await configStore.setActiveAccount(id || null)
-      if (!result.ok) {
-        toast.error(result.message || '切换当前账号失败')
-        return
-      }
-
-      if (!id) {
-        toast.success('已恢复匿名模式')
-        return
-      }
-
-      // 绑定关系变了：刷新账号列表，让下拉里的「已绑定 / 需先解除」标记同步
-      await fetchAccounts()
-
-      const current: ActiveAccountSummary | null = configStore.activeAccount
-      if (current && !current.hasRequestProfile) {
-        toast.warning('该账号还没有抓包信息，请求仍走默认匿名参数')
-      } else if (current && !current.hasCredential) {
-        toast.warning('该账号的抓包缺少 uid/token，只能用于库存查询与 Tab 监控')
-      } else {
-        const egress = configStore.ingress?.publicIp
-        toast.success(
-          `已切换为「${current ? accountDisplayName(current) : id}」` +
-            (egress ? `，出口 IP 已绑定为 ${egress}` : '')
-        )
-      }
-    } finally {
-      isSwitchingAccount.value = false
-    }
-  }
-
-  /** 取消选择，回到匿名模式 */
-  const clearActiveAccount = async (): Promise<void> => {
-    selectedAccountId.value = ''
-    const result = await configStore.clearActiveAccount()
-    if (result.ok) {
-      toast.info('已恢复匿名模式')
-    } else {
-      toast.error(result.message || '操作失败，请重试')
-    }
-  }
-
-  /** 保存运行设置（代理 + 收藏夹监控账号） */
+  /** 保存运行设置（当前账号 + 代理 + 收藏夹监控账号 + 闸门） */
   const saveConfig = async (): Promise<boolean> => {
     isSaving.value = true
     try {
@@ -196,6 +145,7 @@ export const useConfig = () => {
       const result = await configStore.saveSettings({
         proxyUrl: formData.value.proxyUrl.trim(),
         proxyEnabled: Boolean(formData.value.proxyEnabled),
+        activeAccountId: selectedAccountId.value.trim(),
         collectionAccountId: formData.value.collectionAccountId.trim(),
         gateIpIntervalMs: secToMs(formData.value.gateIpSeconds),
         gateUidIntervalMs: secToMs(formData.value.gateUidSeconds),
@@ -205,16 +155,18 @@ export const useConfig = () => {
         toast.error(result.message || '配置保存失败')
         return false
       }
-      // 收藏夹账号保存后绑定关系会变，刷新一次账号列表
+      // 账号绑定关系变了，刷新账号列表里的「已绑定 / 需先解除」标记
       await fetchAccounts()
-      toast.success('配置保存成功')
+      // 用服务端已保存的值重建表单：账号下拉对齐实际生效值，未保存标记也随之复位
+      initFormData()
+      toast.success('配置已生效')
       return true
     } finally {
       isSaving.value = false
     }
   }
 
-  /** 重置：清除代理与当前账号 */
+  /** 重置：清除当前入口的账号（含当前账号与收藏夹账号）、代理与闸门 */
   const resetConfig = async (): Promise<void> => {
     isResetting.value = true
     try {
@@ -223,6 +175,7 @@ export const useConfig = () => {
       const result = await configStore.saveSettings({
         proxyUrl: '',
         proxyEnabled: false,
+        activeAccountId: '',
         collectionAccountId: '',
         gateIpIntervalMs: 2000,
         gateUidIntervalMs: 2000,
@@ -232,7 +185,6 @@ export const useConfig = () => {
         toast.error(result.message || '配置重置失败')
         return
       }
-      await configStore.clearActiveAccount()
       initFormData()
       toast.info('配置已重置')
     } finally {
@@ -274,13 +226,10 @@ export const useConfig = () => {
     fetchServerAddresses,
     selectedAccountId,
     isLoadingAccounts,
-    isSwitchingAccount,
     activeAccount,
     isConfigured: computed(() => configStore.isConfigured),
     initFormData,
     fetchAccounts,
-    selectAccount,
-    clearActiveAccount,
     saveConfig,
     resetConfig,
     ensureConfigured,

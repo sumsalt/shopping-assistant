@@ -243,10 +243,11 @@ export const useConfigStore = defineStore('config', () => {
     isInitialized.value = false
   }
 
-  /** 保存运行设置（代理 + 收藏夹监控账号 + 闸门时段） */
+  /** 保存运行设置（当前账号 + 代理 + 收藏夹监控账号 + 闸门时段） */
   const saveSettings = async (input: {
     proxyUrl: string
     proxyEnabled: boolean
+    activeAccountId: string
     collectionAccountId: string
     gateIpIntervalMs: number
     gateUidIntervalMs: number
@@ -260,15 +261,20 @@ export const useConfigStore = defineStore('config', () => {
       if (!response.success || !response.data) {
         return { ok: false, message: response.error?.message || '配置保存失败' }
       }
-      proxyUrl.value = response.data.proxyUrl || ''
-      proxyEnabled.value = Boolean(response.data.proxyEnabled)
-      collectionAccountId.value = response.data.collectionAccountId || ''
-      ingress.value = response.data.ingress || { publicIp: '', localAddress: '' }
+      const data = response.data as RuntimeSettings & { account?: ActiveAccountPayload['account'] | null }
+      proxyUrl.value = data.proxyUrl || ''
+      proxyEnabled.value = Boolean(data.proxyEnabled)
+      collectionAccountId.value = data.collectionAccountId || ''
+      ingress.value = data.ingress || { publicIp: '', localAddress: '' }
       effectiveCollectionAccountId.value =
-        response.data.effectiveCollectionAccountId || response.data.collectionAccountId || ''
-      gateIpIntervalMs.value = response.data.gateIpIntervalMs ?? 2000
-      gateUidIntervalMs.value = response.data.gateUidIntervalMs ?? 2000
-      gateWindows.value = Array.isArray(response.data.gateWindows) ? response.data.gateWindows : []
+        data.effectiveCollectionAccountId || data.collectionAccountId || ''
+      gateIpIntervalMs.value = data.gateIpIntervalMs ?? 2000
+      gateUidIntervalMs.value = data.gateUidIntervalMs ?? 2000
+      gateWindows.value = Array.isArray(data.gateWindows) ? data.gateWindows : []
+      // account 存在时以服务端为准（含 null：该入口已恢复匿名），避免概览卡片停留在旧账号
+      if (data.account !== undefined) {
+        activeAccount.value = toSummary(data.account)
+      }
       return { ok: true }
     } catch (error) {
       const data =

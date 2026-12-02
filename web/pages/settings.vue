@@ -11,7 +11,10 @@
         <div class="space-y-6">
           <!-- 当前使用账号 -->
           <div>
-            <h3 class="text-lg font-medium text-gray-900 mb-1">当前使用账号</h3>
+            <div class="flex items-center gap-2 mb-1">
+              <h3 class="text-lg font-medium text-gray-900">当前使用账号</h3>
+              <span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500">保存后生效</span>
+            </div>
             <p class="text-xs text-gray-500 mb-4">
               设备与登录信息保存在「账号管理」，这里只决定当前访问入口用哪个账号发请求。
               当前账号按入口区分：从哪个公网 IP 打开本页，设置的就是那个入口的账号，其他入口不受影响。
@@ -58,34 +61,24 @@
 
             <!-- 选择账号 -->
             <label class="block text-sm font-medium text-gray-700 mb-1">从账号列表选择</label>
-            <div class="flex flex-col sm:flex-row gap-2">
-              <UiSelect
-                v-model="selectedAccountId"
-                :options="accountOptions"
-                :disabled="isLoadingAccounts || isSwitchingAccount"
-              />
-              <UiButton
-                type="button"
-                variant="outline"
-                :loading="isSwitchingAccount"
-                :disabled="isLoadingAccounts || isSwitchingAccount"
-                @click="selectAccount"
-              >
-                设为当前账号
-              </UiButton>
-            </div>
+            <UiSelect
+              v-model="selectedAccountId"
+              :options="accountOptions"
+              :disabled="isLoadingAccounts"
+            />
+            <p class="mt-1 text-[11px] text-gray-400">
+              与其他配置一起点下方「保存配置」生效；选「不使用账号」即回到匿名模式。
+            </p>
+            <p
+              v-if="pendingActiveLabel"
+              class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700"
+            >
+              保存后当前账号将切换为 {{ pendingActiveLabel }}
+            </p>
             <div class="mt-2 flex items-center gap-3">
               <NuxtLink to="/accounts" class="text-xs text-blue-600 hover:text-blue-700">
                 去账号管理新增 / 粘贴抓包 →
               </NuxtLink>
-              <button
-                v-if="activeAccount.id"
-                type="button"
-                class="text-xs text-gray-400 hover:text-gray-600"
-                @click="clearActiveAccount"
-              >
-                恢复匿名模式
-              </button>
             </div>
           </div>
 
@@ -125,7 +118,10 @@
 
           <!-- 收藏夹监控专用账号（按当前访问入口保存） -->
           <div>
-            <h3 class="text-lg font-medium text-gray-900 mb-1">收藏夹监控专用账号</h3>
+            <div class="flex items-center gap-2 mb-1">
+              <h3 class="text-lg font-medium text-gray-900">收藏夹监控专用账号</h3>
+              <span class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-500">保存后生效</span>
+            </div>
             <p class="text-xs text-gray-500 mb-4">
               收藏夹通道的到货 / 价格监控会共用一个循环，用这个账号的收藏夹存放被监控商品。
               该账号的收藏夹应初始为空、且不要手动添加商品——创建任务时自动加入、任务结束自动移除，其余商品会被当作脏数据清理。
@@ -256,7 +252,8 @@
               重置配置
             </UiButton>
 
-            <div class="flex space-x-3">
+            <div class="flex items-center space-x-3">
+              <span v-if="hasUnsavedChanges" class="text-xs text-amber-600">有未保存的修改</span>
               <UiButton type="button" variant="outline" @click="handleCancel">
                 取消
               </UiButton>
@@ -294,10 +291,7 @@ const {
   accountList,
   selectedAccountId,
   isLoadingAccounts,
-  isSwitchingAccount,
   activeAccount: rawActiveAccount,
-  selectAccount,
-  clearActiveAccount,
   saveConfig,
   resetConfig,
   initFormData,
@@ -313,6 +307,7 @@ const isBoundElsewhere = (item: { boundIngress?: string }): boolean =>
 const accountOptionOf = (item: {
   id: string
   phone: string
+  title?: string
   uin: string
   hasRequestProfile: boolean
   requestChannel: 'wx' | 'app' | null
@@ -371,14 +366,90 @@ const activeAccount = computed(() =>
     : EMPTY_ACTIVE_ACCOUNT
 )
 
+/**
+ * 下拉里选了、但还没保存的账号
+ *
+ * 当前账号改成随「保存配置」一起提交后，概览卡片展示的仍是已生效的账号，
+ * 这里明确提示「保存后会切成谁」，避免以为选完就已经生效。
+ */
+const pendingActiveLabel = computed(() => {
+  const savedId = configStore.activeAccount?.id || ''
+  const pickedId = selectedAccountId.value || ''
+  if (pickedId === savedId) return ''
+  if (!pickedId) return '匿名模式'
+  const target = accountList.value.find(item => item.id === pickedId)
+  return target ? `「${accountDisplayName(target)}」` : '所选账号'
+})
+
 const router = useRouter()
 const route = useRoute()
+
+/** 秒 → 毫秒，与提交时的换算保持一致，用于比较「表单值」和「已保存值」 */
+const toMs = (sec: number): number => Math.round((Number(sec) || 0) * 1000)
+
+/** 已生效的配置快照：当前账号、代理、收藏夹账号、闸门 */
+const savedSignature = computed(() =>
+  JSON.stringify({
+    proxyUrl: (configStore.proxyUrl || '').trim(),
+    proxyEnabled: Boolean(configStore.proxyEnabled),
+    activeAccountId: configStore.activeAccount?.id || '',
+    collectionAccountId: configStore.collectionAccountId || '',
+    gateIp: configStore.gateIpIntervalMs,
+    gateUid: configStore.gateUidIntervalMs,
+    windows: (configStore.gateWindows || []).map(w => [
+      w.start,
+      w.end,
+      w.ipMs,
+      w.uidMs,
+      w.enabled !== false,
+    ]),
+  })
+)
+
+/** 表单当前值快照：字段顺序与上面一致，直接比较字符串 */
+const formSignature = computed(() =>
+  JSON.stringify({
+    proxyUrl: formData.value.proxyUrl.trim(),
+    proxyEnabled: Boolean(formData.value.proxyEnabled),
+    activeAccountId: selectedAccountId.value || '',
+    collectionAccountId: formData.value.collectionAccountId || '',
+    gateIp: toMs(formData.value.gateIpSeconds),
+    gateUid: toMs(formData.value.gateUidSeconds),
+    windows: formData.value.gateWindows.map(w => [
+      w.start,
+      w.end,
+      toMs(w.ipSeconds),
+      toMs(w.uidSeconds),
+      w.enabled !== false,
+    ]),
+  })
+)
+
+/** 有未保存修改：账号下拉现在也随保存提交，离开前提醒一次 */
+const hasUnsavedChanges = computed(() => formSignature.value !== savedSignature.value)
+
+const skipLeaveGuard = ref(false)
+
+onBeforeRouteLeave(() => {
+  if (skipLeaveGuard.value || !hasUnsavedChanges.value) return true
+  return confirm('有未保存的修改，确定离开吗？')
+})
+
+const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+  if (!hasUnsavedChanges.value) return
+  event.preventDefault()
+  event.returnValue = ''
+}
+
+onMounted(() => window.addEventListener('beforeunload', handleBeforeUnload))
+onBeforeUnmount(() => window.removeEventListener('beforeunload', handleBeforeUnload))
 
 const handleSubmit = async () => {
   const success = await saveConfig()
   if (success) {
     const redirect = route.query.redirect as string
     if (redirect) {
+      skipLeaveGuard.value = true
       router.push(redirect)
     }
   }
@@ -391,6 +462,7 @@ const handleReset = async () => {
 }
 
 const handleCancel = () => {
+  skipLeaveGuard.value = true
   initFormData()
   router.back()
 }
