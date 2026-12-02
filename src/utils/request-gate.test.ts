@@ -211,6 +211,26 @@ describe('request-gate 双层闸门（显式身份）', () => {
     warn.mockRestore();
   });
 
+  it('等待超过 5 秒的放行打印过程日志：本次选中、cursor 与索引快照', async () => {
+    configureRequestGate({ ipIntervalMs: 1_000, uidIntervalMs: 1_000, maxWaitMs: 30_000 });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+    // 同一出口 + 同一账号串行：第 1 个立即放行，其余每个要等 1 秒，最后一个约等 6 秒
+    const pending = Array.from({ length: 7 }, () =>
+      acquireRequestSlot(identity({ accountKey: 'u1', localAddress: '10.0.0.2' }))
+    );
+    await advance(8_000);
+    await Promise.all(pending);
+
+    const text = warn.mock.calls.map(call => String(call[0])).join('\n');
+    expect(text).toContain('[闸门慢放行]');
+    expect(text).toContain('等待=');
+    expect(text).toContain('cursor=');
+    expect(text).toContain('索引 order=[');
+
+    warn.mockRestore();
+  });
+
   it('统计信息同时包含 ip 层和 uid 层桶，且带业务流标识', async () => {
     await acquireRequestSlot(identity({ flow: 'monitor.price', accountKey: 'u1', localAddress: '10.0.0.2' }));
     void acquireRequestSlot(identity({ flow: 'monitor.price', accountKey: 'u1', localAddress: '10.0.0.2' }));

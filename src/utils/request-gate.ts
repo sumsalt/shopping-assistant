@@ -10,7 +10,8 @@
  * 不再使用 AsyncLocalStorage 隐式上下文：请求身份由调用方（一手 client）随请求显式传入，
  * 不再依赖「循环有没有打上下文」这种隐式开关。是否限流由身份里的 {@link GatePolicy} 决定：
  * - `normal`（默认）：过闸门；
- * - `bypass`：下单 / 登录 / 手动操作豁免（时效敏感、前置步骤、低频交互）。
+ * - `bypass`：下单 / 登录 / 订单续期 / 手动操作豁免（时效敏感、前置步骤、低频交互）。
+ *   续期尤其如此：排队等到的令牌再快也没用，订单在队列里就已经过期了。
  *
  * 每个身份还带一个 {@link GateFlow} 业务流标识，仅用于统计展示（哪个业务在排队），
  * 也作为 UID 桶内的公平调度键（同一 flow 的请求共用一个子队列轮转）。
@@ -102,7 +103,10 @@ const readEnvInt = (name: string, fallback: number): number => {
 const options: GateOptions = {
   ipIntervalMs: readEnvInt('GATE_IP_INTERVAL_MS', 2_000),
   uidIntervalMs: readEnvInt('GATE_UID_INTERVAL_MS', 2_000),
-  maxWaitMs: readEnvInt('GATE_MAX_WAIT_MS', 10 * 60_000),
+  // 排队上限：正常排队时长 = 间隔 × 队列深度，实测队列深度只有个位数，
+  // 1 秒间隔下最坏也就十几秒；60 秒已经覆盖「间隔 5 秒的夜间窗口 + 十几条排队」。
+  // 超过 60 秒还没拿到令牌，说明桶已经不正常，继续等只会把故障拖成订单过期（旧上限是 10 分钟）。
+  maxWaitMs: readEnvInt('GATE_MAX_WAIT_MS', 60_000),
   windows: [],
 };
 
@@ -290,7 +294,7 @@ const buckets = new Map<string, Bucket>();
 // ==================== 超时诊断（只读快照，不参与放行决策） ====================
 
 /**
- * 现场出现过「排队中只有 5~6 个、却持续有人等满 600 秒」的形态：按 interval 推算
+ * 现场出现过「排队中只有 5~6 个、却持续有人等满上限」的形态：按 interval 推算
  * 队列根本压不到这个深度，说明请求不是排得久，而是没被调度到。最常见成因是
  * `order`（调度索引）与 `queues`（真实队列）失步——队列不在 order 里，drain 永远
  * 选不到它；而 getGateStats 只遍历 order，于是 pending 看起来一直很小。
@@ -407,6 +411,56 @@ function logDesync(bucket: Bucket, reason: string): void {
   );
 }
 
+// ==================== 调度过程日志（回答「这期间 drain 到底跑没跑」） ====================
+
+/**
+ * 超时快照只反映「超时那一瞬间」，没法回答「前面这 600 秒桶在干什么」。
+ * 因此再补两类过程日志：
+ * - 放行时该请求已等超过 {@link SLOW_GRANT_WARN_MS}：记下这次选中了谁、等了多久、当前索引形态；
+ * - 定时器比预期晚触发超过 {@link TIMER_LATE_WARN_MS}：直接暴露事件循环阻塞 / 定时器失准。
+ *
+ * 两者都按桶限流（30 秒一条），正常负载下不产生任何输出。
+ */
+const SLOW_GRANT_WARN_MS = 5_000;
+const TIMER_LATE_WARN_MS = 2_000;
+const SCHEDULE_LOG_INTERVAL_MS = 30_000;
+const lastScheduleLogAt = new Map<string, number>();
+
+/** 过程日志限流：同一桶 30 秒最多一条 */
+function allowScheduleLog(bucketKey: string, now: number): boolean {
+  const last = lastScheduleLogAt.get(bucketKey) ?? 0;
+  if (now - last < SCHEDULE_LOG_INTERVAL_MS) return false;
+  lastScheduleLogAt.set(bucketKey, now);
+  return true;
+}
+
+/** 一次放行等待过久：记录本次选中、轮转指针与索引/队列的快照 */
+function logSlowGrant(
+  bucket: Bucket,
+  waiter: Waiter,
+  waitedMs: number,
+  now: number,
+  previousGrantAt: number
+): void {
+  if (!allowScheduleLog(bucket.key, now)) return;
+  const { ghosts, orphans, realPending } = inspectBucket(bucket);
+  console.warn(
+    [
+      `[闸门慢放行] 等待=${waitedMs}ms 本次选中=${waiter.queueKey} flow=${waiter.flow} cursor=${bucket.cursor}`,
+      `  桶=${bucket.key} 间隔=${bucket.intervalMs}ms 距上次放行=${now - previousGrantAt}ms`,
+      `  索引 order=[${bucket.order.join(',')}] 队列 ${describeQueues(bucket)} 实际排队=${realPending} 幽灵=${ghosts.length} 孤儿=${orphans.length}`,
+    ].join('\n')
+  );
+}
+
+/** 定时器晚于预期触发：说明该时刻事件循环被占用，是「桶看起来健康却不放行」的直接证据 */
+function logTimerLate(bucket: Bucket, lateMs: number): void {
+  if (!allowScheduleLog(bucket.key, Date.now())) return;
+  console.warn(
+    `[闸门慢放行] 定时器延迟=${lateMs}ms 桶=${bucket.key} 间隔=${bucket.intervalMs}ms 索引 order=[${bucket.order.join(',')}] 队列 ${describeQueues(bucket)}`
+  );
+}
+
 const getBucket = (key: string, scope: GateScope): Bucket => {
   const existing = buckets.get(key);
   if (existing) {
@@ -470,8 +524,13 @@ function schedule(bucket: Bucket): void {
   }
 
   const wait = Math.max(0, bucket.lastGrantAt + bucket.intervalMs - Date.now());
+  const expectedAt = Date.now() + wait;
   bucket.timer = setTimeout(() => {
     bucket.timer = null;
+    const late = Date.now() - expectedAt;
+    if (late >= TIMER_LATE_WARN_MS) {
+      logTimerLate(bucket, late);
+    }
     drain(bucket);
   }, wait);
   // 不要让闸门定时器阻止进程退出
@@ -497,10 +556,17 @@ const drain = (bucket: Bucket): void => {
     return;
   }
 
+  const waitedMs = now - waiter.enqueuedAt;
+  const previousGrantAt = bucket.lastGrantAt;
   clearTimeout(waiter.timer);
   bucket.lastGrantAt = now;
   bucket.granted++;
   waiter.resolve();
+
+  // 等得久的请求：记录本次调度决策，和「定时器延迟」一起构成完整过程证据
+  if (waitedMs >= SLOW_GRANT_WARN_MS) {
+    logSlowGrant(bucket, waiter, waitedMs, now, previousGrantAt);
+  }
 
   if (bucket.order.length > 0) {
     schedule(bucket);
@@ -679,6 +745,9 @@ export const resetRequestGate = (): void => {
     }
   }
   buckets.clear();
+  lastScheduleLogAt.clear();
+  diagWindowStart = 0;
+  diagWindowCount = 0;
   options.windows = [];
   activeIpMs = options.ipIntervalMs;
   activeUidMs = options.uidIntervalMs;

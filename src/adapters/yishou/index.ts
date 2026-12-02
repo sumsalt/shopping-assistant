@@ -30,7 +30,7 @@ import type { GateFlow } from '../../utils/request-gate';
 import { BaseAdapter } from '../base-adapter';
 import type { AdapterConfig, RenewOrderAdapter } from '../types';
 import * as EP from './endpoints';
-import { YishouClient, withErrorContext } from './client';
+import { YishouClient, withErrorContext, WRITE_REQUEST_TIMEOUT_MS } from './client';
 import { YishouOrderApi } from './order-api';
 import { fetchCouponTemplate, mapCouponTemplate } from './coupon-api';
 import {
@@ -81,7 +81,7 @@ export class YishouAdapter extends BaseAdapter {
   private readonly directClient: YishouClient;
   /** 下单链路（order.checkout，bypass 抢库存豁免） */
   private readonly order: YishouOrderApi;
-  /** 订单续期链路（order.renew，走闸门，避免批量续期触发一手风控） */
+  /** 订单续期链路（order.renew，豁免闸门；靠 300ms 读间隔 + 5s 写间隔控节奏） */
   private readonly renewOrder: YishouOrderApi;
   /** 下单预检 SKU（order.checkout，bypass）：走代理但跳过闸门 */
   private readonly orderSkuClient: YishouClient;
@@ -92,7 +92,10 @@ export class YishouAdapter extends BaseAdapter {
     this.directClient = new YishouClient(config, { useProxy: false, flow: 'collection.sync' });
     this.order = new YishouOrderApi(config, 'order.checkout');
     this.renewOrder = new YishouOrderApi(config, 'order.renew');
-    this.orderSkuClient = new YishouClient(config, { flow: 'order.checkout' });
+    this.orderSkuClient = new YishouClient(config, {
+      flow: 'order.checkout',
+      timeout: WRITE_REQUEST_TIMEOUT_MS,
+    });
   }
 
   /**

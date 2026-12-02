@@ -3,7 +3,7 @@
  *
  * 与查询接口的差别：必须登录、超时放宽到 20 秒。闸门策略由构造时的 flow 决定：
  * 下单链路传 'order.checkout'（bypass，抢库存排队 5 秒没有意义），
- * 续期链路传 'order.renew'（走闸门，批量续期需限频）。
+ * 续期链路传 'order.renew'（豁免闸门：订单随时会过期，等令牌毫无意义；节流靠 300ms/5s 间隔）。
  *
  * 对外只暴露三个「业务动作」，把抓包 15 步收敛成清晰的编排：
  *   - prepareCheckout：取规格 → 加购 → 购物车明细 → 算折 → 结算确认，产出 CheckoutReady
@@ -32,7 +32,7 @@ import type { AdapterConfig } from '../types';
 import type { GateFlow } from '../../utils/request-gate';
 import { StockCheckError, StockCheckErrorType } from '../../types';
 import * as EP from './endpoints';
-import { YishouClient } from './client';
+import { YishouClient, WRITE_REQUEST_TIMEOUT_MS } from './client';
 import {
   mapOrderDetail,
   mapOrderListItem,
@@ -122,10 +122,10 @@ export class YishouOrderApi {
 
   /**
    * @param flow 业务流标识，决定闸门策略：下单 'order.checkout' 走 bypass，
-   *   续期 'order.renew' 走闸门。默认下单。
+   *   续期 'order.renew' 豁免闸门（时效敏感）。默认下单。
    */
   constructor(config: AdapterConfig = {}, flow: GateFlow = 'order.checkout') {
-    this.client = new YishouClient(config, { flow, timeout: 20000 });
+    this.client = new YishouClient(config, { flow, timeout: WRITE_REQUEST_TIMEOUT_MS });
   }
 
   /**

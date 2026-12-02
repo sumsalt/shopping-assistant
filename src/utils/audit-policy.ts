@@ -84,6 +84,8 @@ export const getAuditPolicy = (): AuditPolicy => ({
       // 下单/登录是极低频事件，短时间高频几乎必然是循环 bug
       'order.checkout': readInt('AUDIT_BYPASS_ORDER_LIMIT', 40),
       'auth.login': readInt('AUDIT_BYPASS_LOGIN_LIMIT', 40),
+      // 续期是有意 bypass（时效敏感）：正常一轮十几单、数十次请求，阈值放到 600/分钟只抓失控
+      'order.renew': readInt('AUDIT_BYPASS_RENEW_LIMIT', 600),
       default: readInt('AUDIT_BYPASS_DEFAULT_LIMIT', 60),
     },
     failStormPerWindow: readInt('AUDIT_FAIL_STORM_LIMIT', 30),

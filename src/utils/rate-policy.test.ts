@@ -18,16 +18,23 @@ import {
 import type { GateFlow } from './request-gate';
 
 describe('rate-policy 中央限频策略表', () => {
-  it('豁免是下单 / 登录 / 手动操作，其余业务流全部过闸门', () => {
+  it('豁免是下单 / 登录 / 订单续期 / 手动操作，其余业务流全部过闸门', () => {
     const bypassed = (Object.keys(RATE_POLICIES) as GateFlow[]).filter(isGateBypassed);
-    expect(bypassed.sort()).toEqual(['auth.login', 'manual', 'order.checkout']);
+    expect(bypassed.sort()).toEqual(['auth.login', 'manual', 'order.checkout', 'order.renew']);
+  });
+
+  it('订单续期豁免闸门：排队等到的令牌没有意义，订单会在队列里过期', () => {
+    expect(getRatePolicy('order.renew').gate).toBe('bypass');
+    // 豁免不等于不限速：读请求仍有 300ms 间隔，写操作仍 5s
+    expect(getRatePolicy('order.renew').gapMs).toBe(300);
+    expect(getRatePolicy('order.renew').writeGapMs).toBe(5_000);
   });
 
   it('手动查看详情 / 订单不过闸门，避免交互被 1s 令牌拖慢', () => {
     expect(getRatePolicy('manual').gate).toBe('bypass');
   });
 
-  it('监控扫描 / 收藏读写 / 订单续期都过闸门', () => {
+  it('监控扫描 / 收藏读写都过闸门', () => {
     for (const flow of [
       'monitor.stock',
       'monitor.price',
@@ -35,17 +42,16 @@ describe('rate-policy 中央限频策略表', () => {
       'collection.sync',
       'collection.index',
       'collection.write',
-      'order.renew',
     ] as GateFlow[]) {
       expect(getRatePolicy(flow).gate, flow).toBe('normal');
     }
   });
 
-  it('额外节流与缓存参数：收藏写 300ms、索引缓存 10s、续期读无额外间隔写 5s', () => {
+  it('额外节流与缓存参数：收藏写 300ms、索引缓存 10s、续期读 300ms 写 5s', () => {
     expect(COLLECTION_WRITE_GAP_MS).toBe(300);
     expect(COLLECTION_INDEX_TTL_MS).toBe(10_000);
-    // 续期读请求已受闸门限流，不再叠加额外间隔；写操作仍保留 5s
-    expect(RENEW_REQUEST_GAP_MS).toBe(0);
+    // 续期绕过闸门后，300ms 读间隔是唯一的读节流；写操作仍保留 5s
+    expect(RENEW_REQUEST_GAP_MS).toBe(300);
     expect(RENEW_WRITE_GAP_MS).toBe(5_000);
   });
 

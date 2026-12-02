@@ -23,13 +23,25 @@ export interface YishouEnvelope<T> {
   data: T;
 }
 
+/**
+ * 一手接口默认超时（毫秒）
+ *
+ * 正常接口 1 秒内返回；10 秒仍未响应基本可判定为连接卡住。没有超时的请求会无限挂起，
+ * 一条卡住的请求足以拖停整轮串行扫描（续期就吃过这个亏），所以这里把默认值显式声明在
+ * client 层，而不是依赖 HTTP 出口的隐式默认。
+ */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+
+/** 写操作（下单 / 续期提交）超时：链路更长、平台侧更慢，留更宽的余量 */
+export const WRITE_REQUEST_TIMEOUT_MS = 20_000;
+
 export interface YishouClientOptions {
   /**
    * 业务流标识：决定闸门策略（bypass / normal）与统计归类。
    * 默认 'manual'（手动操作）。下单传 'order.checkout'、登录传 'auth.login' 走豁免。
    */
   flow?: GateFlow;
-  /** 超时（毫秒），默认 10 秒；下单链路用 20 秒 */
+  /** 超时（毫秒），默认 {@link DEFAULT_REQUEST_TIMEOUT_MS}；下单 / 续期写操作用 20 秒 */
   timeout?: number;
   /** 是否使用配置里的代理，默认 true（收藏夹 / SKU 接口历史上直连） */
   useProxy?: boolean;
@@ -121,7 +133,8 @@ export class YishouClient {
       ...(this.options.useProxy !== false && this.profile.proxyUrl
         ? { proxyUrl: this.profile.proxyUrl }
         : {}),
-      ...(this.options.timeout ? { timeout: this.options.timeout } : {}),
+      // 总是带上超时：漏传时退回默认值，避免请求无限挂起拖停整轮串行扫描
+      timeout: this.options.timeout ?? DEFAULT_REQUEST_TIMEOUT_MS,
       gate: {
         flow: flowOverride ?? this.options.flow ?? 'manual',
         accountKey: this.profile.hasAuth ? this.profile.uid : '',

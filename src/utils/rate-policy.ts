@@ -7,7 +7,9 @@
  * 约定：
  * - gate='normal'：请求经 HTTP 出口时按出口 IP + 账号 UID 两级令牌排队；
  * - gate='bypass'：豁免——下单（抢库存时效）、登录（获取身份的前置步骤）、
+ *   订单续期（订单随时可能过期，排队等待等于必然失败）、
  *   手动操作（查看详情/订单是低频用户交互，排队 1 秒体感明显；风控压力来自后台高频流量）。
+ *   bypass 不等于不限速：这些流仍受本表的 gapMs / writeGapMs 与循环自身的串行节奏约束。
  * - gapMs / writeGapMs：闸门之外的额外节流，用于写操作密集的写接口（加收藏、订单续期）；
  *   它们是「进一步克制」而非「替代闸门」，与闸门叠加生效。
  * - cacheTtlMs：全量索引类缓存的有效期。
@@ -43,8 +45,9 @@ export const RATE_POLICIES: Record<GateFlow, FlowRatePolicy> = {
   // 收藏写入：走闸门 + 全局串行 + 300ms 额外间隔（一手写接口对并发敏感）
   'collection.write': { gate: 'normal', gapMs: 300 },
 
-  // 订单续期：走闸门（读请求已受 IP/UID 桶限流，不再叠加额外读间隔）+ 5s 写间隔
-  'order.renew': { gate: 'normal', writeGapMs: 5_000 },
+  // 订单续期：时效敏感，排队即等于订单过期——豁免闸门，改由自身 300ms 读间隔 + 5s 写间隔控制节奏。
+  // 续期是串行循环（扫列表 → 逐单确认 → 提交），300ms 只用于压掉读请求的突发，一轮十几单仍在数秒内完成。
+  'order.renew': { gate: 'bypass', gapMs: 300, writeGapMs: 5_000 },
 
   // 豁免：下单抢库存（排队即失去意义）、登录（还没有身份可分桶）
   'order.checkout': { gate: 'bypass' },
@@ -68,6 +71,6 @@ export const isGateBypassed = (flow: GateFlow): boolean => getRatePolicy(flow).g
 export const COLLECTION_WRITE_GAP_MS = getRatePolicy('collection.write').gapMs ?? 0;
 /** 收藏全量索引 TTL（对应 collection.index.cacheTtlMs） */
 export const COLLECTION_INDEX_TTL_MS = getRatePolicy('collection.index').cacheTtlMs ?? 10_000;
-/** 订单续期读请求间隔（已由闸门限流，无额外间隔）/ 写请求间隔（5s） */
+/** 订单续期读请求间隔（300ms，bypass 后唯一的读节流）/ 写请求间隔（5s） */
 export const RENEW_REQUEST_GAP_MS = getRatePolicy('order.renew').gapMs ?? 0;
 export const RENEW_WRITE_GAP_MS = getRatePolicy('order.renew').writeGapMs ?? 5_000;
