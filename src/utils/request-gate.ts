@@ -280,10 +280,8 @@ interface Bucket {
   lastGrantAt: number;
   /** queueKey -> 该身份的等待队列 */
   queues: Map<string, Waiter[]>;
-  /** 有等待的身份 key 列表，轮转指针在其上移动 */
+  /** 有等待的身份 key 列表；轮转靠「选中后移到末尾」实现，队首永远是下一个 */
   order: string[];
-  /** 轮转指针 */
-  cursor: number;
   granted: number;
   timedOut: number;
   timer: NodeJS.Timeout | null;
@@ -392,7 +390,7 @@ function logTimeoutSnapshot(bucket: Bucket, queueKey: string, waiter: Waiter): v
   console.warn(
     [
       `[闸门诊断] 超时定性=${verdict}`,
-      `  桶=${bucket.key} 层=${bucket.scope} 间隔=${bucket.intervalMs}ms 距上次放行=${now - bucket.lastGrantAt}ms 定时器=${bucket.timer ? '已排期' : '未排期'} cursor=${bucket.cursor}`,
+      `  桶=${bucket.key} 层=${bucket.scope} 间隔=${bucket.intervalMs}ms 距上次放行=${now - bucket.lastGrantAt}ms 定时器=${bucket.timer ? '已排期' : '未排期'} order队首=${bucket.order[0] ?? '-'}`,
       `  索引 order=${bucket.order.length} 队列 queues=${bucket.queues.size} 实际排队=${realPending} 幽灵=${ghosts.length} 孤儿=${orphans.length} 下次令牌=${nextGrantIn}ms`,
       `  明细 ${describeQueues(bucket)}`,
       `  本请求 queueKey=${queueKey} flow=${waiter.flow} 已等=${now - waiter.enqueuedAt}ms 队列内位置=${position}/${queue?.length ?? 0} order位置=${orderPos}`,
@@ -446,7 +444,7 @@ function logSlowGrant(
   const { ghosts, orphans, realPending } = inspectBucket(bucket);
   console.warn(
     [
-      `[闸门慢放行] 等待=${waitedMs}ms 本次选中=${waiter.queueKey} flow=${waiter.flow} cursor=${bucket.cursor}`,
+      `[闸门慢放行] 等待=${waitedMs}ms 本次选中=${waiter.queueKey} flow=${waiter.flow}`,
       `  桶=${bucket.key} 间隔=${bucket.intervalMs}ms 距上次放行=${now - previousGrantAt}ms`,
       `  索引 order=[${bucket.order.join(',')}] 队列 ${describeQueues(bucket)} 实际排队=${realPending} 幽灵=${ghosts.length} 孤儿=${orphans.length}`,
     ].join('\n')
@@ -475,7 +473,6 @@ const getBucket = (key: string, scope: GateScope): Bucket => {
     lastGrantAt: 0,
     queues: new Map(),
     order: [],
-    cursor: 0,
     granted: 0,
     timedOut: 0,
     timer: null,
@@ -484,14 +481,23 @@ const getBucket = (key: string, scope: GateScope): Bucket => {
   return bucket;
 };
 
-/** 取下一位应放行的等待者（身份级轮转） */
+/**
+ * 取下一位应放行的等待者（身份级轮转）
+ *
+ * 用「队列轮转」而非「数组下标指针」：选中一个身份后，若它还有等待者就移到 order 末尾，
+ * 否则从 order 摘除；下一个永远是 order[0]。
+ *
+ * 旧实现用 cursor 下标 + splice 轮转，order 长度一变下标的含义就跟着变。线上出现过这种死锁：
+ * ① 同一 key 有两个等待者（两个续期任务共用一个 order.renew 队列）——放行后队列非空，
+ *    cursor 前进但 order 不变，指针被推到中间；
+ * ② 另外两条串行循环（收藏夹扫描 / 到货监控）紧跟着被选中、清空即 splice、200ms 后又 push 回
+ *    同一位置，于是 cursor 永远停在中间，order[0] 的续期请求一次都轮不到，直到 maxWait 丢弃。
+ * 轮转队列没有「下标」这个概念，不会出现这种形态。
+ */
 const shiftNext = (bucket: Bucket): Waiter | null => {
-  const total = bucket.order.length;
-  for (let i = 0; i < total; i++) {
-    const index = (bucket.cursor + i) % total;
-    const queueKey = bucket.order[index];
+  while (bucket.order.length > 0) {
+    const queueKey = bucket.order.shift() as string;
     const queue = bucket.queues.get(queueKey);
-
     if (!queue || queue.length === 0) {
       continue;
     }
@@ -501,19 +507,16 @@ const shiftNext = (bucket: Bucket): Waiter | null => {
       continue;
     }
 
-    if (queue.length === 0) {
-      bucket.queues.delete(queueKey);
-      bucket.order.splice(index, 1);
-      bucket.cursor = bucket.order.length === 0 ? 0 : index % bucket.order.length;
+    // 该身份还有等待者：移到队尾，其他身份下一轮先走；空了就摘掉索引
+    if (queue.length > 0) {
+      bucket.order.push(queueKey);
     } else {
-      bucket.cursor = (index + 1) % bucket.order.length;
+      bucket.queues.delete(queueKey);
     }
 
     return waiter;
   }
 
-  bucket.order.length = 0;
-  bucket.cursor = 0;
   return null;
 };
 
@@ -602,7 +605,6 @@ const acquireBucket = (bucket: Bucket, identity: GateIdentity, queueKey: string)
             const orderIndex = bucket.order.indexOf(queueKey);
             if (orderIndex >= 0) {
               bucket.order.splice(orderIndex, 1);
-              bucket.cursor = bucket.order.length === 0 ? 0 : orderIndex % bucket.order.length;
             }
           }
         }

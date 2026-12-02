@@ -211,7 +211,7 @@ describe('request-gate 双层闸门（显式身份）', () => {
     warn.mockRestore();
   });
 
-  it('等待超过 5 秒的放行打印过程日志：本次选中、cursor 与索引快照', async () => {
+  it('等待超过 5 秒的放行打印过程日志：本次选中、等待时长与索引快照', async () => {
     configureRequestGate({ ipIntervalMs: 1_000, uidIntervalMs: 1_000, maxWaitMs: 30_000 });
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
@@ -225,10 +225,51 @@ describe('request-gate 双层闸门（显式身份）', () => {
     const text = warn.mock.calls.map(call => String(call[0])).join('\n');
     expect(text).toContain('[闸门慢放行]');
     expect(text).toContain('等待=');
-    expect(text).toContain('cursor=');
+    expect(text).toContain('本次选中=');
     expect(text).toContain('索引 order=[');
 
     warn.mockRestore();
+  });
+
+  it('同一 key 有两个等待者 + 两条串行循环时，队首不会被饿死', async () => {
+    // 线上形态：两个续期任务共用一个 order.renew 队列（同 key 两个等待者），
+    // 收藏夹扫描与到货监控两条串行循环在它后面反复进出同一个 IP 桶。
+    configureRequestGate({ ipIntervalMs: 1_000, uidIntervalMs: 1_000, maxWaitMs: 60_000 });
+
+    const waits: Array<{ key: string; waited: number }> = [];
+    const fire = (flow: GateIdentity['flow'], queueKey: string) => {
+      const startedAt = Date.now();
+      return acquireRequestSlot({ flow, queueKey, localAddress: '10.0.0.2' }).then(() => {
+        waits.push({ key: queueKey, waited: Date.now() - startedAt });
+      });
+    };
+
+    // 先占掉第一次令牌，让后面的请求都必须排队
+    await fire('manual', 'warmup');
+
+    // 两个续期请求同时入队：同一 key 两个等待者，这是触发条件之一
+    void fire('order.renew', 'order.renew');
+    void fire('order.renew', 'order.renew');
+
+    // 两条串行循环：拿到令牌 → 发请求 → 200ms 后再申请
+    let stop = false;
+    const loop = async (flow: GateIdentity['flow']) => {
+      while (!stop) {
+        await fire(flow, flow);
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+    };
+    void loop('collection.sync');
+    void loop('monitor.stock');
+
+    // 3 个 key 轮转、间隔 1 秒：续期最坏也就等 3 秒
+    await advance(10_000);
+    stop = true;
+
+    const renewWaits = waits.filter(item => item.key === 'order.renew').map(item => item.waited);
+    expect(renewWaits).toHaveLength(2);
+    // 旧实现里 cursor 被顶在中间，第二个续期要等对手停下（20 秒以上）才被放行
+    expect(Math.max(...renewWaits)).toBeLessThan(5_000);
   });
 
   it('统计信息同时包含 ip 层和 uid 层桶，且带业务流标识', async () => {
