@@ -2,6 +2,8 @@
  * 邮件服务 - 提供邮件发送能力
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { hostname } from 'node:os';
 import { createTransport } from 'nodemailer';
 import type { SentMessageInfo, Transporter } from 'nodemailer';
 import type { AutoOrderItem } from './types';
@@ -55,7 +57,103 @@ export interface EmailContent {
   bcc?: string | string[];
   /** 附件列表（可选） */
   attachments?: EmailAttachment[];
+  /**
+   * 覆盖本封邮件的来源信息（服务器 / 账号）。
+   * 不传时自动取当前异步上下文里的账号 + 服务器标识。
+   */
+  context?: EmailOrigin;
 }
+
+/** 邮件来源信息：写进正文顶部的信息条 */
+export interface EmailOrigin {
+  /** 服务器标识 */
+  server?: string;
+  /** 任务绑定的账号标签 */
+  account?: string;
+  /** 已有自身来源标识、无需信息条的邮件（如请求审计告警）设为 true */
+  skip?: boolean;
+}
+
+/**
+ * 邮件来源的异步上下文
+ *
+ * 任务在 service.start() 里把「账号标签」写入这个上下文，之后 core 监控循环内
+ * 发出的所有邮件（到货 / 价格 / Tab / 下单 / 续期）都会自动带上，无需逐处传参。
+ * 用 AsyncLocalStorage 而非全局变量，避免多任务并发时账号串台。
+ */
+const emailOriginStorage = new AsyncLocalStorage<EmailOrigin>();
+
+/** 在指定来源上下文中执行 fn（任务启动、订阅回调等入口用） */
+export const withEmailOrigin = <T>(origin: EmailOrigin, fn: () => T): T =>
+  emailOriginStorage.run({ ...emailOriginStorage.getStore(), ...origin }, fn);
+
+/** 读取当前邮件来源上下文 */
+export const getEmailOrigin = (): EmailOrigin | undefined => emailOriginStorage.getStore();
+
+/**
+ * 服务器标识
+ *
+ * 优先级：MAIL_SERVER_LABEL > AUDIT_SERVER_LABEL > 系统 hostname。
+ * 环境变量都没有时回退 hostname，保证信息条永远有一项可读的来源。
+ */
+let cachedServerLabel: string | undefined;
+export const getMailServerLabel = (): string => {
+  if (cachedServerLabel !== undefined) return cachedServerLabel;
+  const fromEnv =
+    (process.env.MAIL_SERVER_LABEL || process.env.AUDIT_SERVER_LABEL || '').trim();
+  cachedServerLabel = fromEnv || hostname() || 'unknown';
+  return cachedServerLabel;
+};
+
+/** 仅测试用：清空服务器标识缓存 */
+export const resetMailServerLabel = (): void => {
+  cachedServerLabel = undefined;
+};
+
+/** 信息条里的动态字段做 HTML 转义，避免账号备注破坏邮件结构 */
+const escapeOrigin = (value: string): string =>
+  value.replace(/[&<>"']/g, char =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char
+  );
+
+/**
+ * 在邮件正文顶部注入「服务器 / 账号」信息条
+ *
+ * - HTML：在 `<body>` 之后插入一行浅色小字，不改动原有模板结构；
+ * - 纯文本：在正文前加一行 `【服务器：x ｜ 账号：y】`。
+ * 服务器 / 账号都为空时原样返回（例如未绑定上下文的裸调用）。
+ */
+export const injectMailOrigin = (content: EmailContent): EmailContent => {
+  const ctx = { ...getEmailOrigin(), ...content.context };
+  if (ctx.skip) return content;
+
+  const server = (ctx.server || getMailServerLabel()).trim();
+  const account = (ctx.account || '').trim();
+  if (!server && !account) return content;
+
+  const htmlParts = [
+    server ? `服务器：${escapeOrigin(server)}` : '',
+    account ? `账号：${escapeOrigin(account)}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ｜ ');
+  // 纯文本不转义，直接用原文
+  const textParts = [server ? `服务器：${server}` : '', account ? `账号：${account}` : '']
+    .filter(Boolean)
+    .join(' ｜ ');
+
+  const result: EmailContent = { ...content };
+  if (content.html) {
+    const banner = `<div style="margin:0 0 14px;padding:7px 10px;background:#f5f6f8;border:1px solid #eceef1;border-radius:6px;font-size:12px;line-height:1.6;color:#6b7280;">📍 ${htmlParts}</div>`;
+    result.html = /<body[^>]*>/i.test(content.html)
+      ? content.html.replace(/<body[^>]*>/i, match => `${match}${banner}`)
+      : `${banner}${content.html}`;
+  }
+  if (content.text) {
+    result.text = `【${textParts}】\n${content.text}`;
+  }
+  return result;
+};
 
 /**
  * 邮件发送结果
@@ -269,15 +367,17 @@ export class EmailService {
    */
   private async deliver(content: EmailContent): Promise<EmailResult> {
     try {
+      // 统一在正文顶部注入「服务器 / 账号」信息条，来源取当前异步上下文或邮件自带 context。
+      const enriched = injectMailOrigin(content);
       const mailOptions = {
         from: this.fromAddress,
-        to: Array.isArray(content.to) ? content.to.join(', ') : content.to,
-        subject: content.subject,
-        text: content.text,
-        html: content.html,
-        cc: content.cc ? (Array.isArray(content.cc) ? content.cc.join(', ') : content.cc) : undefined,
-        bcc: content.bcc ? (Array.isArray(content.bcc) ? content.bcc.join(', ') : content.bcc) : undefined,
-        attachments: content.attachments?.map(att => ({
+        to: Array.isArray(enriched.to) ? enriched.to.join(', ') : enriched.to,
+        subject: enriched.subject,
+        text: enriched.text,
+        html: enriched.html,
+        cc: enriched.cc ? (Array.isArray(enriched.cc) ? enriched.cc.join(', ') : enriched.cc) : undefined,
+        bcc: enriched.bcc ? (Array.isArray(enriched.bcc) ? enriched.bcc.join(', ') : enriched.bcc) : undefined,
+        attachments: enriched.attachments?.map(att => ({
           filename: att.filename,
           content: att.content,
           contentType: att.contentType,

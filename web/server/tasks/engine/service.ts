@@ -5,6 +5,7 @@
  * 路由、definition、前端都不得绕过它直接操作任务。
  */
 
+import { withEmailOrigin } from '@core'
 import type { TaskSummary } from '@core/contract'
 import { describeTaskAccount } from '../../utils/taskAccount'
 import { ErrorCode } from '../../utils/response'
@@ -95,9 +96,18 @@ export class TaskService<S> {
       },
     }
 
+    // 把任务绑定的账号写入邮件异步上下文：core 监控循环里发出的所有邮件
+    // （到货 / 价格 / Tab / 下单）都在 run 的异步链里，自动带上账号标签。
+    const accountLabel = describeTaskAccount(record.userId, record.accountId)?.label
     this.registry.launch(
       record,
-      () => this.definition.run(record, ctx),
+      () =>
+        withEmailOrigin(
+          {
+            ...(accountLabel ? { account: accountLabel } : {}),
+          },
+          () => this.definition.run(record, ctx)
+        ),
       error => {
         this.applyError(record, error)
       }

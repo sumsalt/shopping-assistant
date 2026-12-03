@@ -10,6 +10,8 @@ import {
   getOrderAdapter,
   placeAutoOrder,
   sendEmail,
+  withEmailOrigin,
+  getEmailOrigin,
   createBackInStockTemplate,
   createAutoOrderTemplate,
   createAutoOrderFailedTemplate,
@@ -609,6 +611,9 @@ const runCollectionStockMonitor = (
   const productNo = state.collection?.productNo || state.product.productNo || ''
   // 收藏夹账号在创建时固化；老任务没有该字段，走全局默认账号
   const collectionAccountId = state.collection?.accountId
+  // 收藏夹引擎在自身定时器里回调 handler，不继承 service.start 的 ALS 上下文；
+  // 这里（仍在 run 上下文中）捕获账号来源，订阅时重放给每轮回调里的邮件。
+  const capturedOrigin = getEmailOrigin()
   let settled = false
 
   const promise = new Promise<void>((resolve, reject) => {
@@ -778,7 +783,12 @@ const runCollectionStockMonitor = (
     // 直接订阅即可：收藏完全交给引擎对账托管——有订阅但收藏夹里没有的商品会在下一轮
     // 由 onMissing 自动补收藏，无需任务在订阅前后 ensure/release。订阅已建立，
     // 若 await/启动期间任务已被删除（abort），abort 监听会走 finish 注销订阅。
-    subscribeCollection(productNo, record.id, handler, collectionAccountId)
+    subscribeCollection(
+      productNo,
+      record.id,
+      item => withEmailOrigin(capturedOrigin ?? {}, () => handler(item)),
+      collectionAccountId
+    )
 
     controller.signal.addEventListener('abort', () => finish())
 

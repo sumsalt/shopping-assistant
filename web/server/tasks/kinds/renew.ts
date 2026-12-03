@@ -128,6 +128,9 @@ const notifyRenewEndingSoon = (
         subject: '⏰ 订单自动续期即将结束（约 10 分钟后）',
         text,
         html,
+        // 续期账号来自 state.account（用户显式选择），显式写入信息条，
+        // 不依赖 service.start 按 record.accountId 解析的账号。
+        context: { account: accountName },
       })
       if (result.success) {
         state.endingSoonNotifiedForCreatedAt = createdAt

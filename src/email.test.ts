@@ -1,5 +1,13 @@
-import { describe, it, expect } from 'vitest'
-import { createTabChangeTemplate, createRenewEndingSoonTemplate } from './email'
+import { describe, it, expect, beforeEach, afterEach } from 'vitest'
+import {
+  createTabChangeTemplate,
+  createRenewEndingSoonTemplate,
+  injectMailOrigin,
+  withEmailOrigin,
+  getEmailOrigin,
+  getMailServerLabel,
+  resetMailServerLabel,
+} from './email'
 
 const mkProduct = (i: number) => ({
   productId: `p${i}`,
@@ -157,5 +165,110 @@ describe('createRenewEndingSoonTemplate - 自动续期结束前提醒', () => {
     expect(html).toContain('&lt;script&gt;')
     expect(html).not.toContain('<script>')
     expect(html).toContain('&amp;')
+  })
+})
+
+describe('邮件来源信息条 - injectMailOrigin', () => {
+  it('HTML 正文在 <body> 后插入服务器 + 账号，不破坏原模板', () => {
+    const html = injectMailOrigin({
+      to: 'a@b.com',
+      subject: 'x',
+      html: '<html><body><div>正文</div></body></html>',
+      context: { server: '119.45.202.128', account: '账号A' },
+    }).html!
+    expect(html).toMatch(/<body[^>]*><div[^>]*>📍 服务器：119.45.202.128 ｜ 账号：账号A<\/div>/)
+    expect(html).toContain('<div>正文</div>')
+  })
+
+  it('账号备注里的 HTML 被转义', () => {
+    const html = injectMailOrigin({
+      to: 'a@b.com',
+      subject: 'x',
+      html: '<body>正文</body>',
+      context: { server: 's1', account: '<b>备注</b> & "x"' },
+    }).html!
+    expect(html).toContain('账号：&lt;b&gt;备注&lt;/b&gt; &amp; &quot;x&quot;')
+    expect(html).not.toContain('<b>备注</b>')
+  })
+
+  it('无 body 标签时把信息条放到最前；纯文本加一行前缀', () => {
+    const out = injectMailOrigin({
+      to: 'a@b.com',
+      subject: 'x',
+      html: '<div>片段</div>',
+      text: '你好',
+      context: { server: 's1', account: 'acc' },
+    })
+    expect(out.html!.startsWith('<div')).toBe(true)
+    expect(out.html!.indexOf('📍')).toBeLessThan(out.html!.indexOf('片段'))
+    expect(out.text).toBe('【服务器：s1 ｜ 账号：acc】\n你好')
+  })
+
+  it('skip 为真时原样返回，不注入信息条', () => {
+    const content = {
+      to: 'a@b.com',
+      subject: 'x',
+      html: '<body>正文</body>',
+      context: { skip: true },
+    }
+    expect(injectMailOrigin(content).html).toBe(content.html)
+  })
+
+  it('未指定 server 时用 getMailServerLabel 的结果', () => {
+    const out = injectMailOrigin({
+      to: 'a@b.com',
+      subject: 'x',
+      html: '<body>x</body>',
+      context: { account: 'acc' },
+    }).html!
+    expect(out).toContain(`服务器：${getMailServerLabel()}`)
+  })
+})
+
+describe('邮件来源异步上下文', () => {
+  it('withEmailOrigin 内可读到账号，嵌套合并字段，退出后不残留', () => {
+    expect(getEmailOrigin()).toBeUndefined()
+    withEmailOrigin({ account: 'outer' }, () => {
+      expect(getEmailOrigin()?.account).toBe('outer')
+      withEmailOrigin({ server: 's1' }, () => {
+        expect(getEmailOrigin()).toMatchObject({ account: 'outer', server: 's1' })
+      })
+    })
+    expect(getEmailOrigin()).toBeUndefined()
+  })
+
+  it('注入时自动采用当前异步上下文的账号', () => {
+    const html = withEmailOrigin({ account: 'ctxAcc' }, () =>
+      injectMailOrigin({ to: 'a@b.com', subject: 'x', html: '<body>x</body>' }).html!
+    )
+    expect(html).toContain('账号：ctxAcc')
+  })
+})
+
+describe('getMailServerLabel - 服务器标识来源', () => {
+  const backup = { MAIL_SERVER_LABEL: process.env.MAIL_SERVER_LABEL, AUDIT_SERVER_LABEL: process.env.AUDIT_SERVER_LABEL }
+  afterEach(() => {
+    resetMailServerLabel()
+    for (const [k, v] of Object.entries(backup)) {
+      if (v === undefined) delete process.env[k]
+      else process.env[k] = v
+    }
+  })
+
+  it('MAIL_SERVER_LABEL 优先', () => {
+    process.env.MAIL_SERVER_LABEL = 'main-ip'
+    process.env.AUDIT_SERVER_LABEL = 'audit-ip'
+    resetMailServerLabel()
+    expect(getMailServerLabel()).toBe('main-ip')
+  })
+
+  it('无 MAIL_SERVER_LABEL 时回退 AUDIT_SERVER_LABEL，再回退 hostname', () => {
+    delete process.env.MAIL_SERVER_LABEL
+    process.env.AUDIT_SERVER_LABEL = 'audit-ip'
+    resetMailServerLabel()
+    expect(getMailServerLabel()).toBe('audit-ip')
+    delete process.env.AUDIT_SERVER_LABEL
+    resetMailServerLabel()
+    expect(getMailServerLabel().length).toBeGreaterThan(0)
   })
 })

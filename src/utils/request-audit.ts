@@ -154,7 +154,7 @@ const recipientOf = (policy: AuditPolicy): string => policy.alertTo || opsMailbo
 const deliver = (policy: AuditPolicy, subject: string, text: string): void => {
   if (!policy.enabled || !canSend()) return;
   try {
-    void sendEmail({ to: recipientOf(policy), subject, text })
+    void sendEmail({ to: recipientOf(policy), subject, text, context: { skip: true } })
       .then((result) => {
         if (!result.success) {
           console.warn(`[审计] 告警邮件发送失败: ${result.error}`);
