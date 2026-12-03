@@ -169,15 +169,16 @@ describe('createRenewEndingSoonTemplate - 自动续期结束前提醒', () => {
 })
 
 describe('邮件来源信息条 - injectMailOrigin', () => {
-  it('HTML 正文在 <body> 后插入服务器 + 账号，不破坏原模板', () => {
+  it('HTML 正文在 </body> 前插入服务器 + 账号，不破坏原模板', () => {
     const html = injectMailOrigin({
       to: 'a@b.com',
       subject: 'x',
       html: '<html><body><div>正文</div></body></html>',
       context: { server: '119.45.202.128', account: '账号A' },
     }).html!
-    expect(html).toMatch(/<body[^>]*><div[^>]*>📍 服务器：119.45.202.128 ｜ 账号：账号A<\/div>/)
+    expect(html).toMatch(/<div[^>]*>📍 服务器：119.45.202.128 ｜ 账号：账号A<\/div><\/body>/)
     expect(html).toContain('<div>正文</div>')
+    expect(html.indexOf('📍')).toBeGreaterThan(html.indexOf('正文'))
   })
 
   it('账号备注里的 HTML 被转义', () => {
@@ -191,7 +192,7 @@ describe('邮件来源信息条 - injectMailOrigin', () => {
     expect(html).not.toContain('<b>备注</b>')
   })
 
-  it('无 body 标签时把信息条放到最前；纯文本加一行前缀', () => {
+  it('无 body 标签时把信息条追加到末尾；纯文本加一行后缀', () => {
     const out = injectMailOrigin({
       to: 'a@b.com',
       subject: 'x',
@@ -200,8 +201,8 @@ describe('邮件来源信息条 - injectMailOrigin', () => {
       context: { server: 's1', account: 'acc' },
     })
     expect(out.html!.startsWith('<div')).toBe(true)
-    expect(out.html!.indexOf('📍')).toBeLessThan(out.html!.indexOf('片段'))
-    expect(out.text).toBe('【服务器：s1 ｜ 账号：acc】\n你好')
+    expect(out.html!.indexOf('📍')).toBeGreaterThan(out.html!.indexOf('片段'))
+    expect(out.text).toBe('你好\n【服务器：s1 ｜ 账号：acc】')
   })
 
   it('skip 为真时原样返回，不注入信息条', () => {

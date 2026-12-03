@@ -64,7 +64,7 @@ export interface EmailContent {
   context?: EmailOrigin;
 }
 
-/** 邮件来源信息：写进正文顶部的信息条 */
+/** 邮件来源信息：写进正文末尾的信息条 */
 export interface EmailOrigin {
   /** 服务器标识 */
   server?: string;
@@ -117,10 +117,10 @@ const escapeOrigin = (value: string): string =>
   );
 
 /**
- * 在邮件正文顶部注入「服务器 / 账号」信息条
+ * 在邮件正文末尾注入「服务器 / 账号」信息条
  *
- * - HTML：在 `<body>` 之后插入一行浅色小字，不改动原有模板结构；
- * - 纯文本：在正文前加一行 `【服务器：x ｜ 账号：y】`。
+ * - HTML：在 `</body>` 之前插入一行浅色小字，不改动原有模板结构；
+ * - 纯文本：在正文后加一行 `【服务器：x ｜ 账号：y】`。
  * 服务器 / 账号都为空时原样返回（例如未绑定上下文的裸调用）。
  */
 export const injectMailOrigin = (content: EmailContent): EmailContent => {
@@ -144,13 +144,14 @@ export const injectMailOrigin = (content: EmailContent): EmailContent => {
 
   const result: EmailContent = { ...content };
   if (content.html) {
-    const banner = `<div style="margin:0 0 14px;padding:7px 10px;background:#f5f6f8;border:1px solid #eceef1;border-radius:6px;font-size:12px;line-height:1.6;color:#6b7280;">📍 ${htmlParts}</div>`;
-    result.html = /<body[^>]*>/i.test(content.html)
-      ? content.html.replace(/<body[^>]*>/i, match => `${match}${banner}`)
-      : `${banner}${content.html}`;
+    // 信息条上边距与正文拉开，落在正文末尾
+    const banner = `<div style="margin:14px 0 0;padding:7px 10px;background:#f5f6f8;border:1px solid #eceef1;border-radius:6px;font-size:12px;line-height:1.6;color:#6b7280;">📍 ${htmlParts}</div>`;
+    result.html = /<\/body\s*>/i.test(content.html)
+      ? content.html.replace(/<\/body\s*>/i, match => `${banner}${match}`)
+      : `${content.html}${banner}`;
   }
   if (content.text) {
-    result.text = `【${textParts}】\n${content.text}`;
+    result.text = `${content.text}\n【${textParts}】`;
   }
   return result;
 };
@@ -367,7 +368,7 @@ export class EmailService {
    */
   private async deliver(content: EmailContent): Promise<EmailResult> {
     try {
-      // 统一在正文顶部注入「服务器 / 账号」信息条，来源取当前异步上下文或邮件自带 context。
+      // 统一在正文末尾注入「服务器 / 账号」信息条，来源取当前异步上下文或邮件自带 context。
       const enriched = injectMailOrigin(content);
       const mailOptions = {
         from: this.fromAddress,
