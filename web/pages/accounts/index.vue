@@ -618,13 +618,15 @@ const searchKeyword = ref('')
  * 筛选维度：三个账号标签 + 凭据是否填写。
  * 每个维度三态循环：不限 → 只看「是」 → 只看「否」，多个维度同时生效（取交集）。
  */
-type FilterKey = 'isVerified' | 'isNewUser' | 'hasOrdered' | 'hasPassword' | 'hasToken' | 'hasRequestProfile'
+type FilterKey = 'isVerified' | 'isNewUser' | 'hasOrdered' | 'hasPassword' | 'hasToken' | 'hasRequestProfile' | 'hasLocalAddress'
 type FilterState = 'any' | 'yes' | 'no'
 
 interface FilterOption {
   key: FilterKey
   label: string
   negativeLabel: string
+  /** 取值函数：布尔字段直接读 item[key]，非布尔字段（如 localAddress）在这里转换成布尔 */
+  pick?: (item: AccountItem) => boolean
 }
 
 const filterOptions: FilterOption[] = [
@@ -634,6 +636,7 @@ const filterOptions: FilterOption[] = [
   { key: 'hasPassword', label: '有密码', negativeLabel: '无密码' },
   { key: 'hasToken', label: '有 token', negativeLabel: '无 token' },
   { key: 'hasRequestProfile', label: '有抓包', negativeLabel: '无抓包' },
+  { key: 'hasLocalAddress', label: '已设出口', negativeLabel: '默认路由', pick: item => Boolean(item.localAddress) },
 ]
 
 const FILTER_CYCLE: FilterState[] = ['any', 'yes', 'no']
@@ -644,6 +647,7 @@ const filterStates = reactive<Record<FilterKey, FilterState>>({
   hasPassword: 'any',
   hasToken: 'any',
   hasRequestProfile: 'any',
+  hasLocalAddress: 'any',
 })
 
 const cycleFilter = (key: FilterKey) => {
@@ -807,7 +811,9 @@ const filteredAccounts = computed(() => {
       if (state === 'any') {
         return true
       }
-      const matched = Boolean(item[option.key])
+      const matched = option.pick
+        ? option.pick(item)
+        : Boolean((item as unknown as Record<string, unknown>)[option.key])
       return state === 'yes' ? matched : !matched
     })
   })

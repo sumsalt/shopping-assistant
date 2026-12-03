@@ -153,7 +153,10 @@ const beforeShops = db.prepare('SELECT * FROM shops').all();
 const beforeActive = beforeAcc.find((r) => r.is_active === 1) || null;
 
 // ---------- 生成合并计划 ----------
-const accCols = pickCols('accounts', inAccounts);
+// local_address 是【本机网卡绑定】，各服务器内网 IP 不同，不能跨机同步：
+// 新增账号该列不写入（用表默认值 ''，走默认路由），已有账号不覆盖副端原绑定。
+// INSERT 需要 id 作主键，故 accCols 只排除 local_address；UPDATE 再额外排除 id。
+const accCols = pickCols('accounts', inAccounts).filter((c) => c !== 'local_address');
 const accSetCols = accCols.filter((c) => c !== 'id');
 const accPlan = inAccounts.map((r) => {
   let match = null;
