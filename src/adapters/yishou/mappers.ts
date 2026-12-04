@@ -513,6 +513,50 @@ export const formatOrderSelected = (raw?: string): string => {
 export const formatOrderSpec = (attribute?: string, selected?: string): string =>
   formatOrderAttribute(attribute) || formatOrderSelected(selected);
 
+/**
+ * 规格 JSON / 可读文本 → SKU 维度键（`颜色|尺码`）
+ *
+ * 合并预检要判断两笔订单是否含「同款同规格」商品：件数不同不算冲突，
+ * 所以这里只保留颜色与尺码，丢弃件数。attribute 优先，失败回退 selected。
+ * 两处都解析不出时返回空数组，由调用方决定如何兜底。
+ */
+export const parseOrderSpecKeys = (attribute?: string, selected?: string): string[] => {
+  const keys = new Set<string>();
+
+  if (attribute) {
+    try {
+      const parsed: unknown = JSON.parse(attribute);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        for (const [color, sizes] of Object.entries(parsed as Record<string, unknown>)) {
+          if (sizes && typeof sizes === 'object' && !Array.isArray(sizes)) {
+            for (const size of Object.keys(sizes as Record<string, unknown>)) {
+              keys.add(`${color}|${size}`);
+            }
+          } else {
+            keys.add(`${color}|`);
+          }
+        }
+      }
+    } catch {
+      // JSON 不合法，交给 selected 兜底
+    }
+  }
+
+  if (keys.size === 0 && selected) {
+    for (const part of selected.split(/[\n,，]+/)) {
+      const text = part.trim();
+      if (!text) continue;
+      // 粉色：M/1件 → 粉色 M
+      const normalized = text.replace(/：/g, ' ').replace(/\/\s*\d+\s*件?/, '').trim();
+      if (!normalized) continue;
+      const [color, ...rest] = normalized.split(/\s+/);
+      keys.add(`${color}|${rest.join(' ')}`);
+    }
+  }
+
+  return Array.from(keys);
+};
+
 /** 订单商品 → 内部结构 */
 export const mapOrderGoodsItem = (raw: YishouOrderGoodsRaw): OrderGoodsItem => ({
   goodsId: String(raw.goods_id ?? ''),
@@ -520,6 +564,7 @@ export const mapOrderGoodsItem = (raw: YishouOrderGoodsRaw): OrderGoodsItem => (
   goodsName: raw.goods_name ?? '',
   goodsImage: raw.goods_thumb ?? '',
   specText: formatOrderSpec(raw.attribute, raw.selected),
+  specKeys: parseOrderSpecKeys(raw.attribute, raw.selected),
   price: toOptionalNumber(raw.shop_price) ?? 0,
   num: Number.parseInt(String(raw.num ?? ''), 10) || 0,
   goodsStatus: String(raw.goods_status ?? ''),
@@ -693,6 +738,7 @@ const mapOrderDetailGoods = (
     goodsImage: raw.goods_thumb ?? '',
     // 详情接口不返回规格字段，通常为空串
     specText: formatOrderSpec(raw.attribute, raw.selected),
+    specKeys: parseOrderSpecKeys(raw.attribute, raw.selected),
     price: toOptionalNumber(raw.shop_price) ?? 0,
     num: toCountOrZero(raw.buy_num_total ?? raw.num),
     goodsStatus: String(raw.goods_status ?? ''),

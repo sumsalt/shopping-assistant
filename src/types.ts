@@ -705,6 +705,11 @@ export interface OrderGoodsItem {
   goodsImage: string;
   /** 规格文案：粉色 M ×1 / 灰色 均码 ×2 */
   specText: string;
+  /**
+   * SKU 维度键（`颜色|尺码`，不含件数），用于合并订单预检判断「同款同规格」。
+   * 一手没给规格时为空数组。
+   */
+  specKeys: string[];
   /** 拿货价单价 */
   price: number;
   /** 件数 */

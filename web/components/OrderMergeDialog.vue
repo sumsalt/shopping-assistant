@@ -16,6 +16,21 @@
         </span>
       </div>
 
+      <!-- SKU 冲突：同款同规格合并会丢件，禁止提交 -->
+      <div
+        v-if="conflicts.length > 0"
+        class="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-red-700"
+      >
+        <p class="font-medium">所选订单含相同商品规格，无法合并</p>
+        <ul class="mt-1 space-y-0.5">
+          <li v-for="(conflict, index) in conflicts.slice(0, 3)" :key="index">
+            {{ conflict.label }}：{{ conflict.orderSns.join('、') }}
+          </li>
+        </ul>
+        <p v-if="conflicts.length > 3" class="mt-1">另有 {{ conflicts.length - 3 }} 处冲突</p>
+        <p class="mt-1">合并会导致商品丢失，请先调整其中一笔的规格或数量后再试。</p>
+      </div>
+
       <!-- 待合并订单明细 -->
       <div class="space-y-2">
         <div
@@ -28,7 +43,7 @@
             <span class="text-gray-900">¥{{ formatAmount(order.orderAmount) }}</span>
           </div>
           <div class="mt-1 text-[11px] text-gray-500 leading-4">
-            {{ order.items.map(i => `${i.goodsName || '商品'} ×${i.num}`).join('、') }}
+            {{ order.items.map(i => `${i.goodsName || '商品'} ${specOf(i)} ×${i.num}`).join('、') }}
           </div>
         </div>
       </div>
@@ -55,7 +70,7 @@
         <UiButton variant="outline" class="flex-1" :disabled="isSubmitting" @click="close">
           取消
         </UiButton>
-        <UiButton class="flex-1" :loading="isSubmitting" :disabled="isSubmitting" @click="submit">
+        <UiButton class="flex-1" :loading="isSubmitting" :disabled="isSubmitting || conflicts.length > 0" @click="submit">
           确认合并
         </UiButton>
       </div>
@@ -65,6 +80,8 @@
 
 <script setup lang="ts">
 import type { OrderListItem } from '@core'
+// 纯函数模块，避免从 @core 根入口带入 email 等 Node-only 依赖
+import { findMergeSkuConflicts } from '@core/merge-sku'
 
 const props = defineProps<{
   open: boolean
@@ -85,6 +102,24 @@ const totalAmount = computed(() =>
   props.orders.reduce((sum, order) => sum + (order.orderAmount ?? 0), 0)
 )
 
+/**
+ * 同款同规格冲突：一手退回购物车时同 SKU 会互相覆盖，第二笔订单被关闭但商品丢失。
+ * 检测到冲突即禁止合并，必须由用户先调整规格/数量。
+ */
+const conflicts = computed(() =>
+  findMergeSkuConflicts(
+    props.orders.map(order => ({ orderSn: order.orderSn, items: order.items }))
+  )
+)
+
+/** 规格展示：优先结构化 SKU 键，回退 specText（去掉件数） */
+const specOf = (item: OrderListItem['items'][number]): string => {
+  if (item.specKeys && item.specKeys.length > 0) {
+    return item.specKeys.map(key => key.replace('|', ' ').trim()).join(' / ')
+  }
+  return (item.specText || '').replace(/\s*×\s*\d+\s*/g, ' ').trim()
+}
+
 const formatAmount = (value?: number): string => (value ?? 0).toFixed(2)
 
 const close = () => {
@@ -100,6 +135,10 @@ const submit = async () => {
   if (isSubmitting.value) return
   if (props.orders.length < 2) {
     toast.error('请至少选择两笔待支付订单')
+    return
+  }
+  if (conflicts.value.length > 0) {
+    toast.error('所选订单含相同商品规格，无法合并')
     return
   }
   isSubmitting.value = true

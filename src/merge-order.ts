@@ -20,8 +20,12 @@
  */
 
 import { StockCheckError, StockCheckErrorType } from './types';
+import { findMergeSkuConflicts } from './merge-sku';
+import type { MergeSkuConflict, MergeSkuOrderSnapshot } from './merge-sku';
 import type {
   CheckoutReady,
+  OrderListResult,
+  OrderStatusTab,
   YishouAddress,
   YishouCreateOrderData,
 } from './types';
@@ -38,6 +42,8 @@ export interface MergeOrderAdapter {
   createMergedOrder(protocol: unknown, payTool: string): Promise<YishouCreateOrderData>;
   /** 订单详情（回查支付截止时间），可选 */
   getOrderDetail?(orderSn: string): Promise<{ expireAt?: number; orderAmount?: number }>;
+  /** 订单列表（合并前 SKU 预检用），可选；缺失时跳过预检 */
+  getOrderList?(page: number, pageSize?: number, status?: OrderStatusTab): Promise<OrderListResult>;
 }
 
 /** 合并下单参数 */
@@ -90,6 +96,54 @@ const fail = (
   skippedSns: string[] = []
 ): MergeOrderResult => ({ success: false, stage, message, editedSns, skippedSns });
 
+/** 预检翻页上限：待支付订单远少于这个量级，防御性封顶避免死循环 */
+const PRECHECK_MAX_PAGES = 10;
+/** 预检每页条数（与一手固定返回的 10 条保持一致） */
+const PRECHECK_PAGE_SIZE = 10;
+
+/**
+ * 合并前 SKU 预检：拉待支付列表，检测所选订单是否含同款同规格
+ *
+ * 列表查询失败、或某笔订单不在待支付列表里（已支付/已关闭）时视为不可判定，
+ * 跳过对应订单、交给后续 edit 的容错逻辑，不因此阻断合并。
+ */
+const precheckSkuConflicts = async (
+  adapter: MergeOrderAdapter,
+  sns: string[]
+): Promise<MergeSkuConflict[]> => {
+  if (!adapter.getOrderList) return [];
+
+  const wanted = new Set(sns);
+  const found = new Map<string, MergeSkuOrderSnapshot>();
+
+  for (let page = 1; page <= PRECHECK_MAX_PAGES; page++) {
+    let result: OrderListResult;
+    try {
+      result = await adapter.getOrderList(page, PRECHECK_PAGE_SIZE, 'wait_pay');
+    } catch {
+      // 预检属于保护性检查，查询失败不阻断正常合并
+      return [];
+    }
+
+    for (const order of result.items) {
+      if (!wanted.has(order.orderSn) || found.has(order.orderSn)) continue;
+      found.set(order.orderSn, {
+        orderSn: order.orderSn,
+        items: order.items.map(item => ({
+          goodsNo: item.goodsNo,
+          goodsName: item.goodsName,
+          specKeys: item.specKeys,
+          specText: item.specText,
+        })),
+      });
+    }
+
+    if (found.size >= wanted.size || !result.hasMore) break;
+  }
+
+  return findMergeSkuConflicts(Array.from(found.values()));
+};
+
 /**
  * 合并多笔待支付订单为一笔新订单
  *
@@ -126,6 +180,19 @@ export const mergeOrders = async (
     address = picked;
   } catch (error) {
     return fail('address', `获取收货地址失败：${messageOf(error)}`, []);
+  }
+
+  // ①.5 SKU 预检：两笔订单含同款同规格时，第二笔 edit 会失败但订单已被关闭、
+  // 商品未退回购物车（实测确认会丢件）。检测到冲突直接拒绝，不做任何 edit。
+  const conflicts = await precheckSkuConflicts(adapter, sns);
+  if (conflicts.length > 0) {
+    const shown = conflicts.slice(0, 3).map(item => `${item.orderSns.join('、')}（${item.label}）`);
+    const more = conflicts.length > 3 ? ` 等 ${conflicts.length} 处` : '';
+    return fail(
+      'validate',
+      `所选订单含相同商品规格，合并会丢件，已阻止：${shown.join('；')}${more}。请先调整其中一笔的规格或数量后再合并。`,
+      []
+    );
   }
 
   // ② 逐笔 edit（串行、不可回滚）

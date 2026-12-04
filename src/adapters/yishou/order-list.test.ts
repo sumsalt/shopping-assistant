@@ -20,7 +20,7 @@ vi.mock('../../utils/http', () => ({
 }))
 
 import { YishouAdapter } from './index'
-import { formatOrderAttribute, formatOrderSelected, formatOrderSpec } from './mappers'
+import { formatOrderAttribute, formatOrderSelected, formatOrderSpec, parseOrderSpecKeys } from './mappers'
 import { StockCheckError, StockCheckErrorType } from '../../types'
 
 const config = {
@@ -82,6 +82,17 @@ describe('订单规格文案', () => {
   it('优先 attribute，失败才用 selected', () => {
     expect(formatOrderSpec('{"黑色":{"L":"3"}}', '忽略')).toBe('黑色 L ×3')
     expect(formatOrderSpec('bad', '黑色：L/3件，')).toBe('黑色 L ×3')
+  })
+
+  it('SKU 维度键去掉件数，仅保留颜色|尺码', () => {
+    expect(parseOrderSpecKeys('{"粉色":{"M":"1"},"灰色":{"均码":"2"}}')).toEqual([
+      '粉色|M',
+      '灰色|均码',
+    ])
+    // attribute 非法时回退 selected，件数同样去掉
+    expect(parseOrderSpecKeys('bad', '粉色：M/3件，')).toEqual(['粉色|M'])
+    // 完全无法识别 → 空数组（由合并预检按保守策略兜底）
+    expect(parseOrderSpecKeys('', '')).toEqual([])
   })
 })
 

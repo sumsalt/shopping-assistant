@@ -9,7 +9,8 @@
 
 import { describe, expect, it, vi } from 'vitest'
 import { mergeOrders, type MergeOrderAdapter } from './merge-order'
-import type { CheckoutReady, YishouAddress, YishouCreateOrderData } from './types'
+import { findMergeSkuConflicts } from './merge-sku'
+import type { CheckoutReady, OrderListItem, OrderListResult, YishouAddress, YishouCreateOrderData } from './types'
 
 const address: YishouAddress = {
   addressId: '9739949', consignee: '王洪星', province: '31', city: '386',
@@ -179,5 +180,153 @@ describe('mergeOrders 合并订单编排', () => {
     expect(result.stage).toBe('address')
     expect(result.message).toContain('没有收货地址')
     expect(adapter.editPendingOrderGoods).not.toHaveBeenCalled()
+  })
+})
+
+/** 构造待支付订单列表项（预检用） */
+const orderListItem = (
+  orderSn: string,
+  items: Array<{ goodsNo: string; goodsName?: string; specKeys?: string[]; specText?: string }>
+): OrderListItem => ({
+  orderSn,
+  status: '1',
+  statusName: '待付款',
+  addTime: '2026-12-04 10:00:00',
+  totalNum: items.length,
+  payTool: '4',
+  message: '',
+  items: items.map((item, index) => ({
+    goodsId: `g${index}`,
+    goodsNo: item.goodsNo,
+    goodsName: item.goodsName ?? '测试商品',
+    goodsImage: '',
+    specText: item.specText ?? '',
+    specKeys: item.specKeys ?? [],
+    price: 100,
+    num: 1,
+    goodsStatus: '1',
+  })),
+})
+
+const waitPayList = (orders: OrderListItem[]): OrderListResult => ({
+  items: orders,
+  page: 1,
+  pageSize: 10,
+  status: 'wait_pay',
+  hasMore: false,
+})
+
+describe('findMergeSkuConflicts 同款同规格检测', () => {
+  it('同商品同规格 → 冲突', () => {
+    const conflicts = findMergeSkuConflicts([
+      { orderSn: 'A', items: [{ goodsNo: '1378701637', goodsName: '连衣裙', specKeys: ['黑色|S'] }] },
+      { orderSn: 'B', items: [{ goodsNo: '1378701637', goodsName: '连衣裙', specKeys: ['黑色|S'] }] },
+    ])
+    expect(conflicts).toHaveLength(1)
+    expect(conflicts[0].orderSns).toEqual(['A', 'B'])
+    expect(conflicts[0].label).toContain('连衣裙')
+    expect(conflicts[0].label).toContain('黑色 S')
+  })
+
+  it('同商品不同规格 → 不冲突（M + L 可以合并）', () => {
+    const conflicts = findMergeSkuConflicts([
+      { orderSn: 'A', items: [{ goodsNo: '1378701637', specKeys: ['黑色|M'] }] },
+      { orderSn: 'B', items: [{ goodsNo: '1378701637', specKeys: ['黑色|L'] }] },
+    ])
+    expect(conflicts).toEqual([])
+  })
+
+  it('不同商品同名规格 → 不冲突', () => {
+    const conflicts = findMergeSkuConflicts([
+      { orderSn: 'A', items: [{ goodsNo: '1001', specKeys: ['黑色|S'] }] },
+      { orderSn: 'B', items: [{ goodsNo: '1002', specKeys: ['黑色|S'] }] },
+    ])
+    expect(conflicts).toEqual([])
+  })
+
+  it('缺 specKeys 时从 specText 兜底解析，忽略件数差异', () => {
+    const conflicts = findMergeSkuConflicts([
+      { orderSn: 'A', items: [{ goodsNo: '1378701637', specText: '黑色 S ×1' }] },
+      { orderSn: 'B', items: [{ goodsNo: '1378701637', specText: '黑色 S ×3' }] },
+    ])
+    expect(conflicts).toHaveLength(1)
+  })
+
+  it('规格完全识别不出时，同商品按保守策略判冲突', () => {
+    const conflicts = findMergeSkuConflicts([
+      { orderSn: 'A', items: [{ goodsNo: '1378701637', specKeys: [], specText: '' }] },
+      { orderSn: 'B', items: [{ goodsNo: '1378701637', specKeys: [], specText: '' }] },
+    ])
+    expect(conflicts).toHaveLength(1)
+  })
+
+  it('同一订单内部同 SKU 多行不重复计数', () => {
+    const conflicts = findMergeSkuConflicts([
+      {
+        orderSn: 'A',
+        items: [
+          { goodsNo: '1378701637', specKeys: ['黑色|S'] },
+          { goodsNo: '1378701637', specKeys: ['黑色|S'] },
+        ],
+      },
+      { orderSn: 'B', items: [{ goodsNo: '1378701637', specKeys: ['黑色|S'] }] },
+    ])
+    expect(conflicts).toHaveLength(1)
+    expect(conflicts[0].orderSns).toEqual(['A', 'B'])
+  })
+})
+
+describe('mergeOrders 合并前 SKU 预检', () => {
+  it('检测到同 SKU → validate 失败，不执行任何 edit', async () => {
+    const adapter = makeAdapter({
+      getOrderList: vi.fn().mockResolvedValue(
+        waitPayList([
+          orderListItem('A', [{ goodsNo: '1378701637', goodsName: '连衣裙', specKeys: ['黑色|S'] }]),
+          orderListItem('B', [{ goodsNo: '1378701637', goodsName: '连衣裙', specKeys: ['黑色|S'] }]),
+        ])
+      ),
+    })
+    const result = await mergeOrders(adapter, { orderSns: ['A', 'B'] })
+
+    expect(result.success).toBe(false)
+    expect(result.stage).toBe('validate')
+    expect(result.message).toContain('相同商品规格')
+    expect(result.message).toContain('连衣裙')
+    expect(adapter.editPendingOrderGoods).not.toHaveBeenCalled()
+    expect(adapter.prepareMergedCheckout).not.toHaveBeenCalled()
+  })
+
+  it('同商品不同规格 → 预检放行，正常合并', async () => {
+    const adapter = makeAdapter({
+      getOrderList: vi.fn().mockResolvedValue(
+        waitPayList([
+          orderListItem('A', [{ goodsNo: '1378701637', specKeys: ['黑色|M'] }]),
+          orderListItem('B', [{ goodsNo: '1378701637', specKeys: ['黑色|L'] }]),
+        ])
+      ),
+    })
+    const result = await mergeOrders(adapter, { orderSns: ['A', 'B'] })
+
+    expect(result.success).toBe(true)
+    expect(adapter.editPendingOrderGoods).toHaveBeenCalledTimes(2)
+  })
+
+  it('预检查询失败不阻断合并', async () => {
+    const adapter = makeAdapter({
+      getOrderList: vi.fn().mockRejectedValue(new Error('网络异常')),
+    })
+    const result = await mergeOrders(adapter, { orderSns: ['A', 'B'] })
+
+    expect(result.success).toBe(true)
+    expect(adapter.editPendingOrderGoods).toHaveBeenCalledTimes(2)
+  })
+
+  it('订单不在待支付列表（不可判定）时跳过预检', async () => {
+    const adapter = makeAdapter({
+      getOrderList: vi.fn().mockResolvedValue(waitPayList([])),
+    })
+    const result = await mergeOrders(adapter, { orderSns: ['A', 'B'] })
+
+    expect(result.success).toBe(true)
   })
 })

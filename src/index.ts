@@ -42,6 +42,10 @@ export type {
   MergeOrderParams,
   MergeOrderResult,
 } from './merge-order';
+
+// 合并 SKU 预检（纯函数、无 Node 依赖；前端请用 @core/merge-sku 子路径导入）
+export { findMergeSkuConflicts } from './merge-sku';
+export type { MergeSkuConflict, MergeSkuOrderSnapshot } from './merge-sku';
 export type { PlatformAdapter, AdapterConfig, RenewOrderAdapter, AuthCheckResult } from './adapters';
 
 // 导出账号密码登录（Android App 通道）
