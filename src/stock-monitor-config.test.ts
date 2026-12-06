@@ -112,7 +112,7 @@ describe('buildStockMonitorConfig', () => {
   it('默认 6 小时，且出现在统一的可选档位里', () => {
     expect(DEFAULT_STOCK_MONITOR_DURATION).toBe(21600)
     expect(STOCK_MONITOR_DURATION_OPTIONS.map(o => o.value)).toEqual([
-      10800, 21600, 43200, 86400, 259200, 432000, 604800,
+      10800, 21600, 43200, 86400, 259200, 432000, 604800, 1209600,
     ])
     expect(STOCK_MONITOR_DURATION_OPTIONS.some(o => o.value === DEFAULT_STOCK_MONITOR_DURATION)).toBe(
       true
@@ -124,6 +124,7 @@ describe('formatMonitorDuration', () => {
   it('按天 / 小时 / 分钟自适应', () => {
     expect(formatMonitorDuration(86400)).toBe('1 天')
     expect(formatMonitorDuration(604800)).toBe('7 天')
+    expect(formatMonitorDuration(1209600)).toBe('14 天')
     expect(formatMonitorDuration(21600)).toBe('6 小时')
     expect(formatMonitorDuration(1800)).toBe('30 分钟')
     expect(formatMonitorDuration(90)).toBe('90 秒')
