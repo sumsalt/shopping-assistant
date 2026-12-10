@@ -11,7 +11,11 @@
       :total="tasks.length"
       :counts="statusCounts"
       :account-options="accountOptions"
+      :allow-restart-running="true"
+      :restartable-count="runningInView.length"
+      :restarting="isBulkRestarting"
       @refresh="fetchTasks()"
+      @restart-running="handleRestartAll"
     />
 
     <!-- 加载状态 -->
@@ -99,7 +103,8 @@ definePageMeta({ title: '监控任务', keepalive: true })
 
 const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
   selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
-  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected } =
+  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected,
+  restartAllRunning, runningInView, isBulkRestarting } =
   useTaskList(taskEndpoint('stock'))
 
 const resetFilters = () => {
@@ -131,6 +136,17 @@ const handleBulkDelete = async () => {
     '批量删除任务'
   )
   if (confirmed) await removeSelected()
+}
+
+/** 一键重发：把当前列表里运行中的任务全部重新发起 */
+const handleRestartAll = async () => {
+  const count = runningInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmRestart(
+    `确定重新发起当前列表的 ${count} 个运行中任务吗？任务会按当前激活账号重新开始，监控进度与记录会重置。`,
+    '重发运行中任务'
+  )
+  if (confirmed) await restartAllRunning()
 }
 
 onMounted(fetchTasks)

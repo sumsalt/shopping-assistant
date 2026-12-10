@@ -11,7 +11,11 @@
       :total="tasks.length"
       :counts="statusCounts"
       :account-options="accountOptions"
+      :allow-restart-running="true"
+      :restartable-count="runningInView.length"
+      :restarting="isBulkRestarting"
       @refresh="fetchTasks()"
+      @restart-running="handleRestartAll"
     />
 
     <div v-if="isLoading && tasks.length === 0" class="space-y-4">
@@ -109,7 +113,8 @@ definePageMeta({ title: '价格监控', keepalive: true })
 
 const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
   selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
-  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected } =
+  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected,
+  restartAllRunning, runningInView, isBulkRestarting } =
   useTaskList(taskEndpoint('price'))
 
 const resetFilters = () => {
@@ -117,11 +122,22 @@ const resetFilters = () => {
   accountFilter.value = 'all'
 }
 
-const { danger: confirmDelete, warning: confirmStop } = useConfirmDialog()
+const { danger: confirmDelete, warning: confirmWarning } = useConfirmDialog()
 
 const handleStop = async (task: TaskSummary) => {
-  const confirmed = await confirmStop('确定要停止此价格监控任务吗？任务会保留在列表中，可随时重新发起。', '停止任务')
+  const confirmed = await confirmWarning('确定要停止此价格监控任务吗？任务会保留在列表中，可随时重新发起。', '停止任务')
   if (confirmed) await stop(task)
+}
+
+/** 一键重发：把当前列表里运行中的任务全部重新发起 */
+const handleRestartAll = async () => {
+  const count = runningInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmWarning(
+    `确定重新发起当前列表的 ${count} 个运行中任务吗？任务会按当前激活账号重新开始，监控进度与记录会重置。`,
+    '重发运行中任务'
+  )
+  if (confirmed) await restartAllRunning()
 }
 
 const handleDelete = async (task: TaskSummary) => {

@@ -11,7 +11,11 @@
       :total="tasks.length"
       :counts="statusCounts"
       :account-options="accountOptions"
+      :allow-restart-running="true"
+      :restartable-count="runningInView.length"
+      :restarting="isBulkRestarting"
       @refresh="fetchTasks()"
+      @restart-running="handleRestartAll"
     >
       <template #actions>
         <UiButton size="sm" @click="showCreateDialog = true">
@@ -117,7 +121,8 @@ definePageMeta({ title: '订单续期' })
 
 const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
   selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
-  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected } =
+  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected,
+  restartAllRunning, runningInView, isBulkRestarting } =
   useTaskList(taskEndpoint('renew'))
 
 const resetFilters = () => {
@@ -161,6 +166,19 @@ const handleBulkDelete = async () => {
     cancelText: '取消',
   })
   if (confirmed) await removeSelected()
+}
+
+/** 一键重发：把当前列表里运行中的任务全部重新发起 */
+const handleRestartAll = async () => {
+  const count = runningInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmDialog.confirm({
+    title: '重发运行中任务',
+    message: `确定重新发起当前列表的 ${count} 个运行中任务吗？扫描进度与事件记录会重置。`,
+    confirmText: '重发',
+    cancelText: '取消',
+  })
+  if (confirmed) await restartAllRunning()
 }
 
 onMounted(fetchTasks)

@@ -44,6 +44,23 @@
         </svg>
         刷新
       </UiButton>
+      <!-- 一键重发：把当前列表里运行中的任务全部重新发起，服务端逐个复核状态 -->
+      <UiButton
+        v-if="total > 0 && allowRestartRunning"
+        class="shrink-0"
+        variant="outline"
+        size="sm"
+        :disabled="isLoading || !restartableCount"
+        :loading="restarting"
+        :title="
+          !restartableCount
+            ? '当前列表没有运行中的任务'
+            : `重新发起当前列表 ${restartableCount} 个运行中的任务`
+        "
+        @click="emit('restartRunning')"
+      >
+        重发运行中<template v-if="restartableCount">（{{ restartableCount }}）</template>
+      </UiButton>
       <!-- 批量删除入口：只在有任务时出现，进入后可勾选已结束的任务 -->
       <UiButton
         v-if="total > 0"
@@ -92,6 +109,12 @@ const props = defineProps<{
   searchQuery: string
   /** 是否处于批量删除模式 */
   bulkMode: boolean
+  /** 是否支持「一键重发运行中」（仅原地重建语义的任务类型开启） */
+  allowRestartRunning?: boolean
+  /** 当前筛选结果里运行中的任务数 */
+  restartableCount?: number
+  /** 批量重发进行中 */
+  restarting?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -100,6 +123,7 @@ const emit = defineEmits<{
   'update:searchQuery': [value: string]
   'update:bulkMode': [value: boolean]
   refresh: []
+  restartRunning: []
 }>()
 
 const options = computed(() => [

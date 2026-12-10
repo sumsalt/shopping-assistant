@@ -186,6 +186,53 @@ export const useTaskList = (baseUrl: string) => {
     }
   }
 
+  /** 当前筛选结果里运行中的任务：一键重发的作用范围就是用户看到的这一批 */
+  const runningInView = computed(() => filteredTasks.value.filter(task => task.status === 'running'))
+  const isBulkRestarting = ref(false)
+
+  /**
+   * 一键重新发起当前列表里所有运行中的任务
+   *
+   * 与批量删除同一模式：一次请求交给服务端逐个重发，服务端复核所有权与状态；
+   * 未在运行的任务回传原因，前端刷新列表并提示「部分未重发」。
+   */
+  const restartAllRunning = async (): Promise<boolean> => {
+    const ids = runningInView.value.map(task => task.id)
+    if (ids.length === 0) return false
+    isBulkRestarting.value = true
+    try {
+      const response = await $fetch<
+        ApiResponse<{
+          restarted: string[]
+          failed: Array<{ taskId: string; message: string }>
+          message: string
+        }>
+      >(`${baseUrl}/restart-batch`, { method: 'POST', body: { taskIds: ids } })
+
+      if (!response.success || !response.data) {
+        toast.error(response.error?.message || '批量重新发起失败')
+        return false
+      }
+
+      // 重发会重建任务（新 id），直接重拉列表而不是本地替换
+      await fetchTasks()
+      const failed = response.data.failed ?? []
+      if (failed.length > 0) {
+        toast.warning(
+          `已重新发起 ${response.data.restarted.length} 个任务，${failed.length} 个未重发：${failed[0].message}`
+        )
+      } else {
+        toast.success(`已重新发起 ${response.data.restarted.length} 个运行中任务`)
+      }
+      return true
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '网络请求失败')
+      return false
+    } finally {
+      isBulkRestarting.value = false
+    }
+  }
+
   const stop = async (task: TaskSummary): Promise<boolean> => {
     busyId.value = task.id
     try {
@@ -238,6 +285,9 @@ export const useTaskList = (baseUrl: string) => {
     fetchTasks,
     remove,
     removeSelected,
+    restartAllRunning,
+    runningInView,
+    isBulkRestarting,
     stop,
     restart,
     statusFilter,

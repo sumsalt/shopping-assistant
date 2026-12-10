@@ -46,7 +46,7 @@ const makeDefinition = (removeOriginalOnRestart: boolean) => {
   return definition
 }
 
-const makeRecord = (id = 'stock_test_1', status: 'stopped' | 'completed' = 'stopped'): TaskRecordBase<FakeState> => ({
+const makeRecord = (id = 'stock_test_1', status: 'running' | 'stopped' | 'completed' = 'stopped'): TaskRecordBase<FakeState> => ({
   id,
   kind: 'stock',
   userId: 'u1',
@@ -113,5 +113,38 @@ describe('TaskService.restart 原地重建语义', () => {
 
     expect(next.accountId).toBe('current-u1')
     expect(next.secret).toEqual({ uid: 'new-uid', token: 'new-token' })
+  })
+})
+
+describe('TaskService.restartMany 批量重发运行中的任务', () => {
+  it('只重发 running 的任务，已结束的跳过并回传原因', async () => {
+    const registry = new TaskRegistry<FakeState>('stock')
+    const service = new TaskService(makeDefinition(true), registry)
+    const running = makeRecord('stock_r1', 'running')
+    const done = makeRecord('stock_d1', 'completed')
+    registry.add(running)
+    registry.add(done)
+
+    const result = await service.restartMany('u1', [running.id, done.id])
+
+    expect(result.restarted).toEqual([running.id])
+    expect(result.failed).toEqual([{ taskId: done.id, message: '任务未在运行，未重新发起' }])
+    // 原任务被原地重建移除，新任务是另一个 id
+    expect(registry.get(running.id)).toBeNull()
+    expect(registry.all().filter(item => item.status === 'running')).toHaveLength(1)
+    expect(registry.get(done.id)).not.toBeNull()
+  })
+
+  it('单个任务失败不影响其余任务', async () => {
+    const registry = new TaskRegistry<FakeState>('stock')
+    const service = new TaskService(makeDefinition(true), registry)
+    const running = makeRecord('stock_r2', 'running')
+    registry.add(running)
+
+    const result = await service.restartMany('u1', ['stock_missing', running.id])
+
+    expect(result.restarted).toEqual([running.id])
+    expect(result.failed).toHaveLength(1)
+    expect(result.failed[0].taskId).toBe('stock_missing')
   })
 })

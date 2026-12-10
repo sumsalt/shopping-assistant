@@ -179,7 +179,8 @@ export class TaskService<S> {
     username: string,
     taskId: string,
     ingress?: { publicIp: string; localAddress: string }
-  ): Promise<TaskRecordBase<S>> {    const original = this.requireOwned(username, taskId, '操作')
+  ): Promise<TaskRecordBase<S>> {
+    const original = this.requireOwned(username, taskId, '操作')
     const { state } = this.definition.restart(original)
 
     // 账号跟随：实现了 resolveRestartAccount 的任务（到货 / 价格 / Tab）重发时切到当前激活账号；
@@ -218,6 +219,41 @@ export class TaskService<S> {
     this.registry.add(record)
     this.start(record)
     return record
+  }
+
+  /**
+   * 批量重新发起运行中的任务
+   *
+   * 只处理 status=running 的记录：已完成 / 已停止的任务跳过并回传原因，
+   * 避免前端列表过期或并发操作导致「把已结束的任务又跑起来」。
+   * 逐个重发，单个失败（唯一性冲突、凭证失效等）不影响其余任务。
+   */
+  async restartMany(
+    username: string,
+    taskIds: string[],
+    ingress?: { publicIp: string; localAddress: string }
+  ): Promise<{ restarted: string[]; failed: Array<{ taskId: string; message: string }> }> {
+    const restarted: string[] = []
+    const failed: Array<{ taskId: string; message: string }> = []
+
+    for (const taskId of taskIds) {
+      try {
+        const record = this.requireOwned(username, taskId, '重新发起')
+        if (record.status !== 'running') {
+          failed.push({ taskId, message: '任务未在运行，未重新发起' })
+          continue
+        }
+        await this.restart(username, taskId, ingress)
+        restarted.push(taskId)
+      } catch (error) {
+        failed.push({
+          taskId,
+          message: error instanceof Error ? error.message : '重新发起失败',
+        })
+      }
+    }
+
+    return { restarted, failed }
   }
 
   /**

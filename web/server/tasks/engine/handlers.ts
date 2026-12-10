@@ -188,6 +188,46 @@ export const deleteTasksHandler = <S>(service: TaskService<S>) =>
   })
 
 /**
+ * 批量重新发起运行中的任务
+ *
+ * 只重发 status=running 的任务：已结束的跳过并回传原因，避免误重发历史任务。
+ * 逐个重发，单个失败（唯一性冲突、凭证失效等）不影响其余。
+ */
+export const restartTasksHandler = <S>(service: TaskService<S>) =>
+  safeHandler(`批量重新发起${service.definition.label}任务`, async event => {
+    const user = requireUser(event)
+    if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
+
+    const body = await readBody(event)
+    const raw: unknown[] = Array.isArray(body?.taskIds) ? body.taskIds : []
+    const taskIds = [
+      ...new Set(
+        raw
+          .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+          .map(id => id.trim())
+      ),
+    ]
+    if (taskIds.length === 0) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '请选择要重新发起的任务')
+    }
+    if (taskIds.length > 200) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '一次最多重新发起 200 个任务')
+    }
+
+    const { ingress } = await requestIngress(event)
+    const { restarted, failed } = await service.restartMany(user.username, taskIds, ingress)
+
+    return createSuccessResponse({
+      restarted,
+      failed,
+      message:
+        failed.length > 0
+          ? `已重新发起 ${restarted.length} 个任务，${failed.length} 个未重发`
+          : `已重新发起 ${restarted.length} 个任务`,
+    })
+  })
+
+/**
  * 手动触发一次全量抓取
  *
  * 只排队、不等待抓取完成：返回当前任务视图（scan 为 pending），
