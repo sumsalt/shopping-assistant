@@ -41,6 +41,8 @@ export interface AuditSnapshot {
   bypass: Record<string, number>;
   /** 失败最多的接口（pathname -> 次数） */
   failures: Record<string, number>;
+  /** 最近窗口所有接口的失败总次数（跨接口汇总） */
+  failureTotal: number;
   /** 最近窗口闸门超时次数 */
   gateTimeouts: number;
   /** 最近窗口全局请求数 */
@@ -119,6 +121,10 @@ onGateIntervalChange(() => {
     console.log(`[请求审计] 闸门间隔变化，已重置 ${cleared} 个 flow 的突刺基线`);
   }
 });
+
+/** 失败总量窗口的历史容量：按独立长窗口的两倍留足 */
+const failTotalHistory = (policy: AuditPolicy): number =>
+  Math.max(policy.windowMs * 10, policy.thresholds.failTotalWindowMs * 2);
 
 const getWindow = (key: string, historyMs: number): EventWindow => {
   let w = windows.get(key);
@@ -243,6 +249,9 @@ export const recordFailure = (identity: GateIdentity | undefined, url: string): 
   const now = Date.now();
   const history = policy.windowMs * 10;
   getWindow(`fail:${pathOf(url)}`, history).add(now);
+  // 全局失败总量：单接口维度之外再记一份汇总，用于发现「一段时间内多个接口持续失败」。
+  // 它用更长的窗口，历史容量按该窗口留足两倍，避免早期被短窗口裁掉。
+  getWindow('fail_total', failTotalHistory(policy)).add(now);
   evaluateDeterministic(policy, now);
 };
 
@@ -299,6 +308,30 @@ const evaluateDeterministic = (policy: AuditPolicy, now: number): void => {
     }
   }
 
+  // ④ 接口失败总量超限：跨接口汇总，发现「多个接口同时失败」（单接口维度由 ③ 负责）
+  const failTotal = getWindow('fail_total', failTotalHistory(policy)).countSince(
+    now,
+    thresholds.failTotalWindowMs
+  );
+  if (failTotal > thresholds.failTotalPerWindow) {
+    const top = [...windows]
+      .filter(([key]) => key.startsWith('fail:'))
+      .map(([key, w]) => [key.slice(5), w.countSince(now, windowMs)] as const)
+      .filter(([, n]) => n > 0)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5)
+      .map(([path, n]) => `${path}(${n})`)
+      .join('、');
+    candidates.push({
+      key: 'fail_total',
+      title: '接口失败总量超限',
+      detail:
+        `最近 ${thresholds.failTotalWindowMs / 1000}s 内各接口累计失败 ${failTotal} 次，超过阈值 ${thresholds.failTotalPerWindow}。` +
+        (top ? `失败最多的接口：${top}。` : '') +
+        '多接口同时失败通常是出口网络/代理故障或平台侧整体异常；若集中在单个接口，请结合「同接口失败风暴」排查。',
+    });
+  }
+
   if (candidates.length === 0) return;
   for (const event of decide(policy, candidates, now)) {
     alertMail(policy, event, now);
@@ -312,7 +345,7 @@ const evaluateStatistical = (policy: AuditPolicy, now: number): AuditEvent[] => 
   const { windowMs, thresholds } = policy;
   const out: AuditEvent[] = [];
 
-  // ④ 单 flow 增速突刺
+  // ⑤ 单 flow 增速突刺
   for (const [key, w] of windows) {
     if (!key.startsWith('flow:')) continue;
     const flow = key.slice(5) as GateFlow;
@@ -331,7 +364,7 @@ const evaluateStatistical = (policy: AuditPolicy, now: number): AuditEvent[] => 
     }
   }
 
-  // ⑤ 全局速率超限
+  // ⑥ 全局速率超限
   const total = getWindow('global', windowMs * 10).countSince(now, windowMs);
   if (total > thresholds.globalPerWindow) {
     out.push({
@@ -363,11 +396,16 @@ export const getAuditSnapshot = (): AuditSnapshot => {
   }
 
   const failureEntries = Object.entries(failures).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  const failureTotal = getWindow('fail_total', failTotalHistory(policy)).countSince(
+    now,
+    policy.thresholds.failTotalWindowMs
+  );
   return {
     enabled: policy.enabled,
     flows,
     bypass,
     failures: Object.fromEntries(failureEntries),
+    failureTotal,
     gateTimeouts,
     total: getWindow('global', windowMs * 10).countSince(now, windowMs),
     observations: observations.slice(),
@@ -401,7 +439,7 @@ export const runAuditSummary = (): void => {
       `  总量=${snap.total} 闸门超时=${snap.gateTimeouts} 排队中=${gate.pending} 累计超时=${gate.timedOut}`,
       `  业务流[${fmt(snap.flows)}]`,
       `  bypass[${fmt(snap.bypass)}]`,
-      `  失败接口[${fmt(snap.failures)}]`,
+      `  失败接口[${fmt(snap.failures)}] 总失败=${snap.failureTotal}`,
       `  统计观测[${stats.length ? stats.map((e) => e.key).join(' ') : '无'}]`,
     ].join('\n')
   );

@@ -8,8 +8,9 @@
  * 规则分两层，命中即发告警邮件（自发自收，仅用于自查）：
  * - 确定性规则：命中几乎必然是 bug。
  *   ① 闸门排队超时（任何一次）  ② bypass 流高频  ③ 同接口失败风暴
+ *   ④ 接口失败总量超限（跨接口汇总）
  * - 统计性规则：相对基线判突变。
- *   ④ 单 flow 增速突刺  ⑤ 全局速率超限
+ *   ⑤ 单 flow 增速突刺  ⑥ 全局速率超限
  *
  * 只有「异常」才发邮件；周期性的流量摘要只写日志、不发邮件。
  * 所有开关 / 阈值都可用环境变量覆盖，便于线上不改代码调参。
@@ -56,6 +57,10 @@ export interface AuditThresholds {
   bypassPerWindow: Partial<Record<GateFlow, number>> & { default: number };
   /** 同一接口（URL）每窗口失败次数上限 */
   failStormPerWindow: number;
+  /** 所有接口每窗口失败总次数上限：跨接口汇总，发现"多点同时失败" */
+  failTotalPerWindow: number;
+  /** 失败总量统计窗口（毫秒）：比通用窗口长，观察一段时间的累计失败 */
+  failTotalWindowMs: number;
   /** 单 flow 增速突刺：当前窗口 > 过去基线均值 × factor 且当前 > minSamples 才命中 */
   spikeFactor: number;
   spikeMinSamples: number;
@@ -89,6 +94,10 @@ export const getAuditPolicy = (): AuditPolicy => ({
       default: readInt('AUDIT_BYPASS_DEFAULT_LIMIT', 60),
     },
     failStormPerWindow: readInt('AUDIT_FAIL_STORM_LIMIT', 30),
+    // 全局失败总量：默认窗口 5 分钟、阈值 50。单接口 60s/30 已覆盖短时集中失败，
+    // 这条负责「一段时间内多个接口持续失败」（出口网络抖动、平台侧整体异常）
+    failTotalPerWindow: readInt('AUDIT_FAIL_TOTAL_LIMIT', 50),
+    failTotalWindowMs: readInt('AUDIT_FAIL_TOTAL_WINDOW_MS', 5 * 60_000),
     // 突刺：当前窗口 > 过去 9 个窗口均值 × 4，且当前 > 50 次
     spikeFactor: readInt('AUDIT_SPIKE_FACTOR', 4),
     spikeMinSamples: readInt('AUDIT_SPIKE_MIN_SAMPLES', 50),

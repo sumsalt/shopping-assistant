@@ -37,7 +37,7 @@ const resetEnv = () => {
     'AUDIT_ENABLED', 'AUDIT_ALERT_TO', 'AUDIT_SERVER_LABEL', 'AUDIT_WINDOW_MS',
     'AUDIT_COOLDOWN_MS', 'AUDIT_SUMMARY_INTERVAL_MS', 'AUDIT_STAT_ALERT_ENABLED',
     'AUDIT_BYPASS_MANUAL_LIMIT', 'AUDIT_BYPASS_ORDER_LIMIT', 'AUDIT_BYPASS_LOGIN_LIMIT',
-    'AUDIT_BYPASS_DEFAULT_LIMIT', 'AUDIT_FAIL_STORM_LIMIT', 'AUDIT_SPIKE_FACTOR',
+    'AUDIT_BYPASS_DEFAULT_LIMIT', 'AUDIT_FAIL_STORM_LIMIT', 'AUDIT_FAIL_TOTAL_LIMIT', 'AUDIT_SPIKE_FACTOR',
     'AUDIT_SPIKE_MIN_SAMPLES', 'AUDIT_GLOBAL_LIMIT', 'SMTP_USER',
   ]) {
     delete process.env[k];
@@ -113,6 +113,35 @@ describe('确定性规则（命中即告警）', () => {
     const subject = mocks.sendEmail.mock.calls[0][0].subject as string;
     expect(subject).toContain('bypass');
     expect(subject).toContain('manual');
+  });
+
+  it('接口失败总量：跨接口累计超阈值即告警，并列出失败最多的接口', () => {
+    process.env.AUDIT_FAIL_STORM_LIMIT = '1000'; // 关掉单接口规则干扰
+    process.env.AUDIT_FAIL_TOTAL_LIMIT = '5';
+    for (let i = 0; i < 3; i++) recordFailure(identity('monitor.stock'), 'https://x/api/a');
+    for (let i = 0; i < 3; i++) recordFailure(identity('monitor.price'), 'https://x/api/b');
+
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+    const mail = mocks.sendEmail.mock.calls[0][0] as { subject: string; text: string };
+    expect(mail.subject).toContain('接口失败总量');
+    expect(mail.text).toContain('累计失败 6 次');
+    expect(mail.text).toContain('/api/a(3)');
+    expect(mail.text).toContain('/api/b(3)');
+    expect(getAuditSnapshot().failureTotal).toBe(6);
+  });
+
+  it('接口失败总量：未超阈值不告警，冷却期内不重复发信', () => {
+    process.env.AUDIT_FAIL_STORM_LIMIT = '1000';
+    process.env.AUDIT_FAIL_TOTAL_LIMIT = '5';
+    for (let i = 0; i < 3; i++) recordFailure(identity('monitor.stock'), 'https://x/api/a');
+    expect(mocks.sendEmail).not.toHaveBeenCalled();
+
+    for (let i = 0; i < 3; i++) recordFailure(identity('monitor.stock'), 'https://x/api/a');
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
+
+    // 冷却期内继续失败不重复发信（默认冷却 10 分钟）
+    for (let i = 0; i < 5; i++) recordFailure(identity('monitor.stock'), 'https://x/api/a');
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(1);
   });
 
   it('同接口失败风暴：超过阈值即告警', () => {
