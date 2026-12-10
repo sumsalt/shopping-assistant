@@ -7,9 +7,10 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ httpPost: vi.fn() }))
+const mocks = vi.hoisted(() => ({ httpPost: vi.fn(), recordFailure: vi.fn() }))
 
 vi.mock('../../utils/http', () => ({ httpPost: mocks.httpPost }))
+vi.mock('../../utils/request-audit', () => ({ recordFailure: mocks.recordFailure }))
 
 import { YishouClient } from './client'
 
@@ -36,6 +37,7 @@ const optionsOf = (index = 0) =>
 describe('YishouClient 限流分桶', () => {
   beforeEach(() => {
     mocks.httpPost.mockReset()
+    mocks.recordFailure.mockReset()
     mocks.httpPost.mockResolvedValue({ code: '200', msg: '', data: {} })
   })
 
@@ -68,5 +70,41 @@ describe('YishouClient 限流分桶', () => {
   it('请求自带业务流标识，默认 manual', async () => {
     await new YishouClient(authedConfig).request('https://example.com/goods')
     expect(optionsOf().gate?.flow).toBe('manual')
+  })
+})
+
+describe('YishouClient 业务错误审计', () => {
+  beforeEach(() => {
+    mocks.httpPost.mockReset()
+    mocks.recordFailure.mockReset()
+  })
+
+  it('code 非 200 的业务错误也计入接口失败', async () => {
+    mocks.httpPost.mockResolvedValue({ code: '400', msg: '账号异常，请完成实名认证后再下单', data: null })
+    const client = new YishouClient(authedConfig)
+
+    await expect(client.post('https://api.yishouapp.com/order/renew', {})).rejects.toThrow('账号异常')
+    expect(mocks.recordFailure).toHaveBeenCalledTimes(1)
+    expect(mocks.recordFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ flow: 'manual', accountKey: '20536811' }),
+      'https://api.yishouapp.com/order/renew'
+    )
+  })
+
+  it('带 flow 覆盖时审计按覆盖后的 flow 归类', async () => {
+    mocks.httpPost.mockResolvedValue({ code: '500', msg: '服务异常', data: null })
+    const client = new YishouClient(authedConfig)
+
+    await expect(client.post('https://api.yishouapp.com/order/renew', {}, 'order.renew')).rejects.toThrow('服务异常')
+    expect(mocks.recordFailure).toHaveBeenCalledWith(
+      expect.objectContaining({ flow: 'order.renew' }),
+      'https://api.yishouapp.com/order/renew'
+    )
+  })
+
+  it('正常 code=200 不记失败', async () => {
+    mocks.httpPost.mockResolvedValue({ code: '200', msg: 'success', data: {} })
+    await new YishouClient(authedConfig).post('https://api.yishouapp.com/goods')
+    expect(mocks.recordFailure).not.toHaveBeenCalled()
   })
 })

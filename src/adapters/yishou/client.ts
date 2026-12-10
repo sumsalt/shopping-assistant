@@ -11,6 +11,7 @@
  */
 
 import { httpPost } from '../../utils/http';
+import { recordFailure } from '../../utils/request-audit';
 import { StockCheckError, StockCheckErrorType } from '../../types';
 import type { GateFlow } from '../../utils/request-gate';
 import type { AdapterConfig } from '../types';
@@ -151,6 +152,21 @@ export class YishouClient {
   ): Promise<T> {
     const response = await this.request<T>(url, extra, flowOverride);
     if (response?.code !== '200') {
+      // 业务错误码同样算「接口失败」：HTTP 通了但平台判定失败（账号异常、商品下架、
+      // 库存不足、登录失效等），审计需要这类非正常路径的信号，不能只看传输层。
+      // 审计自身异常一律吞掉，绝不影响业务请求。
+      try {
+        recordFailure(
+          {
+            flow: flowOverride ?? this.options.flow ?? 'manual',
+            accountKey: this.profile.hasAuth ? this.profile.uid : '',
+            localAddress: this.profile.localAddress,
+          },
+          url
+        );
+      } catch {
+        /* 审计失败不影响请求 */
+      }
       throw toApiError(response?.msg ?? '', String(response?.code ?? ''));
     }
     return response.data;

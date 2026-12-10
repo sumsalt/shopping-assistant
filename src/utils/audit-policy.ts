@@ -94,9 +94,10 @@ export const getAuditPolicy = (): AuditPolicy => ({
       default: readInt('AUDIT_BYPASS_DEFAULT_LIMIT', 60),
     },
     failStormPerWindow: readInt('AUDIT_FAIL_STORM_LIMIT', 30),
-    // 全局失败总量：默认窗口 5 分钟、阈值 50。单接口 60s/30 已覆盖短时集中失败，
-    // 这条负责「一段时间内多个接口持续失败」（出口网络抖动、平台侧整体异常）
-    failTotalPerWindow: readInt('AUDIT_FAIL_TOTAL_LIMIT', 50),
+    // 全局失败总量：默认窗口 5 分钟、阈值 20。失败口径包含传输层错误与业务错误码
+    // （HTTP 通了但一手返回 code≠200，如账号异常/商品下架/库存不足）。
+    // 单接口 60s/30 覆盖短时集中失败，这条负责「一段时间内多个接口持续失败」。
+    failTotalPerWindow: readInt('AUDIT_FAIL_TOTAL_LIMIT', 20),
     failTotalWindowMs: readInt('AUDIT_FAIL_TOTAL_WINDOW_MS', 5 * 60_000),
     // 突刺：当前窗口 > 过去 9 个窗口均值 × 4，且当前 > 50 次
     spikeFactor: readInt('AUDIT_SPIKE_FACTOR', 4),
