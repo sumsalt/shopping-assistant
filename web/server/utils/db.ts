@@ -151,6 +151,7 @@ const createTables = (instance: SqliteDatabase): void => {
       is_verified INTEGER NOT NULL DEFAULT 0,
       is_new_user INTEGER NOT NULL DEFAULT 0,
       has_ordered INTEGER NOT NULL DEFAULT 0,
+      is_abnormal INTEGER NOT NULL DEFAULT 0,
       request_profile TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
@@ -166,6 +167,8 @@ const createTables = (instance: SqliteDatabase): void => {
     ['is_verified', 'INTEGER NOT NULL DEFAULT 0'],
     ['is_new_user', 'INTEGER NOT NULL DEFAULT 0'],
     ['has_ordered', 'INTEGER NOT NULL DEFAULT 0'],
+    // 异常账号标记：登录失效 / 被风控 / 需实名等，仅作人工标记，不影响任务运行
+    ['is_abnormal', 'INTEGER NOT NULL DEFAULT 0'],
     ['request_profile', "TEXT NOT NULL DEFAULT ''"],
     // 出口网卡绑定 IP（按账号手动分配，用于多公网 IP 场景的 localAddress）
     ['local_address', "TEXT NOT NULL DEFAULT ''"],

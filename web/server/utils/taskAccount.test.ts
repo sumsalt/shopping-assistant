@@ -34,6 +34,7 @@ const account = (overrides: Partial<AccountRecord> = {}): AccountRecord => ({
   localAddress: '',
   isVerified: false,
   isNewUser: false,
+  isAbnormal: false,
   hasOrdered: false,
   isActive: true,
   requestProfile: null,

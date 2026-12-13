@@ -23,6 +23,8 @@ export interface AccountItem {
   isVerified: boolean
   isNewUser: boolean
   hasOrdered: boolean
+  /** 是否标记为异常账号（登录失效 / 风控 / 需实名等） */
+  isAbnormal: boolean
   /** 是否为当前使用账号 */
   isActive: boolean
   /** 已占用的入口公网 IP（未绑定为空；优先返回「其他入口」的那条） */
@@ -61,6 +63,8 @@ export interface AccountPayload {
   isVerified?: boolean
   isNewUser?: boolean
   hasOrdered?: boolean
+  /** 异常账号标记 */
+  isAbnormal?: boolean
   /**
    * 完整抓包请求快照：
    * - 不传：更新时保持原值

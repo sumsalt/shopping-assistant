@@ -31,6 +31,8 @@ export interface AccountView {
   isNewUser: boolean
   /** 标签：是否已下单 */
   hasOrdered: boolean
+  /** 是否标记为异常账号 */
+  isAbnormal: boolean
   /** 是否为当前使用账号 */
   isActive: boolean
   /** 该账号绑定的入口公网 IP（未绑定为空；由列表接口按入口绑定表补上） */
@@ -129,6 +131,7 @@ export const toAccountView = (record: AccountRecord): AccountView => {
     isVerified: record.isVerified,
     isNewUser: record.isNewUser,
     hasOrdered: record.hasOrdered,
+    isAbnormal: record.isAbnormal,
     isActive: record.isActive,
     hasCredential: hasLoginCredential(record),
     hasRequestProfile: Boolean(profile),

@@ -172,6 +172,7 @@ export const parseAccountInput = (body: unknown): ParseAccountResult => {
   const isVerified = readOptionalBoolean(raw, 'isVerified')
   const isNewUser = readOptionalBoolean(raw, 'isNewUser')
   const hasOrdered = readOptionalBoolean(raw, 'hasOrdered')
+  const isAbnormal = readOptionalBoolean(raw, 'isAbnormal')
   if (isVerified !== undefined) {
     value.isVerified = isVerified
   }
@@ -180,6 +181,9 @@ export const parseAccountInput = (body: unknown): ParseAccountResult => {
   }
   if (hasOrdered !== undefined) {
     value.hasOrdered = hasOrdered
+  }
+  if (isAbnormal !== undefined) {
+    value.isAbnormal = isAbnormal
   }
 
   const profile = readRequestProfile(raw)

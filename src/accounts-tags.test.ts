@@ -100,6 +100,7 @@ describe('toAccountView - 标签与掩码', () => {
     isVerified: true,
     isNewUser: false,
     hasOrdered: true,
+    isAbnormal: false,
     isActive: false,
     requestProfile: null,
     createdAt: new Date('2026-11-11T00:00:00.000Z'),

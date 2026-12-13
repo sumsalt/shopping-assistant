@@ -2,7 +2,7 @@
  * 账号凭据持久化存储（node:sqlite）
  *
  * 单表 accounts：一个账号一条记录，存手机号、密码、一手 uid（uin）、token、备注、
- * 三个账号标签，以及一次抓包得到的完整请求快照 requestProfile。
+ * 四个账号标签（含异常标记），以及一次抓包得到的完整请求快照 requestProfile。
  * 数据按登录用户隔离（user_id），列表接口只返回掩码，明文由 reveal / active 接口单独取。
  *
  * 安全边界：凭据以明文落库（与项目现有 uid/token 配置一致），
@@ -54,6 +54,8 @@ export interface AccountRecord {
   isNewUser: boolean
   /** 标签：是否已下单 */
   hasOrdered: boolean
+  /** 是否标记为异常账号（登录失效 / 风控 / 需实名等，人工维护） */
+  isAbnormal: boolean
   /** 是否为「当前请求入口」的当前账号（由入口绑定推导，不落库） */
   isActive: boolean
   /** 抓包得到的完整请求快照；没有则为 null */
@@ -76,6 +78,8 @@ export interface AccountInput {
   isVerified?: boolean
   isNewUser?: boolean
   hasOrdered?: boolean
+  /** 异常账号标记：更新时未传表示保持原值 */
+  isAbnormal?: boolean
   /**
    * 抓包请求快照：
    * - undefined：更新时保持原值（新增时为空）
@@ -99,6 +103,7 @@ interface AccountRow {
   is_verified: number
   is_new_user: number
   has_ordered: number
+  is_abnormal: number
   request_profile: string
   created_at: number
   updated_at: number
@@ -149,6 +154,7 @@ const toRecord = (row: AccountRow): AccountRecord => ({
   isVerified: Boolean(row.is_verified),
   isNewUser: Boolean(row.is_new_user),
   hasOrdered: Boolean(row.has_ordered),
+  isAbnormal: Boolean(row.is_abnormal),
   // 当前账号按入口存在 settings.activeAccounts，这里只给默认值，
   // 列表接口会按本次请求的入口重新标记。
   isActive: false,
@@ -255,18 +261,19 @@ export const createAccount = (userId: string, input: AccountInput): AccountRecor
   const isVerified = Boolean(input.isVerified)
   const isNewUser = Boolean(input.isNewUser)
   const hasOrdered = Boolean(input.hasOrdered)
+  const isAbnormal = Boolean(input.isAbnormal)
   const requestProfile = input.requestProfile ?? null
 
   try {
     db.prepare(`
       INSERT INTO accounts (
         id, user_id, phone, title, password, uin, token, remark, local_address,
-        is_verified, is_new_user, has_ordered, request_profile, created_at, updated_at
+        is_verified, is_new_user, has_ordered, is_abnormal, request_profile, created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id, userId, input.phone, title, password, uin, token, remark, localAddress,
-      isVerified ? 1 : 0, isNewUser ? 1 : 0, hasOrdered ? 1 : 0,
+      isVerified ? 1 : 0, isNewUser ? 1 : 0, hasOrdered ? 1 : 0, isAbnormal ? 1 : 0,
       encodeRequestProfile(requestProfile), now, now
     )
 
@@ -283,6 +290,7 @@ export const createAccount = (userId: string, input: AccountInput): AccountRecor
       isVerified,
       isNewUser,
       hasOrdered,
+      isAbnormal,
       isActive: false,
       requestProfile,
       createdAt: new Date(now),
@@ -320,6 +328,7 @@ export const updateAccount = (id: string, input: AccountInput): AccountRecord | 
   const isVerified = input.isVerified !== undefined ? input.isVerified : existing.isVerified
   const isNewUser = input.isNewUser !== undefined ? input.isNewUser : existing.isNewUser
   const hasOrdered = input.hasOrdered !== undefined ? input.hasOrdered : existing.hasOrdered
+  const isAbnormal = input.isAbnormal !== undefined ? input.isAbnormal : existing.isAbnormal
   // 抓包快照：undefined 保持原值，null 清空，对象整体替换
   const requestProfile =
     input.requestProfile === undefined
@@ -331,12 +340,13 @@ export const updateAccount = (id: string, input: AccountInput): AccountRecord | 
       .prepare(`
         UPDATE accounts
         SET phone = ?, title = ?, password = ?, uin = ?, token = ?, remark = ?, local_address = ?,
-            is_verified = ?, is_new_user = ?, has_ordered = ?, request_profile = ?, updated_at = ?
+            is_verified = ?, is_new_user = ?, has_ordered = ?, is_abnormal = ?,
+            request_profile = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
         input.phone, title, password, uin, token, remark, localAddress,
-        isVerified ? 1 : 0, isNewUser ? 1 : 0, hasOrdered ? 1 : 0,
+        isVerified ? 1 : 0, isNewUser ? 1 : 0, hasOrdered ? 1 : 0, isAbnormal ? 1 : 0,
         encodeRequestProfile(requestProfile), Date.now(), id
       ) as { changes?: number }
 

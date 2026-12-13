@@ -132,6 +132,16 @@
               当前使用
             </span>
             <span
+              v-if="item.isAbnormal"
+              class="inline-flex items-center gap-1 rounded-full bg-red-600 px-2 py-0.5 text-[11px] font-medium text-white shrink-0"
+              title="已标记为异常账号（登录失效 / 风控 / 需实名等）"
+            >
+              <svg class="w-3 h-3" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+              </svg>
+              异常账号
+            </span>
+            <span
               v-if="item.requestChannel"
               class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-medium shrink-0"
               :class="item.requestChannel === 'app' ? 'bg-amber-100 text-amber-700' : 'bg-emerald-100 text-emerald-700'"
@@ -436,6 +446,12 @@
               <span class="text-xs text-gray-700 whitespace-nowrap" title="已用该账号成功下过单">是否下单</span>
               <UiSwitch :model-value="form.hasOrdered" @update:model-value="(v) => (form.hasOrdered = toBoolean(v))" />
             </div>
+            <div class="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50/40 px-2.5 py-1.5">
+              <span class="text-xs text-red-700 whitespace-nowrap" title="登录失效 / 被风控 / 需实名等，仅作人工标记，不影响任务运行">
+                是否异常账号
+              </span>
+              <UiSwitch :model-value="form.isAbnormal" @update:model-value="(v) => (form.isAbnormal = toBoolean(v))" />
+            </div>
           </div>
           <p class="mt-2 text-xs text-gray-400">标记账号状态，可在列表上方按标签筛选</p>
         </div>
@@ -618,7 +634,7 @@ const searchKeyword = ref('')
  * 筛选维度：三个账号标签 + 凭据是否填写。
  * 每个维度三态循环：不限 → 只看「是」 → 只看「否」，多个维度同时生效（取交集）。
  */
-type FilterKey = 'isVerified' | 'isNewUser' | 'hasOrdered' | 'hasPassword' | 'hasToken' | 'hasRequestProfile' | 'hasLocalAddress'
+type FilterKey = 'isAbnormal' | 'isVerified' | 'isNewUser' | 'hasOrdered' | 'hasPassword' | 'hasToken' | 'hasRequestProfile' | 'hasLocalAddress'
 type FilterState = 'any' | 'yes' | 'no'
 
 interface FilterOption {
@@ -630,6 +646,7 @@ interface FilterOption {
 }
 
 const filterOptions: FilterOption[] = [
+  { key: 'isAbnormal', label: '异常账号', negativeLabel: '正常账号' },
   { key: 'isVerified', label: '已认证', negativeLabel: '未认证' },
   { key: 'isNewUser', label: '新用户', negativeLabel: '非新用户' },
   { key: 'hasOrdered', label: '已下单', negativeLabel: '未下单' },
@@ -641,6 +658,7 @@ const filterOptions: FilterOption[] = [
 
 const FILTER_CYCLE: FilterState[] = ['any', 'yes', 'no']
 const filterStates = reactive<Record<FilterKey, FilterState>>({
+  isAbnormal: 'any',
   isVerified: 'any',
   isNewUser: 'any',
   hasOrdered: 'any',
@@ -973,6 +991,7 @@ interface AccountForm {
   isVerified: boolean
   isNewUser: boolean
   hasOrdered: boolean
+  isAbnormal: boolean
   /** undefined：不修改；null：清除；对象：替换 */
   requestProfile?: RequestProfile | null
 }
@@ -988,6 +1007,7 @@ const form = ref<AccountForm>({
   isVerified: false,
   isNewUser: false,
   hasOrdered: false,
+  isAbnormal: false,
 })
 
 /** 编辑时账号已保存的抓包摘要（列表接口只给脱敏摘要） */
@@ -1049,6 +1069,7 @@ const resetForm = () => {
     isVerified: false,
     isNewUser: false,
     hasOrdered: false,
+    isAbnormal: false,
     requestProfile: undefined,
   }
 }
@@ -1074,6 +1095,7 @@ const openEdit = (item: AccountItem) => {
     isVerified: item.isVerified,
     isNewUser: item.isNewUser,
     hasOrdered: item.hasOrdered,
+    isAbnormal: item.isAbnormal,
     requestProfile: undefined,
   }
   existingProfile.value = item.hasRequestProfile
@@ -1145,6 +1167,7 @@ const handleSubmit = async () => {
     isVerified: form.value.isVerified,
     isNewUser: form.value.isNewUser,
     hasOrdered: form.value.hasOrdered,
+    isAbnormal: form.value.isAbnormal,
   }
   // 不传该字段表示保持原值；传 null 才清空
   if (form.value.requestProfile !== undefined) {
