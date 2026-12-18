@@ -1,5 +1,12 @@
 import { defineStore } from 'pinia'
-import type { ApiResponse, ActiveAccountSummary, RuntimeSettings, GateWindowSetting } from '@/types'
+import type {
+  AccountView,
+  ActiveAccountSummary,
+  ApiResponse,
+  GateWindowSetting,
+  Ingress,
+  RuntimeSettings,
+} from '@core/contract'
 
 /**
  * 运行配置 store
@@ -14,17 +21,8 @@ import type { ApiResponse, ActiveAccountSummary, RuntimeSettings, GateWindowSett
 const LEGACY_KEY = 'shopping-assistant-config'
 
 interface ActiveAccountPayload {
-  ingress?: { publicIp: string; localAddress: string }
-  account: {
-    id: string
-    phone: string
-    title: string
-    uin: string
-    requestChannel: 'wx' | 'app' | null
-    hasRequestProfile: boolean
-    hasCredential: boolean
-    requestParamCount: number
-  } | null
+  ingress?: Ingress
+  account: AccountView | null
 }
 
 /**
@@ -36,7 +34,7 @@ const request = <T>(
   options: { method?: 'GET' | 'POST'; body?: unknown } = {}
 ): Promise<T> => $fetch(url, options as never) as unknown as Promise<T>
 
-const toSummary = (payload: ActiveAccountPayload['account']): ActiveAccountSummary | null =>
+const toSummary = (payload: AccountView | null): ActiveAccountSummary | null =>
   payload
     ? {
         id: payload.id,
@@ -261,7 +259,7 @@ export const useConfigStore = defineStore('config', () => {
       if (!response.success || !response.data) {
         return { ok: false, message: response.error?.message || '配置保存失败' }
       }
-      const data = response.data as RuntimeSettings & { account?: ActiveAccountPayload['account'] | null }
+      const data = response.data as RuntimeSettings & { account?: AccountView | null }
       proxyUrl.value = data.proxyUrl || ''
       proxyEnabled.value = Boolean(data.proxyEnabled)
       collectionAccountId.value = data.collectionAccountId || ''

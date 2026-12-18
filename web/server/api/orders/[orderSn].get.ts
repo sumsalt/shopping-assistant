@@ -13,70 +13,65 @@
 import { getOrderDetail } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import {
   resolveAdapterConfigForRequest,
   resolveAdapterConfigForAccount,
   type ResolvedAdapterConfig,
 } from '../../utils/adapterConfig'
 import { getAccount } from '../../utils/accountStore'
+import { defineApiHandler } from '../../utils/apiHandler'
 
 /** 订单号只允许数字/字母/下划线/短横线，长度设上限，避免把异常字符串透传给一手 */
 const ORDER_SN_PATTERN = /^[0-9A-Za-z_-]{1,40}$/
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
+export default defineApiHandler('查询订单详情', async (event, user) => {
+  const orderSn = String(getRouterParam(event, 'orderSn') ?? '').trim()
+  if (!ORDER_SN_PATTERN.test(orderSn)) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '订单号不合法')
+  }
+
+  const query = getQuery(event)
+  /** 指定账号 ID：临时查看该账号的订单，不改变「当前账号」 */
+  const accountId = typeof query.accountId === 'string' ? query.accountId.trim() : ''
+
+  let resolved: ResolvedAdapterConfig
+  if (accountId) {
+    const target = getAccount(accountId)
+    // 只允许查看自己名下的账号，避免越权使用他人抓包凭据
+    if (!target || target.userId !== user.username) {
+      return createErrorResponse(ErrorCode.INVALID_PARAMS, '账号不存在或无权查看该账号的订单')
     }
-
-    const orderSn = String(getRouterParam(event, 'orderSn') ?? '').trim()
-    if (!ORDER_SN_PATTERN.test(orderSn)) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '订单号不合法')
+    if (!target.requestProfile) {
+      return createErrorResponse(ErrorCode.AUTH_REQUIRED, '该账号没有抓包请求信息，无法查看订单')
     }
+    resolved = resolveAdapterConfigForAccount(target)
+  } else {
+    resolved = await resolveAdapterConfigForRequest(user.username, event)
+  }
 
-    const query = getQuery(event)
-    /** 指定账号 ID：临时查看该账号的订单，不改变「当前账号」 */
-    const accountId = typeof query.accountId === 'string' ? query.accountId.trim() : ''
-
-    let resolved: ResolvedAdapterConfig
-    if (accountId) {
-      const target = getAccount(accountId)
-      // 只允许查看自己名下的账号，避免越权使用他人抓包凭据
-      if (!target || target.userId !== currentUser.username) {
-        return createErrorResponse(ErrorCode.INVALID_PARAMS, '账号不存在或无权查看该账号的订单')
-      }
-      if (!target.requestProfile) {
-        return createErrorResponse(ErrorCode.AUTH_REQUIRED, '该账号没有抓包请求信息，无法查看订单')
-      }
-      resolved = resolveAdapterConfigForAccount(target)
-    } else {
-      resolved = await resolveAdapterConfigForRequest(currentUser.username, event)
-    }
-
-    if (!resolved.hasCredential) {
-      return createErrorResponse(
-        ErrorCode.AUTH_REQUIRED,
-        accountId
-          ? '该账号的抓包缺少 uid/token，无法查看订单'
-          : '当前账号没有登录态，请先在账号管理选择账号'
-      )
-    }
-
-    const detail = await getOrderDetail(
-      { platform: 'yishou', orderSn },
-      { adapterConfig: resolved.config }
+  if (!resolved.hasCredential) {
+    return createErrorResponse(
+      ErrorCode.AUTH_REQUIRED,
+      accountId
+        ? '该账号的抓包缺少 uid/token，无法查看订单'
+        : '当前账号没有登录态，请先在账号管理选择账号'
     )
+  }
 
-    return createSuccessResponse({
-      ...detail,
-      // 带上本次使用的账号摘要，供页面标明正在查看谁的订单
-      account: resolved.account
-        ? { id: resolved.account.id, phone: resolved.account.phone, title: resolved.account.title }
-        : null,
-    })
-  } catch (error: unknown) {
+  const detail = await getOrderDetail(
+    { platform: 'yishou', orderSn },
+    { adapterConfig: resolved.config }
+  )
+
+  return createSuccessResponse({
+    ...detail,
+    // 带上本次使用的账号摘要，供页面标明正在查看谁的订单
+    account: resolved.account
+      ? { id: resolved.account.id, phone: resolved.account.phone, title: resolved.account.title }
+      : null,
+  })
+}, {
+  onError: (error: unknown) => {
     console.error('订单详情查询失败:', error)
 
     if (error && typeof error === 'object' && 'type' in error) {
@@ -86,5 +81,5 @@ export default defineEventHandler(async (event) => {
 
     const errorMessage = error instanceof Error ? error.message : '未知错误'
     return createErrorResponse(ErrorCode.UNKNOWN_ERROR, errorMessage)
-  }
+  },
 })

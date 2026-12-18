@@ -11,8 +11,8 @@
 import { checkStock } from '@core'
 import type { StockCheckRequest, StockCheckResult, StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
+import { defineApiHandler } from '../../utils/apiHandler'
 
 // 请求体类型
 interface CheckStockBody {
@@ -20,32 +20,27 @@ interface CheckStockBody {
   sku?: string
 }
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
-    }
+export default defineApiHandler('查询库存', async (event, user) => {
+  // 不主动去掉登录态：按当前账号快照完整回放（有凭证就带上，没有也能查）
+  const { config: adapterConfig } = await resolveAdapterConfigForRequest(user.username, event)
 
-    // 不主动去掉登录态：按当前账号快照完整回放（有凭证就带上，没有也能查）
-    const { config: adapterConfig } = await resolveAdapterConfigForRequest(currentUser.username, event)
+  const body = await readBody<CheckStockBody>(event)
+  const productId = typeof body?.productId === 'string' ? body.productId.trim() : ''
+  if (!productId) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '商品 ID 不能为空；一次只能查询一个商品')
+  }
 
-    const body = await readBody<CheckStockBody>(event)
-    const productId = typeof body?.productId === 'string' ? body.productId.trim() : ''
-    if (!productId) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '商品 ID 不能为空；一次只能查询一个商品')
-    }
+  const request: StockCheckRequest = {
+    platform: 'yishou',
+    productId,
+    ...(typeof body?.sku === 'string' && body.sku.trim() ? { sku: body.sku.trim() } : {}),
+  }
 
-    const request: StockCheckRequest = {
-      platform: 'yishou',
-      productId,
-      ...(typeof body?.sku === 'string' && body.sku.trim() ? { sku: body.sku.trim() } : {}),
-    }
-
-    // 页面手动查询：走 manual flow（bypass 闸门），避免交互被后台监控的 1s 令牌拖慢
-    const result: StockCheckResult = await checkStock(request, { adapterConfig, flow: 'manual' })
-    return createSuccessResponse(result)
-  } catch (error: unknown) {
+  // 页面手动查询：走 manual flow（bypass 闸门），避免交互被后台监控的 1s 令牌拖慢
+  const result: StockCheckResult = await checkStock(request, { adapterConfig, flow: 'manual' })
+  return createSuccessResponse(result)
+}, {
+  onError: (error: unknown) => {
     console.error('库存查询失败:', error)
 
     // 处理核心库错误
@@ -57,5 +52,5 @@ export default defineEventHandler(async (event) => {
     // 未知错误
     const errorMessage = error instanceof Error ? error.message : '未知错误'
     return createErrorResponse(ErrorCode.UNKNOWN_ERROR, errorMessage)
-  }
+  },
 })

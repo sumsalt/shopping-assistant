@@ -1,4 +1,4 @@
-import type { ApiResponse, GateWindowSetting } from '@/types'
+import type { AccountView, ApiResponse, GateWindowSetting } from '@core/contract'
 
 /**
  * 系统配置组合式函数
@@ -9,21 +9,19 @@ import type { ApiResponse, GateWindowSetting } from '@/types'
  * 前端不再持有或回传抓包参数。
  */
 
-/** 账号下拉项（列表接口返回的脱敏结构） */
-interface AccountOption {
-  id: string
-  phone: string
-  /** 备注名，展示时优先于手机号 */
-  title?: string
-  uin: string
-  hasRequestProfile: boolean
-  requestChannel: 'wx' | 'app' | null
-  requestParamCount: number
-  /** 已占用的入口公网 IP（未绑定为空） */
-  boundIngress?: string
-  /** 占用角色 */
-  boundRole?: 'active' | 'collection'
-}
+/** 账号下拉项：直接取账号列表脱敏视图的展示字段 */
+type AccountOption = Pick<
+  AccountView,
+  | 'id'
+  | 'phone'
+  | 'title'
+  | 'uin'
+  | 'hasRequestProfile'
+  | 'requestChannel'
+  | 'requestParamCount'
+  | 'boundIngress'
+  | 'boundRole'
+>
 
 export const useConfig = () => {
   const configStore = useConfigStore()

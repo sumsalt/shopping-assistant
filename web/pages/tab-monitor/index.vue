@@ -327,7 +327,7 @@ import { taskEndpoint } from '@/utils/taskApi'
 import { formatDiscount } from '@/utils/discount'
 import type { TaskSummary, TaskScanView } from '@core/contract'
 import type { AutoOrderResult, ProductSkuResult } from '@core'
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 import type { TabSeenProductItem } from '@/composables/useTabSeen'
 import type { PriceMonitorProduct } from '~/composables/usePriceMonitor'
 

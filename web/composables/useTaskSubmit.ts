@@ -1,4 +1,4 @@
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 
 /**
  * 任务提交 / 状态查询

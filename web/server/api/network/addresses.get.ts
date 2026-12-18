@@ -10,16 +10,11 @@
 
 import { getQuery } from 'h3'
 import { configureRequestGate } from '@core'
-import { createSuccessResponse, createErrorResponse } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
+import { createSuccessResponse } from '../../utils/response'
 import { buildEgressAliases, listNetworkAddresses } from '../../utils/networkAddresses'
+import { defineApiHandler } from '../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  const currentUser = getCurrentUser(event)
-  if (!currentUser) {
-    return createErrorResponse('UNAUTHORIZED', '请先登录')
-  }
-
+export default defineApiHandler('查询本机网卡', async (event) => {
   const refresh = String(getQuery(event).refresh || '') === '1'
   const addresses = await listNetworkAddresses(refresh)
 

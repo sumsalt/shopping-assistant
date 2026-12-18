@@ -1,5 +1,5 @@
 import type { Ref } from 'vue'
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 import type { OrderDetail } from '@core'
 import type { OrderAccount } from './useOrders'
 

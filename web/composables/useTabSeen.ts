@@ -4,7 +4,7 @@
  * 与任务列表解耦：列表页只需要 TaskSummary，这个接口只在打开弹窗时调用。
  */
 
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 import { useToast } from '@/composables/useToast'
 
 export interface TabSeenProductItem {

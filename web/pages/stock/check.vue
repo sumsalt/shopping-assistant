@@ -216,8 +216,8 @@
 </template>
 
 <script setup lang="ts">
-import type { ApiResponse } from '@/types'
-import type { KeywordSearchItem, KeywordSearchResult } from '@core/types'
+import type { ApiResponse } from '@core/contract'
+import type { KeywordSearchItem, KeywordSearchResult } from '@core'
 import { isNumericProductQuery } from '@core/utils/product-query'
 
 // 页面元信息

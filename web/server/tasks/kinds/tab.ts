@@ -19,20 +19,15 @@ import { listBlacklistedSupplyIds } from '../../utils/shopStore'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
 import { ingressKeyOf } from '../../utils/networkAddresses'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
-import { TaskApiError, capEvents, makeEvent } from '../engine/types'
+import { TaskApiError, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
 import { filterVisibleSeen } from './tab-seen'
 import type { TabTaskState } from './state'
+import { num, pushEvent } from './shared'
 
 const KIND: TaskKind = 'tab'
 const VERSION = 2
-const MAX_EVENTS = 50
 const LIST_EVENT_LIMIT = 5
-
-const num = (value: unknown, fallback: number): number => {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
-}
 
 /**
  * 每页条数归一：下限 40
@@ -71,12 +66,6 @@ const normalizeResetTimes = (value: unknown): string[] | undefined => {
     .filter((item): item is string => item !== null)
   const unique = Array.from(new Set(valid)).sort()
   return unique.length > 0 ? unique.slice(0, 10) : undefined
-}
-
-const pushEvent = (state: TabTaskState, event: ReturnType<typeof makeEvent>): void => {
-  const key = `${event.type}:${Math.floor(event.at / 1000)}`
-  if (state.events.some(item => `${item.type}:${Math.floor(item.at / 1000)}` === key)) return
-  state.events = capEvents([event, ...state.events], MAX_EVENTS)
 }
 
 export const tabDefinition: TaskKindDefinition<TabTaskState> = {
@@ -386,6 +375,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       order: null,
       notice: null,
       ...(state.manualScan ? { scan: { ...state.manualScan } } : {}),
+      ...(state.lastError ? { lastError: state.lastError } : {}),
     } satisfies TaskSummary
   },
 
@@ -426,5 +416,9 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       }))
     }
     return true
+  },
+
+  onError(record, error) {
+    record.state.lastError = error instanceof Error ? error.message : String(error)
   },
 }

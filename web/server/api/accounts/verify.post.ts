@@ -12,43 +12,38 @@
 import { readBody } from 'h3'
 import { buildAdapterConfigFromProfile, checkYishouAuth } from '@core'
 import { createSuccessResponse, createErrorResponse } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { getAccount } from '../../utils/accountStore'
 import { getRuntimeSettings } from '../../utils/settingsStore'
+import { defineApiHandler } from '../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse('UNAUTHORIZED', '请先登录')
-    }
+export default defineApiHandler('校验账号登录态', async (event, user) => {
+  const body = await readBody(event)
+  const id = typeof body?.id === 'string' ? body.id : ''
+  if (!id) {
+    return createErrorResponse('INVALID_PARAMS', '缺少账号 ID')
+  }
 
-    const body = await readBody(event)
-    const id = typeof body?.id === 'string' ? body.id : ''
-    if (!id) {
-      return createErrorResponse('INVALID_PARAMS', '缺少账号 ID')
-    }
+  const account = getAccount(id)
+  if (!account) {
+    return createErrorResponse('NOT_FOUND', '账号不存在')
+  }
+  if (account.userId !== user.username) {
+    return createErrorResponse('FORBIDDEN', '无权操作此账号')
+  }
 
-    const account = getAccount(id)
-    if (!account) {
-      return createErrorResponse('NOT_FOUND', '账号不存在')
-    }
-    if (account.userId !== currentUser.username) {
-      return createErrorResponse('FORBIDDEN', '无权操作此账号')
-    }
+  // 代理是服务端全局设置，不再由前端传入
+  const settings = getRuntimeSettings()
+  const config = buildAdapterConfigFromProfile(account.requestProfile)
+  if (settings.proxyUrl) {
+    config.proxyUrl = settings.proxyUrl
+  }
+  config.proxyEnabled = settings.proxyEnabled ? '1' : '0'
 
-    // 代理是服务端全局设置，不再由前端传入
-    const settings = getRuntimeSettings()
-    const config = buildAdapterConfigFromProfile(account.requestProfile)
-    if (settings.proxyUrl) {
-      config.proxyUrl = settings.proxyUrl
-    }
-    config.proxyEnabled = settings.proxyEnabled ? '1' : '0'
-
-    const result = await checkYishouAuth(config)
-    return createSuccessResponse(result)
-  } catch (error) {
+  const result = await checkYishouAuth(config)
+  return createSuccessResponse(result)
+}, {
+  onError: (error) => {
     console.error('[Accounts] 登录态校验失败:', error)
     return createErrorResponse('UNKNOWN_ERROR', '校验失败，请稍后重试')
-  }
+  },
 })

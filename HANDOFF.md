@@ -9,7 +9,7 @@
 一手（Yishou）购物助手：一个自用的 Web 后台 + 后台定时任务。
 
 - 查询：库存、关键词搜索、商品详情、收藏夹、订单、店铺
-- 监控：到货 / 价格 / Tab 商品列表 / 订单续期，四类任务，邮件通知
+- 监控：到货 / 价格 / Tab 商品列表 / 订单续期 / 定时下单，五类任务，邮件通知
 - 下单：监控触发或详情页手动「一键下单」，下单后自动创建 12 小时续期任务
 
 技术栈：TypeScript + Node 22（`node:sqlite`）+ Nuxt 3 / Nitro + SQLite + PM2。无外部数据库。
@@ -22,7 +22,7 @@ cp .env.example .env        # 填 SMTP_PASS（QQ 邮箱授权码），其余可�
 
 npm run web:dev             # Web 开发服务器（默认 3000）
 npm run test:run            # 单测（约 400 例）
-npm run lint                # 只检查 src
+npm run lint                # 检查 src 与 web（含客户端导入边界）
 npm run web:build           # 产物 web/.output
 ```
 
@@ -30,10 +30,11 @@ npm run web:build           # 产物 web/.output
 |---|---|
 | `npm run web:build` | Nuxt 构建，产物 `web/.output` |
 | `cd web && npx nuxi typecheck` | Vue 组件类型检查（`nuxt build` 本身不做类型检查） |
-| `npm run test:run` | vitest，核心层与 kinds 的单测 |
+| `npm run test:run` | vitest，核心层、服务层与 kinds 的单测 |
+| `npm run check` | 一次跑完类型检查 + lint + 单测 + 前端类型检查 |
 | `npm run dev` | 只跑核心库的 ts-node 入口，日常不用 |
 
-环境变量（`.env`，不进 git）：`SMTP_HOST/PORT/USER/PASS/SECURE/FROM_NAME`、`GATE_AUTH_INTERVAL_MS`（默认 5000）、`GATE_ANON_INTERVAL_MS`（默认 1000）、`SESSION_DAYS`（默认 30）、`DATA_DIR`（默认 `<cwd>/data`）。
+环境变量（`.env`，不进 git，完整清单见 `.env.example`）：`SMTP_*` / 可选 `TAB_SMTP_*`、`GATE_IP_INTERVAL_MS`（默认 2000）、`GATE_UID_INTERVAL_MS`（默认 2000）、`GATE_MAX_WAIT_MS`、`EMAIL_MIN_GAP_MS` / `EMAIL_PER_MINUTE`、`SESSION_DAYS`（默认 30）、`DATA_DIR`（默认 `<cwd>/data`）、`AUDIT_*`（审计与告警）。
 
 **本地登录**：数据库和表会自动创建，但 `config/users.json` 不会自动生成，没有它谁都登不进去（日志提示「用户配置文件不存在」）。从服务器拷一份，或手写：
 

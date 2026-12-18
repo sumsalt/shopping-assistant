@@ -3,104 +3,27 @@
  */
 
 import { ref } from 'vue'
-import type { ApiResponse, RequestProfile, RequestChannel } from '@/types'
+import type {
+  AccountPayload,
+  AccountVerifyResult,
+  AccountView,
+  ApiResponse,
+  NetworkAddress,
+  RevealField,
+} from '@core/contract'
 
-/** 账号记录（列表接口返回的脱敏结构） */
-export interface AccountItem {
-  id: string
-  phone: string
-  /** 显示标题；为空时展示手机号 */
-  title: string
-  uin: string
-  remark: string
-  /** 出口网卡绑定的本机 IP（多公网 IP 场景） */
-  localAddress: string
-  hasPassword: boolean
-  hasToken: boolean
-  passwordMask: string
-  tokenMask: string
-  /** 账号标签 */
-  isVerified: boolean
-  isNewUser: boolean
-  hasOrdered: boolean
-  /** 是否标记为异常账号（登录失效 / 风控 / 需实名等） */
-  isAbnormal: boolean
-  /** 是否为当前使用账号 */
-  isActive: boolean
-  /** 已占用的入口公网 IP（未绑定为空；优先返回「其他入口」的那条） */
-  boundIngress?: string
-  /** 占用角色：当前账号 / 收藏夹账号 */
-  boundRole?: 'active' | 'collection'
-  /** 是否具备登录态（uid + token） */
-  hasCredential: boolean
-  /** 是否保存了抓包请求快照 */
-  hasRequestProfile: boolean
-  /** 抓包通道 */
-  requestChannel: RequestChannel | null
-  /** 抓包里的请求路径（仅展示） */
-  requestPath?: string
-  /** 公共参数（token 已打码） */
-  requestParams: Record<string, string>
-  /** 关键请求头 */
-  requestHeaders: Record<string, string>
-  /** 公共参数个数 */
-  requestParamCount: number
-  createdAt: string
-  updatedAt: string
-}
+export type {
+  AccountPayload,
+  AccountVerifyResult,
+  AccountView,
+  NetworkAddress,
+  RevealField,
+} from '@core/contract'
 
-/** 新增 / 更新入参 */
-export interface AccountPayload {
-  phone: string
-  /** 显示标题；留空则卡片标题回退显示手机号 */
-  title?: string
-  password?: string
-  uin?: string
-  token?: string
-  remark?: string
-  /** 出口网卡 IP；空字符串表示走系统默认路由 */
-  localAddress?: string
-  isVerified?: boolean
-  isNewUser?: boolean
-  hasOrdered?: boolean
-  /** 异常账号标记 */
-  isAbnormal?: boolean
-  /**
-   * 完整抓包请求快照：
-   * - 不传：更新时保持原值
-   * - null：清空
-   * - 对象：整体替换
-   */
-  requestProfile?: RequestProfile | null
-}
-
-/** 可读取明文的字段 */
-export type RevealField = 'password' | 'token'
-
-/** API 响应 */
 /** 提交结果 */
 export interface AccountSubmitResult {
   success: boolean
   error?: string
-}
-
-/** 登录态自检结果 */
-export interface AccountVerifyResult {
-  ok: boolean
-  /** 服务端返回的用户 ID */
-  uid: string
-  nickname: string
-  /** 直接展示的结论 */
-  message: string
-}
-
-/** 服务器网卡地址（出口 IP 下拉候选） */
-export interface NetworkAddress {
-  name: string
-  address: string
-  netmask: string
-  mac: string
-  publicIp: string
 }
 
 /** 补零 */
@@ -128,7 +51,7 @@ export const formatAccountTime = (input?: string): string => {
 export const useAccounts = () => {
   const toast = useToast()
 
-  const accounts = ref<AccountItem[]>([])
+  const accounts = ref<AccountView[]>([])
   const total = ref(0)
   const isLoading = ref(true)
   const isSubmitting = ref(false)
@@ -159,7 +82,7 @@ export const useAccounts = () => {
     error.value = null
 
     try {
-      const response = await $fetch<ApiResponse<{ accounts: AccountItem[]; total: number }>>(
+      const response = await $fetch<ApiResponse<{ accounts: AccountView[]; total: number }>>(
         '/api/accounts/list'
       )
       if (response.success && response.data) {
@@ -184,7 +107,7 @@ export const useAccounts = () => {
     isSubmitting.value = true
 
     try {
-      const response = await $fetch<ApiResponse<{ account: AccountItem }>>('/api/accounts/create', {
+      const response = await $fetch<ApiResponse<{ account: AccountView }>>('/api/accounts/create', {
         method: 'POST',
         body: payload,
       })
@@ -211,7 +134,7 @@ export const useAccounts = () => {
     isSubmitting.value = true
 
     try {
-      const response = await $fetch<ApiResponse<{ account: AccountItem }>>('/api/accounts/update', {
+      const response = await $fetch<ApiResponse<{ account: AccountView }>>('/api/accounts/update', {
         method: 'POST',
         body: { id, ...payload },
       })
@@ -247,7 +170,7 @@ export const useAccounts = () => {
     isSubmitting.value = true
 
     try {
-      const response = await $fetch<ApiResponse<{ account: AccountItem; created: boolean }>>(
+      const response = await $fetch<ApiResponse<{ account: AccountView; created: boolean }>>(
         '/api/accounts/login',
         { method: 'POST', body: payload }
       )

@@ -22,23 +22,18 @@ import { resolveAdapterConfigForAccount } from '../../utils/adapterConfig'
 import { TaskApiError, capEvents, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
 import type { RenewTaskState } from './state'
+import { MAX_EVENTS, num } from './shared'
 
 const KIND: TaskKind = 'renew'
 const VERSION = 2
-const MAX_EVENTS = 50
 const LIST_EVENT_LIMIT = 5
 
 export const AUTO_RENEW_DURATION_SECONDS = 12 * 60 * 60
 export const DEFAULT_RENEW_DURATION_SECONDS = 12 * 60 * 60
 
-const num = (value: unknown, fallback: number): number => {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
-}
-
 /** 续期记录 → 事件（每次回调整体重建，天然去重） */
 const renewalEvents = (taskId: string, renewals: OrderRenewalRecord[]): TaskEvent[] =>
-  renewals.map((item, index) => {
+  renewals.map((item) => {
     const finished = Boolean(item.finishedReason)
     const detail = finished
       ? String(item.finishedReason)
@@ -370,5 +365,13 @@ export const renewDefinition: TaskKindDefinition<RenewTaskState> = {
         item.status === 'running' &&
         (item.state as RenewTaskState).account?.id === record.state.account.id
     )
+  },
+
+  extend(record, durationSeconds) {
+    record.state.config.duration = durationSeconds
+  },
+
+  onError(record, error) {
+    record.state.lastError = error instanceof Error ? error.message : String(error)
   },
 }

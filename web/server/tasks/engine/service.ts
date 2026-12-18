@@ -109,7 +109,8 @@ export class TaskService<S> {
           () => this.definition.run(record, ctx)
         ),
       error => {
-        this.applyError(record, error)
+        this.definition.onError?.(record, error)
+        this.registry.touch(record, 'now')
       }
     )
   }
@@ -292,13 +293,12 @@ export class TaskService<S> {
       throw new TaskApiError(ErrorCode.INVALID_PARAMS, '任务未在运行，无法更新时长')
     }
 
-    const state = record.state as unknown as { config?: { duration?: number } }
-    if (!state || typeof state !== 'object' || !state.config) {
+    if (!this.definition.extend) {
       throw new TaskApiError(ErrorCode.INVALID_PARAMS, '该任务不支持修改时长')
     }
 
-    // 更新配置时长（UI 与持久化都读这里）
-    state.config.duration = durationSeconds
+    // 时长属于业务字段：由任务种类自己写入 state（引擎不感知 state 结构）
+    this.definition.extend(record, durationSeconds)
     // 重置计时起点：保证进程重启后 remaining 仍按新时长计算
     record.createdAt = new Date()
     record.status = 'running'
@@ -393,13 +393,4 @@ export class TaskService<S> {
     return record
   }
 
-  /** 循环抛错时把原因落到 state.lastError（各 kind 的 state 都有该可选字段） */
-  private applyError(record: TaskRecordBase<S>, error: unknown): void {
-    const message = error instanceof Error ? error.message : String(error)
-    const state = record.state as { lastError?: string }
-    if (state && typeof state === 'object') {
-      state.lastError = message
-      this.registry.touch(record, 'now')
-    }
-  }
 }

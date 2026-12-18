@@ -28,6 +28,9 @@ const makeDefinition = () => {
     version: 1,
     resolveAccount: () => ({ accountId: '', hasCredential: false }),
     durationOf: (record: TaskRecordBase<FakeState>) => record.state.config.duration,
+    extend: (record: TaskRecordBase<FakeState>, seconds: number) => {
+      record.state.config.duration = seconds
+    },
     run: () => {
       const controller = new AbortController()
       const info = { aborted: false }

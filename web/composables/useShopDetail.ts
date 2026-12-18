@@ -1,5 +1,5 @@
 import type { Ref } from 'vue'
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 import type { ShopDetail, ShopGoodsPage } from '@core'
 
 /** 服务端返回的店铺详情（一手资料 + 本地评分记录） */

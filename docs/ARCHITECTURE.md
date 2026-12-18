@@ -46,7 +46,7 @@ Result（核心库） → TaskRecord（服务端） → listView / statusView �
 ├──────────────────────────────────────────────────────────────┤
 │ src/                              平台无关的监控内核            │
 │   stock-monitor / tab-list-monitor / price-monitor /           │
-│   order-renew-monitor / auto-order / email / monitor/loop      │
+│   order-renew-monitor / collection-monitor / auto-order / email │
 ├──────────────────────────────────────────────────────────────┤
 │ src/adapters/yishou               一手平台适配（见协议文档）     │
 └──────────────────────────────────────────────────────────────┘
@@ -55,20 +55,33 @@ Result（核心库） → TaskRecord（服务端） → listView / statusView �
 依赖只能向下：
 
 - `src/contract` 只允许 `import type`，**不 import 任何实现**，这样服务端、前端、单测都能安全引用。
-- `engine` 不知道具体任务类型（泛型 `S`），也读不到业务字段；它只做「存 / 取 / 跑 / 投影」。
+- `engine` 不知道具体任务类型（泛型 `S`），也读不到业务字段；它只做「存 / 取 / 跑 / 投影」，
+  任务特有的行为（改时长、记录错误、收藏夹熔断标记）通过 definition 钩子回调。
 - `kinds` 只能通过 `TaskRunContext` 落盘（`ctx.save()`），**不允许自己持 Map、自己写 SQL**。
 - `api/` 不能成为模块：任何状态、Map、启动函数都放在 `tasks/` 或 `utils/`。
+- 路由只做 HTTP 编解码：统一用 `defineApiHandler`（登录校验 + 错误映射），业务逻辑放
+  `utils/*Service.ts` / `tasks/*`（如 `settingsService.ts`、`tab-seen-query.ts`），路由自身保持薄。
 - 页面不拼请求参数，也不持有账号凭证：只传业务参数，凭证由服务端按当前账号解析。
+- **客户端导入边界由 ESLint 固化**（`eslint.config.js`）：`web/composables|stores|utils|pages`
+  只能导入 `@core/contract`（类型/纯契约）和白名单纯函数模块（`utils/task-filter`、
+  `utils/product-query`、`merge-sku`、`yishou-deeplink`）；`import type ... from '@core'`
+  仅作类型使用，禁止从桶入口导入运行时实现（会把 Node 依赖拖进浏览器包）。
 
 ## 三、契约层（`src/contract`）
 
-三端唯一的类型来源，共三个文件：
+三端唯一的类型来源，只有类型（无运行时代码）：
 
 | 文件 | 内容 |
 |---|---|
+| `api.ts` | `ApiResponse` / `ApiError` 通用响应壳 |
 | `platform.ts` | `Platform`、`AdapterConfig`、`ProductRef`、`AccountRef`、`TaskTarget` |
 | `order.ts` | `AutoOrderView`（展示）/ `AutoOrderPolicy`（落盘）、`OrderBrief`、`PrecheckView` |
-| `task.ts` | `TaskSummary`、`TaskEvent`、`TaskNotice`、`TaskConfigView`、各接口 payload |
+| `task.ts` | `TaskKind`、`TaskSummary`、`TaskEvent`、`TaskNotice`、`TaskConfigView`、各接口 payload |
+| `account.ts` | `AccountView`（脱敏视图）、`AccountPayload`、`RequestProfile`、`RevealField`、`ActiveAccountSummary`、`NetworkAddress` |
+| `settings.ts` | `Ingress`、`GateWindowSetting`、`RuntimeSettings`、`SettingsSavePayload` |
+| `index.ts` | 唯一桶出口，三端统一 `from '@core/contract'` |
+
+账号与设置原先在前后端各手抄一份 DTO，现已收敛到这里；接口增删字段只改契约一处。
 
 核心是 `TaskSummary`：**列表、详情、创建响应都是它**，唯一区别是 `events` 的条数。
 
@@ -98,14 +111,15 @@ interface TaskSummary {
 
 ## 四、任务引擎（`web/server/tasks/engine`）
 
-引擎把「所有任务都一样」的部分收干净，共四个文件：
+引擎把「所有任务都一样」的部分收干净，共五个文件：
 
 | 文件 | 职责 | 约束 |
 |---|---|---|
 | `store.ts` | 唯一的 SQL 入口：读写 `tasks` 表、1 秒节流落盘、退出刷盘 | 别处不允许写 SQL |
 | `registry.ts` | 内存态：`Map<id, record>`、`AbortController`、启动/停止 | 只碰 store，不碰业务 |
-| `service.ts` | 编排：创建、启动、列表、详情、删除、重启、进程启动恢复 | 唯一同时碰 registry 与 store 的地方 |
-| `handlers.ts` | 5 个通用路由处理器，统一 `{ task }` / `{ tasks, total }` | 不含业务判断 |
+| `service.ts` | 编排：创建、启动、列表、详情、删除、重启、修改时长、进程启动恢复 | 唯一同时碰 registry 与 store 的地方；不读业务字段 |
+| `types.ts` | `TaskKindDefinition` 钩子契约、`TaskRecordBase`、`TaskApiError`、事件/熔断结构 | 不含具体任务知识 |
+| `handlers.ts` | 9 个通用动作处理器（创建/列表/详情/删除/停止/重启/批量删除/批量重启/全量扫描），统一响应壳 | 不含业务判断 |
 
 ### 数据模型
 
@@ -148,26 +162,38 @@ npx tsx scripts/migrate-tasks-v2.ts --apply     # 先 VACUUM INTO 备份，再�
 | `project(record, opts)` | 是 | 唯一的视图投影，纯函数 |
 | `restart(record)` | 是 | 以原任务为模板生成新状态 |
 | `durationOf(record)` | 是 | 计算剩余时长（重启恢复用） |
-| `activeWindowOf` / `uniqueness` / `restore` / `canRestore` / `resolveAccount` / `removeOriginalOnRestart` | 否 | 生效时段、创建查重、续跑校正、显式选账号 |
+| `extend(record, durationSeconds)` | 否 | 修改运行中任务的时长（续期/重新设定） |
+| `onError(record, error)` | 否 | 把启动/运行错误写进任务自己的 state |
+| `onCollectionBlocked(record, event)` | 否 | 收藏夹熔断时标记对应任务（`applyCustodyBlock`） |
+| `activeWindowOf` / `uniqueness` / `restore` / `canRestore` / `resolveAccount` / `requestFullScan` / `removeOriginalOnRestart` | 否 | 生效时段、创建查重、续跑校正、显式选账号、全量扫描等 |
 
-四类任务的差异都写在 definition 里，引擎完全不知道它们的业务字段：
+引擎只通过上述钩子与 definition 交互，不再直接读写 `state.config` / `state.lastError`。
+共享的小工具（`num` / `readSkus` / `pushEvent` / 事件上限）在 `kinds/shared.ts`，各 definition 不再各写一份。
+
+五类任务的差异都写在 definition 里，引擎完全不知道它们的业务字段：
 
 | kind | 循环 | 特色钩子 |
 |---|---|---|
-| `stock` | `createCancellableMonitor` | `uniqueness`：同商品同规格只允许一个运行中任务 |
+| `stock` | `createCancellableMonitor` | `uniqueness`：同商品同规格只允许一个运行中任务；收藏夹熔断标记 |
 | `price` | `createCancellablePriceMonitor` | 自动下单策略 + 到价无货提示 |
 | `tab` | `createCancellableTabMonitor` | `activeWindowOf`（休眠不消耗时长）、已见集合 + 每日重建 |
-| `renew` | `createCancellableOrderRenewMonitor` | `resolveAccount`（用户显式选账号）、`canRestore`、`removeOriginalOnRestart` |
+| `renew` | `createCancellableOrderRenewMonitor` | `resolveAccount`（用户显式选账号）、`extend`、`canRestore`、`removeOriginalOnRestart` |
+| `timed-order` | 自带到点等待（分段 sleep，可恢复） | 到点重试、不可重试错误立即结束并通知 |
 
 新增一类任务 = 一个 definition 文件 + `kinds/index.ts` 注册 + 5 个 3 行路由，引擎与前端都不用动。
 详细步骤见 [ITERATION-GUIDE.md](./ITERATION-GUIDE.md)。
 
-### 统一循环
+### 统一循环与共享等待
 
-`src/monitor/loop.ts` 的 `runMonitorLoop` 负责「多久跑一轮、什么时候停、出错怎么办」，
-四类任务共用：间隔与最小间隔、总时长、jitter、可被 abort 打断的 sleep、
-`shouldStop` 提前收敛、异常策略（继续 / `'fatal'` 中止）。
-任务 definition 只实现「跑一轮」这一件事。
+历史审计发现 `src/monitor/loop.ts` 的 `runMonitorLoop` 已无人调用（各核心库 monitor 各自实现了
+循环与停止逻辑），属于死代码，已删除；不再保留「两套循环」。
+
+- 各 monitor（`createCancellableXxxMonitor`）自带循环骨架：间隔、总时长、停止判断，由
+  `AbortSignal` 驱动；任务 definition 负责启动循环、解析参数与 `project()` 投影。
+- 唯一真正公共的是「可被 abort 打断的等待」：`src/utils/async.ts` 的 `sleepInterruptible`，
+  供 stock/price/tab/collection/timed-order 共用（经 `@core` 导出），避免每个文件各写一份 setTimeout。
+- 收藏夹熔断由 `collection-engine-service` 回调 `kinds/index.ts`，再分发给各 definition 的
+  `onCollectionBlocked` 钩子，组合根不硬编码具体任务服务。
 
 ## 六、前端
 
@@ -176,14 +202,15 @@ npx tsx scripts/migrate-tasks-v2.ts --apply     # 先 VACUUM INTO 备份，再�
 | `components/task/TaskCard.vue` | 唯一的任务卡片：状态、目标、badges、stats、事件、操作 |
 | `components/task/TaskEventList.vue` | 唯一的事件列表，按 `tone` 上色 |
 | `components/task/TaskTarget.vue` | 目标展示，商品目标跳 `/stock/{goods_id}` |
-| `composables/useTaskList.ts` | 四类任务列表页共用：加载 / 删除 / 重启 / busy |
+| `composables/useTaskList.ts` | 各任务列表页共用：加载 / 删除 / 重启 / busy |
 | `composables/useAutoOrderForm.ts` | 价格与到货监控共用的自动下单表单（件数、地址、规格、预检） |
 | `composables/useTabSeen.ts` | Tab 累计商品分页查询 |
 | `utils/taskFormat.ts` | 状态文案、相对时间、金额、时长的唯一实现 |
 
-四个列表页（`/monitor`、`/price-monitor`、`/tab-monitor`、`/order-renew`）只剩三件事：
+列表页（`/monitor`、`/price-monitor`、`/tab-monitor`、`/order-renew`）只剩三件事：
 页头、加载/错误/空态、`<TaskCard>`。kind 专属动作通过 `#actions` 插槽挂载
-（Tab 的「累计商品」、续期的「新建任务」）。
+（Tab 的「累计商品」、续期的「新建任务」）。定时下单没有独立列表页，入口在商品详情页，
+能力复用同一套 `TaskService` 与通用处理器。
 
 新增展示字段时：改 `project()` 的 `stats` / `badges`，页面不用改；
 只有需要新交互或新布局时才动组件。
@@ -228,6 +255,11 @@ npx tsx scripts/migrate-tasks-v2.ts --apply     # 先 VACUUM INTO 备份，再�
   映射层按 `shop_price → alone_price` 顺序取值，回退时打上 `priceNote: '游客参考价'`，
   页面与邮件都会标注。
 - `minPrice` / `maxPrice` 是**传给一手接口的筛选参数**，不是本地过滤。
+- **单进程假设**：任务运行态 Map（`engine/registry.ts`）、节流落盘 Map、收藏夹分组 Map
+  与 `kinds/index.ts` 的模块级单例都在进程内；PM2 以单实例运行（见 `ecosystem.config.example.cjs`）。
+  不要直接开 cluster 模式，否则同一任务可能被多个进程重复执行/重复通知。
+- 大规模结构优化（`email.ts` 模板拆分、`tab-list-monitor.ts` 拆分、大页面拆组件）按审计报告
+  第 4 步随功能迭代分批进行，不在一次改动里硬拆，避免无谓回归。
 
 ## 九、部署
 

@@ -1,4 +1,4 @@
-import { monitorStock } from './index';
+import { monitorStock } from '../src';
 
 const main = async () => {
   // 启动监控（一个任务只监控一个商品，多个商品请分别调用）

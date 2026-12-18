@@ -10,34 +10,29 @@
 import { getProductSkus } from '@core'
 import type { ProductSkuRequest, ProductSkuResult, StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../../utils/response'
-import { getCurrentUser } from '../../../utils/session'
 import { resolveAdapterConfigForRequest } from '../../../utils/adapterConfig'
+import { defineApiHandler } from '../../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
-    }
+export default defineApiHandler('查询商品规格', async (event, user) => {
+  const productId = getRouterParam(event, 'productId')
+  if (!productId) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '商品 ID 不能为空')
+  }
 
-    const productId = getRouterParam(event, 'productId')
-    if (!productId) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '商品 ID 不能为空')
-    }
+  // 有登录态就用登录态（拿货价 + 真实收藏状态），没有也能查（游客参考价）
+  const { config: adapterConfig } = await resolveAdapterConfigForRequest(user.username, event)
 
-    // 有登录态就用登录态（拿货价 + 真实收藏状态），没有也能查（游客参考价）
-    const { config: adapterConfig } = await resolveAdapterConfigForRequest(currentUser.username, event)
+  const request: ProductSkuRequest = {
+    platform: 'yishou',
+    productId,
+  }
 
-    const request: ProductSkuRequest = {
-      platform: 'yishou',
-      productId,
-    }
+  // 页面手动查看详情：走 manual flow（bypass 闸门），避免被后台监控排队拖慢
+  const result: ProductSkuResult = await getProductSkus(request, { adapterConfig, flow: 'manual' })
 
-    // 页面手动查看详情：走 manual flow（bypass 闸门），避免被后台监控排队拖慢
-    const result: ProductSkuResult = await getProductSkus(request, { adapterConfig, flow: 'manual' })
-
-    return createSuccessResponse(result)
-  } catch (error: unknown) {
+  return createSuccessResponse(result)
+}, {
+  onError: (error: unknown) => {
     console.error('SKU 查询失败:', error)
 
     if (error && typeof error === 'object' && 'type' in error) {
@@ -47,5 +42,5 @@ export default defineEventHandler(async (event) => {
 
     const errorMessage = error instanceof Error ? error.message : '未知错误'
     return createErrorResponse(ErrorCode.UNKNOWN_ERROR, errorMessage)
-  }
+  },
 })

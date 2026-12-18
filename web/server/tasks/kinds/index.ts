@@ -6,14 +6,13 @@
 
 import { TaskRegistry } from '../engine/registry'
 import { TaskService } from '../engine/service'
-import { setCollectionBlockListener, type CollectionBlockEvent } from '../collection-engine-service'
+import { setCollectionBlockListener } from '../collection-engine-service'
 import { priceDefinition } from './price'
 import { stockDefinition } from './stock'
 import { tabDefinition } from './tab'
 import { timedOrderDefinition } from './timed-order'
 import { renewService } from './renew-service'
 import type {
-  CollectionCustody,
   PriceTaskState,
   StockTaskState,
   TabTaskState,
@@ -43,37 +42,22 @@ export const taskServices = [
   timedOrderService,
 ]
 
-/** 把熔断状态写进（或清除出）任务的收藏夹托管信息 */
-const applyBlockedToCustody = (custody: CollectionCustody | undefined, event: CollectionBlockEvent): boolean => {
-  if (!custody || custody.productNo !== event.productNo) return false
-  if (event.blocked) {
-    custody.blocked = {
-      at: event.blockedAt,
-      attempts: event.attempts,
-      message: event.message,
-    }
-  } else {
-    delete custody.blocked
-  }
-  return true
-}
-
 /**
  * 收藏夹熔断 → 任务标记
  *
- * 服务层不认识任务，只回传「哪个货号、哪些订阅者」。这里负责把提示落到任务 state，
- * 任务卡片读 state.collection.blocked 展示 notice，用户据此去 App 取消收藏后重建。
+ * 服务层不认识任务，只回传「哪个货号、哪些订阅者」。这里遍历所有任务种类，
+ * 调用各自定义的 onCollectionBlocked 钩子，由任务自己把标记写进 state.collection。
+ * 新增接入收藏夹通道的任务只需实现该钩子，不必改这个组合根。
  */
 setCollectionBlockListener((event, subscriberIds) => {
   for (const taskId of subscriberIds) {
-    const price = priceRegistry.getLive(taskId)
-    if (price) {
-      if (applyBlockedToCustody(price.state.collection, event)) priceRegistry.touch(price)
-      continue
-    }
-    const stock = stockRegistry.getLive(taskId)
-    if (stock && applyBlockedToCustody(stock.state.collection, event)) {
-      stockRegistry.touch(stock)
+    for (const service of taskServices as Array<TaskService<unknown>>) {
+      const hook = service.definition.onCollectionBlocked
+      if (!hook) continue
+      const record = service.registry.getLive(taskId)
+      if (!record) continue
+      hook(record, event)
+      service.registry.touch(record)
     }
   }
 })

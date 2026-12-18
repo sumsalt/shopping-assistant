@@ -13,15 +13,17 @@
     "dev": "ts-node src/index.ts",
     "test": "vitest",
     "test:run": "vitest run",
-    "lint": "eslint \"src/**/*.ts\"",
-    "lint:fix": "eslint \"src/**/*.ts\" --fix",
+    "lint": "eslint \"src/**/*.ts\" \"web/**/*.ts\"",
+    "lint:fix": "eslint \"src/**/*.ts\" \"web/**/*.ts\" --fix",
     "format": "prettier --write \"src/**/*.ts\"",
     "web:dev": "npm run dev -w web",
     "web:build": "npm run build -w web",
     "web:preview": "npm run preview -w web",
     "shared:build": "cd shared && npx tsc --project tsconfig.miniprogram.json",
     "miniprogram:build": "cd miniprogram && ./build.sh",
-    "miniprogram:dev": "npm run miniprogram:build"
+    "miniprogram:dev": "npm run miniprogram:build",
+    "web:typecheck": "cd web && npx nuxi typecheck",
+    "check": "tsc --noEmit && npm run lint && npm run test:run && npm run web:typecheck"
   },
   "keywords": [
     "shopping",

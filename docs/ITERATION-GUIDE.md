@@ -35,7 +35,7 @@
 
 ## 三、新增一类任务（以 `coupon` 为例）
 
-一次改动 4 个文件 + 5 个 3 行路由，引擎、前端卡片、列表页都不用动。
+一次改动 4 个文件 + 对应薄路由（每个只是 `defineApiHandler`/通用处理器的一行声明），引擎、前端卡片、列表页都不用动。
 
 ### 1. 状态类型 `web/server/tasks/kinds/state.ts`
 
@@ -55,9 +55,11 @@ export interface CouponTaskState {
 ### 2. definition `web/server/tasks/kinds/coupon.ts`
 
 ```ts
+// 共享工具从 ./shared 导入，不再各文件各写一份
+import { MAX_EVENTS, num, pushEvent, readSkus } from './shared'
+
 const KIND: TaskKind = 'coupon'
 const VERSION = 2
-const MAX_EVENTS = 50
 const LIST_EVENT_LIMIT = 5
 
 export const couponDefinition: TaskKindDefinition<CouponTaskState> = {
@@ -197,7 +199,7 @@ const migrateCoupon = (raw: Raw): MigratedTask => ({
 ### 3. 试跑 → 应用
 
 ```
-# 造一份样本库，先在本地把四类任务都跑一遍
+# 造一份样本库，先在本地把现有各任务都跑一遍
 npx tsx scripts/migrate-tasks-v2.ts --db /tmp/mig-test.db --dry-run
 npx tsx scripts/migrate-tasks-v2.ts --db /tmp/mig-test.db --apply
 npx tsx scripts/migrate-tasks-v2.ts --db /tmp/mig-test.db --dry-run   # 应全部「跳过」
@@ -213,15 +215,16 @@ npx tsx scripts/migrate-tasks-v2.ts --db /tmp/mig-test.db --dry-run   # 应全�
 | 层 | 位置 | 覆盖什么 |
 |---|---|---|
 | 核心库 | `src/*.test.ts` | 监控循环、下单编排、签名/协议纯函数 |
-| 引擎 | `web/server/tasks/engine/*.test.ts` | 迁移（幂等/降级）、视图事件截断 |
-| 任务种类 | `web/server/tasks/kinds/project.test.ts` | 四类 `project()` 的字段与「不含凭证」 |
+| 引擎 | `web/server/tasks/engine/*.test.ts` | 迁移（幂等/降级）、视图事件截断、修改时长 |
+| 任务种类 | `web/server/tasks/kinds/project.test.ts` | 各类 `project()` 的字段与「不含凭证」 |
+| 服务层 | `web/server/utils/*Service.test.ts`、`tasks/tab-seen-page.test.ts` | 纯函数化后的设置保存/脱敏、Tab 累计商品分页 |
 
 常用命令：
 
 ```
-npx vitest run                       # 全量（约 366 例）
+npm run check                        # tsc + eslint（src+web）+ vitest + nuxi typecheck
+npx vitest run                       # 只跑单测
 npx vitest run web/server/tasks      # 只跑引擎相关
-npx vue-tsc --noEmit -p web/tsconfig.json    # 前端类型
 npm run web:build                    # 产物必须能构建
 ```
 
@@ -230,8 +233,8 @@ npm run web:build                    # 产物必须能构建
 ## 六、提交与发布
 
 ```
+npm run check              # 全量门禁：类型 + lint + 单测 + 前端类型
 npm run web:build
-npx vitest run
 bash deploy.sh upload      # 同步到 .output.next，再原子切换
 bash deploy.sh restart
 ```
@@ -241,7 +244,7 @@ bash deploy.sh restart
 1. `npx tsx scripts/migrate-tasks-v2.ts --dry-run` 是否还有待迁移行（有就先 `--apply`）。
 2. `.output.prev` 是否存在（回滚点）。
 3. 重启后 `pm2 logs` 里 `[Restore] 已续跑任务：…` 是否与预期一致。
-4. 四个列表页各看一眼：卡片、事件、操作按钮。
+4. 各列表页各看一眼：卡片、事件、操作按钮。
 5. 老任务是否都在（被版本过滤掉说明迁移没跑）。
 
 ## 七、不要做的事

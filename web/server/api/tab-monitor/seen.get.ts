@@ -3,129 +3,25 @@
  * GET /api/tab-monitor/seen?taskId=xxx&offset=0&limit=50&sort=recent|discount|priceAsc|priceDesc&market=市场名&q=关键词
  *
  * 支持四种排序：最近发现（默认）/ 折扣优先 / 价格升序 / 价格降序，
- * 并支持按市场筛选、按关键词搜索。排序在服务端全量做完后分页，翻页顺序才连续。
- * 返回 markets 为当前任务可选的市场列表。只返回当前用户自己的任务。
+ * 并支持按市场筛选、按关键词搜索。查询逻辑全部在 `tasks/tab-seen-query.ts`
+ * （可单测）；这里只做 HTTP 编解码。
  */
 
-import type { TabSeenProduct } from '@core'
-import { tabService } from '../../tasks/kinds'
-import { filterSeenByKeyword, filterVisibleSeen, sortSeenProducts } from '../../tasks/kinds/tab-seen'
-import { TaskApiError } from '../../tasks/engine/types'
-import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
-import { listBlacklistedSupplyIds } from '../../utils/shopStore'
+import { getQuery } from 'h3'
+import { createSuccessResponse } from '../../utils/response'
+import { defineApiHandler } from '../../utils/apiHandler'
+import { queryTabSeen } from '../../tasks/tab-seen-query'
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse('UNAUTHORIZED', '请先登录')
-    }
-
-    const query = getQuery(event)
-    const taskId = String(query.taskId || '').trim()
-    if (!taskId) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '任务 ID 不能为空')
-    }
-
-    // 运行中的任务在内存里，重启后由 restoreAll 从数据库装回 registry，这里只需要一份入口
-    const record = tabService.requireOwned(currentUser.username, taskId, '查看')
-    const state = record.state
-
-    // 老任务只有 ID 列表，补成没有名称的记录，保证至少能看到记录数
-    const products: TabSeenProduct[] = state.seenProducts?.length
-      ? state.seenProducts
-      : (state.seenProductIds ?? []).map(productId => ({
-          productId,
-          productName: '',
-          price: 0,
-          firstSeenAt: record.createdAt.toISOString(),
-        }))
-
-    // 老记录没有店铺名：用同一供应商较新记录里的店铺名补齐，避免历史商品显示成「供应商 xxxx」
-    const shopNameBySupply = new Map<string, string>()
-    for (const item of products) {
-      if (item.supplyId && item.shopName && !shopNameBySupply.has(item.supplyId)) {
-        shopNameBySupply.set(item.supplyId, item.shopName)
-      }
-    }
-    const filledProducts = products.map(item => {
-      if (item.shopName || !item.supplyId) {
-        return item
-      }
-      const shopName = shopNameBySupply.get(item.supplyId)
-      return shopName ? { ...item, shopName } : item
+export default defineApiHandler('查询 Tab 累计商品', (event, user) => {
+  const query = getQuery(event)
+  return createSuccessResponse(
+    queryTabSeen(user.username, {
+      taskId: String(query.taskId || ''),
+      offset: Number(query.offset),
+      limit: Number(query.limit),
+      sort: String(query.sort || ''),
+      market: String(query.market || ''),
+      q: String(query.q || ''),
     })
-
-    // 店铺黑名单：已经记录过的商品也要隐藏（取消黑名单后会自动恢复显示）
-    // 与卡片上的统计共用 filterVisibleSeen，保证外层数字与弹窗总数一致
-    const visibleProducts = filterVisibleSeen(
-      filledProducts,
-      listBlacklistedSupplyIds(currentUser.username)
-    )
-
-    // 市场筛选选项：从全量（已排除黑名单）记录里提取，供前端下拉展示。
-    // 空市场不进列表；按中文 locale 排序，保证顺序稳定。
-    const markets = Array.from(
-      new Set(
-        visibleProducts
-          .map(item => (item.marketName || '').trim())
-          .filter(name => name.length > 0)
-      )
-    ).sort((a, b) => a.localeCompare(b, 'zh-CN'))
-
-    // 市场筛选：传具体市场名时只保留该市场的商品；'all' 或空表示全部。
-    const market = String(query.market || '').trim()
-    const marketFiltered =
-      market && market !== 'all'
-        ? visibleProducts.filter(item => (item.marketName || '').trim() === market)
-        : visibleProducts
-
-    // 关键词搜索：与市场筛选、排序一样在服务端做，先筛后排序再分页。
-    const keyword = String(query.q || '').trim()
-    const filteredProducts = filterSeenByKeyword(marketFiltered, keyword)
-
-    // 排序必须在服务端做：全量数据都在内存里，排完再分页，翻页顺序才连续。
-    // 四种排序（最近发现 / 折扣优先 / 价格升序 / 价格降序）统一由 sortSeenProducts 处理。
-    const sort = String(query.sort || '').trim()
-    const sorted = sortSeenProducts(filteredProducts, sort)
-
-    const rawOffset = Number(query.offset)
-    const rawLimit = Number(query.limit)
-    const offset = Number.isFinite(rawOffset) && rawOffset > 0 ? Math.floor(rawOffset) : 0
-    const limit =
-      Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.floor(rawLimit)) : 50
-
-    // 卡片上展示「不带店铺名的商品名」：新记录直接用接口给的短名，
-    // 老记录没有该字段时，退化为去掉开头的「【店铺名】」前缀
-    const stripShopPrefix = (name: string): string =>
-      name.replace(/^\s*【[^】]*】\s*/, '').trim() || name.trim()
-    const items = sorted.slice(offset, offset + limit).map(item => ({
-      ...item,
-      displayName:
-        item.shortName?.trim() ||
-        stripShopPrefix(item.productName || '') ||
-        `商品 ${item.productId}`,
-    }))
-
-    return createSuccessResponse({
-      taskId,
-      tabName: state.tab.name,
-      markets,
-      /** 未做市场筛选的总数，供「全部」选项展示 */
-      totalAll: visibleProducts.length,
-      total: sorted.length,
-      offset,
-      limit,
-      hasMore: offset + limit < sorted.length,
-      items,
-    })
-  } catch (error: unknown) {
-    if (error instanceof TaskApiError) {
-      return createErrorResponse(error.code, error.message)
-    }
-    console.error('查询 Tab 累计商品失败:', error)
-    const errorMessage = error instanceof Error ? error.message : '未知错误'
-    return createErrorResponse('UNKNOWN_ERROR', errorMessage)
-  }
+  )
 })

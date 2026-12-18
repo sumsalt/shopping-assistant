@@ -11,7 +11,8 @@ import { getOrderAdapter, type AdapterConfig } from '@core'
 import { getAccount } from '../../utils/accountStore'
 import { resolveAdapterConfigForAccount } from '../../utils/adapterConfig'
 import { ErrorCode } from '../../utils/response'
-import { TaskApiError } from '../engine/types'
+import { TaskApiError, type CollectionBlockNotice } from '../engine/types'
+import type { CollectionCustody } from './state'
 import {
   collectionAccountIdForIngress,
   getCollectionEngine,
@@ -105,4 +106,26 @@ export const assertCollectionAccountForIngress = (ingressKey?: string): string =
     )
   }
   return accountId
+}
+
+/**
+ * 把收藏夹补收藏熔断状态写进（或清除出）任务的托管信息
+ *
+ * 到货 / 价格任务共用；只处理属于自己的货号，避免多任务共用收藏夹账号时串号。
+ */
+export const applyCustodyBlock = (
+  custody: CollectionCustody | undefined,
+  event: CollectionBlockNotice
+): boolean => {
+  if (!custody || custody.productNo !== event.productNo) return false
+  if (event.blocked) {
+    custody.blocked = {
+      at: event.blockedAt,
+      attempts: event.attempts,
+      message: event.message,
+    }
+  } else {
+    delete custody.blocked
+  }
+  return true
 }

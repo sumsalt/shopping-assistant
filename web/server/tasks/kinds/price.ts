@@ -53,18 +53,14 @@ import {
   resolveOrderCredentials,
   subscribeCollection,
   unsubscribeCollection,
+  applyCustodyBlock,
 } from './collection-support'
+import { MAX_EVENTS, num, pushEvent } from './shared'
 
 const KIND: TaskKind = 'price'
 const VERSION = 2
 
-const MAX_EVENTS = 50
 const LIST_EVENT_LIMIT = 5
-
-const num = (value: unknown, fallback: number): number => {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
-}
 
 const notifyOnOf = (value: unknown): 'any' | 'drop' | 'rise' =>
   value === 'drop' || value === 'rise' ? value : 'any'
@@ -227,14 +223,6 @@ const couponEvent = (state: PriceTaskState, result: PriceMonitorResult): TaskEve
     added: change.added.map(item => ({ kind: item.kind, label: item.label })),
     removed: change.removed.map(item => ({ kind: item.kind, label: item.label })),
   })
-}
-
-const pushEvent = (state: PriceTaskState, event: TaskEvent | null): void => {
-  if (!event) return
-  // 同一轮可能多次回调：同类型 + 同秒视为同一条
-  const key = `${event.type}:${Math.floor(event.at / 1000)}`
-  if (state.events.some(item => `${item.type}:${Math.floor(item.at / 1000)}` === key)) return
-  state.events = capEvents([event, ...state.events], MAX_EVENTS)
 }
 
 export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
@@ -653,6 +641,14 @@ export const priceDefinition: TaskKindDefinition<PriceTaskState> = {
     // 只注销本任务的订阅：收藏由引擎对账清理（扫到且无订阅 → onDirty → releaseCollected）。
     // 同货号若有其他任务订阅，不受影响；任务不再直接删收藏，漏删也能在下一轮自愈。
     unsubscribeCollection(productNo, record.id, state.collection?.accountId)
+  },
+
+  onError(record, error) {
+    record.state.lastError = error instanceof Error ? error.message : String(error)
+  },
+
+  onCollectionBlocked(record, event) {
+    applyCustodyBlock(record.state.collection, event)
   },
 }
 

@@ -101,14 +101,14 @@
  */
 
 import { accountDisplayName } from '@/utils/accountName'
-import type { AccountItem } from '@/composables/useAccounts'
-import type { ApiResponse } from '@/types'
+import type { AccountView } from '@core/contract'
+import type { ApiResponse } from '@core/contract'
 
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 
-const accounts = ref<AccountItem[]>([])
+const accounts = ref<AccountView[]>([])
 const isLoading = ref(false)
 const isOpen = ref(false)
 
@@ -134,7 +134,7 @@ const fetchAccounts = async () => {
   if (isLoading.value) return
   isLoading.value = true
   try {
-    const response = await $fetch<ApiResponse<{ accounts: AccountItem[] }>>('/api/accounts/list')
+    const response = await $fetch<ApiResponse<{ accounts: AccountView[] }>>('/api/accounts/list')
     if (response.success && response.data) {
       accounts.value = response.data.accounts
     } else {

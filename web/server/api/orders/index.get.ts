@@ -13,71 +13,66 @@
 import { getOrderList, normalizeOrderStatus, ORDER_LIST_PAGE_SIZE } from '@core'
 import type { OrderListResult, StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import {
   resolveAdapterConfigForRequest,
   resolveAdapterConfigForAccount,
   type ResolvedAdapterConfig,
 } from '../../utils/adapterConfig'
 import { getAccount } from '../../utils/accountStore'
+import { defineApiHandler } from '../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
+export default defineApiHandler('查询订单列表', async (event, user) => {
+  const query = getQuery(event)
+  const page = parseInt(query.page as string) || 1
+  /** 一手服务端忽略 pagesize、固定返回 10 条（实测 3/5/20 均回 10 条），直接锁死 */
+  const pageSize = ORDER_LIST_PAGE_SIZE
+  /** 指定账号 ID：临时查看该账号的订单，不改变「当前账号」 */
+  const accountId = typeof query.accountId === 'string' ? query.accountId.trim() : ''
+  /** 状态 tab：非法值收敛成「全部」，避免把用户的手误变成空列表 */
+  const status = normalizeOrderStatus(typeof query.status === 'string' ? query.status : '')
+
+  if (page < 1) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '页码必须大于 0')
+  }
+
+  let resolved: ResolvedAdapterConfig
+  if (accountId) {
+    const target = getAccount(accountId)
+    // 只允许查看自己名下的账号，避免越权使用他人抓包凭据
+    if (!target || target.userId !== user.username) {
+      return createErrorResponse(ErrorCode.INVALID_PARAMS, '账号不存在或无权查看该账号的订单')
     }
-
-    const query = getQuery(event)
-    const page = parseInt(query.page as string) || 1
-    /** 一手服务端忽略 pagesize、固定返回 10 条（实测 3/5/20 均回 10 条），直接锁死 */
-    const pageSize = ORDER_LIST_PAGE_SIZE
-    /** 指定账号 ID：临时查看该账号的订单，不改变「当前账号」 */
-    const accountId = typeof query.accountId === 'string' ? query.accountId.trim() : ''
-    /** 状态 tab：非法值收敛成「全部」，避免把用户的手误变成空列表 */
-    const status = normalizeOrderStatus(typeof query.status === 'string' ? query.status : '')
-
-    if (page < 1) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '页码必须大于 0')
+    if (!target.requestProfile) {
+      return createErrorResponse(ErrorCode.AUTH_REQUIRED, '该账号没有抓包请求信息，无法查看订单')
     }
+    resolved = resolveAdapterConfigForAccount(target)
+  } else {
+    resolved = await resolveAdapterConfigForRequest(user.username, event)
+  }
 
-    let resolved: ResolvedAdapterConfig
-    if (accountId) {
-      const target = getAccount(accountId)
-      // 只允许查看自己名下的账号，避免越权使用他人抓包凭据
-      if (!target || target.userId !== currentUser.username) {
-        return createErrorResponse(ErrorCode.INVALID_PARAMS, '账号不存在或无权查看该账号的订单')
-      }
-      if (!target.requestProfile) {
-        return createErrorResponse(ErrorCode.AUTH_REQUIRED, '该账号没有抓包请求信息，无法查看订单')
-      }
-      resolved = resolveAdapterConfigForAccount(target)
-    } else {
-      resolved = await resolveAdapterConfigForRequest(currentUser.username, event)
-    }
-
-    if (!resolved.hasCredential) {
-      return createErrorResponse(
-        ErrorCode.AUTH_REQUIRED,
-        accountId
-          ? '该账号的抓包缺少 uid/token，无法查看订单'
-          : '当前账号没有登录态，请先在账号管理选择账号'
-      )
-    }
-
-    const result: OrderListResult = await getOrderList(
-      { platform: 'yishou', page, pageSize, status },
-      { adapterConfig: resolved.config }
+  if (!resolved.hasCredential) {
+    return createErrorResponse(
+      ErrorCode.AUTH_REQUIRED,
+      accountId
+        ? '该账号的抓包缺少 uid/token，无法查看订单'
+        : '当前账号没有登录态，请先在账号管理选择账号'
     )
+  }
 
-    return createSuccessResponse({
-      ...result,
-      // 带上本次使用的账号摘要，供页面标明正在查看谁的订单
-      account: resolved.account
-        ? { id: resolved.account.id, phone: resolved.account.phone, title: resolved.account.title }
-        : null,
-    })
-  } catch (error: unknown) {
+  const result: OrderListResult = await getOrderList(
+    { platform: 'yishou', page, pageSize, status },
+    { adapterConfig: resolved.config }
+  )
+
+  return createSuccessResponse({
+    ...result,
+    // 带上本次使用的账号摘要，供页面标明正在查看谁的订单
+    account: resolved.account
+      ? { id: resolved.account.id, phone: resolved.account.phone, title: resolved.account.title }
+      : null,
+  })
+}, {
+  onError: (error: unknown) => {
     console.error('订单列表查询失败:', error)
 
     if (error && typeof error === 'object' && 'type' in error) {
@@ -87,5 +82,5 @@ export default defineEventHandler(async (event) => {
 
     const errorMessage = error instanceof Error ? error.message : '未知错误'
     return createErrorResponse(ErrorCode.UNKNOWN_ERROR, errorMessage)
-  }
+  },
 })

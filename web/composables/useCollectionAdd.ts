@@ -1,4 +1,4 @@
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 
 /** 添加到收藏夹的返回数据 */
 interface AddCollectionData {

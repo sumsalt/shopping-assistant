@@ -1,4 +1,4 @@
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 
 /** 取消收藏的返回数据 */
 interface RemoveCollectionData {

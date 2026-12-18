@@ -17,6 +17,7 @@
 import { checkCollectionStock, removeProductFromCollection } from './stock-check';
 import type { AdapterConfig } from './adapters';
 import type { CollectionStockResult } from './types';
+import { sleepInterruptible as sleepAbortable } from './utils/async';
 
 /** 收藏夹账号凭证（登录态 + 出口 IP） */
 export interface CollectionAccountConfig {
@@ -51,20 +52,6 @@ export interface CollectionMonitorConfig {
 }
 
 /** 可被 abort 打断的 sleep：异常退避等待时用，stop 能立即唤醒而不必干等 */
-const sleepAbortable = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise(resolve => {
-    if (signal.aborted) return resolve();
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-
 interface Subscription {
   /** 订阅者身份（任务 ID）：同一货号下多个任务各自独立，互不覆盖 */
   subscriberId: string;

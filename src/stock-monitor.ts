@@ -8,7 +8,6 @@ import {
   placeAutoOrder,
   normalizeNum,
   orderNumForRound,
-  isFullNumReached,
 } from './auto-order';
 import type {
   AutoOrderConfig,
@@ -241,7 +240,6 @@ export const createCancellableMonitor = (
       // 检测请求走 monitor.stock flow（闸门限流）；下单请求走 order.checkout flow（bypass）。
       const promise = (async (): Promise<MonitorResult> => {
       const {
-        interval = MIN_STOCK_MONITOR_INTERVAL,
         duration,
         adapterConfig = {},
         initialCheckCount = 0,

@@ -12,13 +12,13 @@
 import { removeProductFromCollection } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import {
   resolveAdapterConfigForRequest,
   resolveAdapterConfigForAccount,
   type ResolvedAdapterConfig,
 } from '../../utils/adapterConfig'
 import { getAccount } from '../../utils/accountStore'
+import { defineApiHandler } from '../../utils/apiHandler'
 
 interface RemoveCollectionBody {
   productNo?: string
@@ -27,56 +27,51 @@ interface RemoveCollectionBody {
   accountId?: string
 }
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
-    }
+export default defineApiHandler('取消收藏', async (event, user) => {
+  const body = await readBody<RemoveCollectionBody>(event)
+  const productNo = typeof body?.productNo === 'string' ? body.productNo.trim() : ''
+  const productId = typeof body?.productId === 'string' ? body.productId.trim() : ''
+  const collectId = typeof body?.collectId === 'string' ? body.collectId.trim() : ''
+  const accountId = typeof body?.accountId === 'string' ? body.accountId.trim() : ''
+  if (!productNo) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '缺少商品货号，无法取消收藏')
+  }
+  if (!collectId) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '缺少收藏 ID，无法取消收藏')
+  }
 
-    const body = await readBody<RemoveCollectionBody>(event)
-    const productNo = typeof body?.productNo === 'string' ? body.productNo.trim() : ''
-    const productId = typeof body?.productId === 'string' ? body.productId.trim() : ''
-    const collectId = typeof body?.collectId === 'string' ? body.collectId.trim() : ''
-    const accountId = typeof body?.accountId === 'string' ? body.accountId.trim() : ''
-    if (!productNo) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '缺少商品货号，无法取消收藏')
+  // 默认对当前账号操作；带 accountId 时临时对指定账号操作（与查询接口同一套越权校验）
+  let resolved: ResolvedAdapterConfig
+  if (accountId) {
+    const target = getAccount(accountId)
+    if (!target || target.userId !== user.username) {
+      return createErrorResponse(ErrorCode.INVALID_PARAMS, '账号不存在或无权操作该账号的收藏夹')
     }
-    if (!collectId) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '缺少收藏 ID，无法取消收藏')
+    if (!target.requestProfile) {
+      return createErrorResponse(ErrorCode.AUTH_REQUIRED, '该账号没有抓包请求信息，无法取消收藏')
     }
+    resolved = resolveAdapterConfigForAccount(target)
+  } else {
+    resolved = await resolveAdapterConfigForRequest(user.username, event)
+  }
 
-    // 默认对当前账号操作；带 accountId 时临时对指定账号操作（与查询接口同一套越权校验）
-    let resolved: ResolvedAdapterConfig
-    if (accountId) {
-      const target = getAccount(accountId)
-      if (!target || target.userId !== currentUser.username) {
-        return createErrorResponse(ErrorCode.INVALID_PARAMS, '账号不存在或无权操作该账号的收藏夹')
-      }
-      if (!target.requestProfile) {
-        return createErrorResponse(ErrorCode.AUTH_REQUIRED, '该账号没有抓包请求信息，无法取消收藏')
-      }
-      resolved = resolveAdapterConfigForAccount(target)
-    } else {
-      resolved = await resolveAdapterConfigForRequest(currentUser.username, event)
-    }
-
-    if (!resolved.hasCredential) {
-      return createErrorResponse(
-        ErrorCode.AUTH_REQUIRED,
-        accountId
-          ? '该账号的抓包缺少 uid/token，无法取消收藏'
-          : '当前账号没有登录态，请先在账号管理选择账号'
-      )
-    }
-
-    await removeProductFromCollection(
-      { platform: 'yishou', productNo, productId: productId || undefined, collectId },
-      { adapterConfig: resolved.config }
+  if (!resolved.hasCredential) {
+    return createErrorResponse(
+      ErrorCode.AUTH_REQUIRED,
+      accountId
+        ? '该账号的抓包缺少 uid/token，无法取消收藏'
+        : '当前账号没有登录态，请先在账号管理选择账号'
     )
+  }
 
-    return createSuccessResponse({ ok: true })
-  } catch (error: unknown) {
+  await removeProductFromCollection(
+    { platform: 'yishou', productNo, productId: productId || undefined, collectId },
+    { adapterConfig: resolved.config }
+  )
+
+  return createSuccessResponse({ ok: true })
+}, {
+  onError: (error: unknown) => {
     console.error('取消收藏失败:', error)
 
     if (error && typeof error === 'object' && 'type' in error) {
@@ -88,5 +83,5 @@ export default defineEventHandler(async (event) => {
       ErrorCode.UNKNOWN_ERROR,
       error instanceof Error ? error.message : '未知错误'
     )
-  }
+  },
 })

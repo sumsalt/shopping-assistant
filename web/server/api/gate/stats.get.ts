@@ -9,15 +9,10 @@
  */
 
 import { getGateStats, getAuditSnapshot } from '@core'
-import { createSuccessResponse, createErrorResponse } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
+import { createSuccessResponse } from '../../utils/response'
+import { defineApiHandler } from '../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  const currentUser = getCurrentUser(event)
-  if (!currentUser) {
-    return createErrorResponse('UNAUTHORIZED', '请先登录')
-  }
-
+export default defineApiHandler('查询闸门状态', async () => {
   // 保持 gate 字段在顶层（向后兼容），audit 作为附加字段
   return createSuccessResponse({
     ...getGateStats(),

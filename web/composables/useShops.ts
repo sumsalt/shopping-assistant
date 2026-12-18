@@ -1,4 +1,4 @@
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 
 /**
  * 店铺评分管理组合式函数

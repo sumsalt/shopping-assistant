@@ -1,4 +1,4 @@
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 
 // 库存查询结果类型
 interface StockCheckResult {

@@ -8,30 +8,25 @@
  */
 
 import { createSuccessResponse, createErrorResponse } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { getActiveAccount } from '../../utils/accountStore'
 import { activeAccountIdForIngress } from '../../utils/accountBindings'
 import { toAccountView } from '../../utils/accountMask'
 import { ingressKeyOf, resolveIngress } from '../../utils/networkAddresses'
+import { defineApiHandler } from '../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse('UNAUTHORIZED', '请先登录')
-    }
+export default defineApiHandler('查询当前账号', async (event, user) => {
+  const ingress = await resolveIngress(event)
+  const ingressKey = ingressKeyOf(ingress.publicIp)
+  const account = getActiveAccount(user.username, ingressKey)
 
-    const ingress = await resolveIngress(event)
-    const ingressKey = ingressKeyOf(ingress.publicIp)
-    const account = getActiveAccount(currentUser.username, ingressKey)
-
-    return createSuccessResponse({
-      account: account ? toAccountView(account) : null,
-      activeAccountId: activeAccountIdForIngress(ingressKey),
-      ingress,
-    })
-  } catch (error) {
+  return createSuccessResponse({
+    account: account ? toAccountView(account) : null,
+    activeAccountId: activeAccountIdForIngress(ingressKey),
+    ingress,
+  })
+}, {
+  onError: (error) => {
     console.error('[Accounts] 查询当前账号失败:', error)
     return createErrorResponse('UNKNOWN_ERROR', '查询当前账号失败')
-  }
+  },
 })

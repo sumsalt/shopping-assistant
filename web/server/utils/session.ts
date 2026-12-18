@@ -150,7 +150,7 @@ export const createSession = (user: User): Session => {
  * @param sessionId 会话ID
  * @returns 会话信息，未找到或已过期时返回null
  */
-export const getSession = (sessionId: string): Session | null => {
+export const findSessionById = (sessionId: string): Session | null => {
   const hashedId = hashSessionId(sessionId)
   let session = sessionStore.get(hashedId)
 
@@ -200,7 +200,7 @@ export const getSession = (sessionId: string): Session | null => {
  * @returns 是否刷新成功
  */
 export const refreshSession = (sessionId: string): boolean => {
-  const session = getSession(sessionId)
+  const session = findSessionById(sessionId)
 
   if (!session) {
     return false
@@ -251,7 +251,7 @@ export const getSessionFromEvent = (event: H3Event): Session | null => {
   if (!sessionId) {
     return null
   }
-  return getSession(sessionId)
+  return findSessionById(sessionId)
 }
 
 /**

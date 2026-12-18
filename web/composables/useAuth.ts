@@ -30,7 +30,7 @@ export const useAuth = () => {
         ? useRequestHeaders(['cookie']) 
         : undefined
 
-      const response = await $fetch('/api/auth/me', {
+      const response = await $fetch<{ success: boolean; user?: User }>('/api/auth/me', {
         headers,
       })
       

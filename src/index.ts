@@ -34,6 +34,7 @@ export {
   MANUAL_ORDER_MAX_NUM,
 } from './auto-order';
 export type { AutoOrderAdapter, PlaceOrderParams, PrecheckOrderResult } from './auto-order';
+export { sleepInterruptible } from './utils/async';
 
 // 合并订单编排层
 export { mergeOrders } from './merge-order';

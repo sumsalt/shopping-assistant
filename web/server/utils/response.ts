@@ -1,18 +1,12 @@
 /**
  * Server API 响应工具函数
+ *
+ * 响应结构来自共享契约层，服务端与前端共用 `ApiResponse`。
  */
 
-/**
- * API 响应类型
- */
-export interface ApiResponse<T = unknown> {
-  success: boolean
-  data?: T
-  error?: {
-    code: string
-    message: string
-  }
-}
+import type { ApiResponse } from '@core/contract'
+
+export type { ApiResponse } from '@core/contract'
 
 /**
  * 创建成功响应

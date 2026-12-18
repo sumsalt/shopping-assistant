@@ -30,7 +30,6 @@ import {
   placeAutoOrder,
   normalizeNum,
   orderNumForRound,
-  isFullNumReached,
 } from './auto-order';
 
 /** 检测间隔硬下限（秒），需求要求大于 1 分钟一次 */

@@ -16,6 +16,7 @@ import {
   placeAutoOrder,
   sendEmail,
   MAX_AUTO_ORDER_NUM,
+  sleepInterruptible as sleep,
   type AutoOrderConfig,
 } from '@core'
 import type { OrderBrief, TaskEvent, TaskKind, TaskSummary, Tone } from '@core/contract'
@@ -25,12 +26,12 @@ import { ingressKeyOf } from '../../utils/networkAddresses'
 import { TaskApiError, capEvents, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
 import type { TimedOrderTaskState } from './state'
+import { MAX_EVENTS, num, pushEvent as pushSharedEvent, readSkus } from './shared'
 import { ensureAutoRenewFromOrder } from '../auto-renew'
 import { assertOrderAddress, resolveOrderAccount, resolveOrderCredentials } from './collection-support'
 
 const KIND: TaskKind = 'timed-order'
 const VERSION = 2
-const MAX_EVENTS = 50
 const LIST_EVENT_LIMIT = 5
 
 /** 计划时间至少要在这么久之后，留出前端提交与服务端落盘的时间 */
@@ -64,23 +65,6 @@ const RESTORE_WINDOW_SECONDS = 24 * 60 * 60
 /** 重新发起时若计划时间已过，顺延到多久之后 */
 const RESTART_DELAY_MS = 5 * 60 * 1000
 
-const sleep = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise(resolve => {
-    if (signal.aborted) {
-      resolve()
-      return
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort)
-      resolve()
-    }, ms)
-    const onAbort = () => {
-      clearTimeout(timer)
-      resolve()
-    }
-    signal.addEventListener('abort', onAbort, { once: true })
-  })
-
 /** 计划时间展示：今天/明天只写时分秒，其余带日期 */
 const formatPlanTime = (ms: number): string =>
   new Date(ms).toLocaleString('zh-CN', {
@@ -106,18 +90,6 @@ const formatRemaining = (ms: number): string => {
   if (days > 0) return hours > 0 ? `${days} 天 ${hours} 小时` : `${days} 天`
   if (hours > 0) return minutes > 0 ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`
   return `${minutes} 分`
-}
-
-const readSkus = (raw: unknown): string[] => {
-  if (!Array.isArray(raw)) return []
-  return Array.from(
-    new Set(raw.map(item => String(item ?? '').trim()).filter(Boolean))
-  ).slice(0, 50)
-}
-
-const num = (value: unknown, fallback: number): number => {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
 }
 
 const phaseBadge = (state: TimedOrderTaskState): { text: string; tone: Tone } => {
@@ -244,7 +216,7 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
     const controller = new AbortController()
 
     const pushEvent = (event: TaskEvent) => {
-      state.events = capEvents([event, ...state.events], MAX_EVENTS)
+      pushSharedEvent(state, event, { dedupe: false })
     }
 
     /** 落一次失败：写状态、事件、日志，并发邮件（失败通知不阻塞收尾） */
@@ -693,5 +665,9 @@ export const timedOrderDefinition: TaskKindDefinition<TimedOrderTaskState> = {
         Math.abs(other.config.orderAt - orderAt) < 60_000
       )
     })
+  },
+
+  onError(record, error) {
+    record.state.lastError = error instanceof Error ? error.message : String(error)
   },
 }

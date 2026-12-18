@@ -11,40 +11,35 @@ import { getQuery } from 'h3'
 import { getCouponList } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
+import { defineApiHandler } from '../../utils/apiHandler'
 
 /** 模板 ID 只允许数字，长度设上限，避免把异常字符串透传给一手 */
 const TEMPLATE_ID_PATTERN = /^\d{1,12}$/
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
-    }
+export default defineApiHandler('查询优惠券列表', async (event, user) => {
+  const query = getQuery(event)
+  const templateId = String(query.templateId ?? '').trim()
+  if (templateId && !TEMPLATE_ID_PATTERN.test(templateId)) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '活动模板 ID 不合法')
+  }
 
-    const query = getQuery(event)
-    const templateId = String(query.templateId ?? '').trim()
-    if (templateId && !TEMPLATE_ID_PATTERN.test(templateId)) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '活动模板 ID 不合法')
-    }
+  const resolved = await resolveAdapterConfigForRequest(user.username, event)
+  const result = await getCouponList(
+    { platform: 'yishou', ...(templateId ? { templateId } : {}) },
+    { adapterConfig: resolved.config }
+  )
 
-    const resolved = await resolveAdapterConfigForRequest(currentUser.username, event)
-    const result = await getCouponList(
-      { platform: 'yishou', ...(templateId ? { templateId } : {}) },
-      { adapterConfig: resolved.config }
-    )
-
-    return createSuccessResponse({
-      ...result,
-      // 前端据此提示「未登录也能选券，但价格需要登录态」
-      hasCredential: resolved.hasCredential,
-      account: resolved.account
-        ? { id: resolved.account.id, phone: resolved.account.phone, title: resolved.account.title }
-        : null,
-    })
-  } catch (error: unknown) {
+  return createSuccessResponse({
+    ...result,
+    // 前端据此提示「未登录也能选券，但价格需要登录态」
+    hasCredential: resolved.hasCredential,
+    account: resolved.account
+      ? { id: resolved.account.id, phone: resolved.account.phone, title: resolved.account.title }
+      : null,
+  })
+}, {
+  onError: (error: unknown) => {
     console.error('优惠券列表查询失败:', error)
 
     if (error && typeof error === 'object' && 'type' in error) {
@@ -54,5 +49,5 @@ export default defineEventHandler(async (event) => {
 
     const errorMessage = error instanceof Error ? error.message : '未知错误'
     return createErrorResponse(ErrorCode.UNKNOWN_ERROR, errorMessage)
-  }
+  },
 })

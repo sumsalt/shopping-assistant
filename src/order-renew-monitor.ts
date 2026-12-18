@@ -23,6 +23,7 @@
 
 import type { AdapterConfig, RenewOrderAdapter } from './adapters/types';
 import type { OrderListItem } from './types';
+import { sleepInterruptible } from './utils/async';
 import { StockCheckError, StockCheckErrorType } from './types';
 import {
   RENEW_REQUEST_GAP_MS as POLICY_READ_GAP_MS,
@@ -173,23 +174,6 @@ export type OrderRenewProgressCallback = (progress: OrderRenewProgress) => void;
 // ==================== 工具 ====================
 
 /** 可被取消打断的等待（与 stock-monitor.ts 同款实现） */
-const sleepInterruptible = (ms: number, signal: AbortSignal): Promise<void> =>
-  new Promise(resolve => {
-    if (ms <= 0 || signal.aborted) {
-      resolve();
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    const timer = setTimeout(() => {
-      signal.removeEventListener('abort', onAbort);
-      resolve();
-    }, ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-  });
-
 /** 登录态失效：继续重试没有意义，直接停任务 */
 const isAuthError = (error: unknown): boolean => {
   if (error instanceof StockCheckError) {

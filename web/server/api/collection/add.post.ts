@@ -10,38 +10,33 @@
 import { addProductToCollection } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
+import { defineApiHandler } from '../../utils/apiHandler'
 
 interface AddCollectionBody {
   productNo?: string
 }
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
-    }
+export default defineApiHandler('添加收藏', async (event, user) => {
+  const body = await readBody<AddCollectionBody>(event)
+  const productNo = typeof body?.productNo === 'string' ? body.productNo.trim() : ''
+  if (!productNo) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '缺少商品货号，无法收藏')
+  }
 
-    const body = await readBody<AddCollectionBody>(event)
-    const productNo = typeof body?.productNo === 'string' ? body.productNo.trim() : ''
-    if (!productNo) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '缺少商品货号，无法收藏')
-    }
+  const { config, hasCredential } = await resolveAdapterConfigForRequest(user.username, event)
+  if (!hasCredential) {
+    return createErrorResponse(ErrorCode.AUTH_REQUIRED, '当前账号没有登录态，请先在账号管理选择账号')
+  }
 
-    const { config, hasCredential } = await resolveAdapterConfigForRequest(currentUser.username, event)
-    if (!hasCredential) {
-      return createErrorResponse(ErrorCode.AUTH_REQUIRED, '当前账号没有登录态，请先在账号管理选择账号')
-    }
+  const result = await addProductToCollection(
+    { platform: 'yishou', productNo },
+    { adapterConfig: config }
+  )
 
-    const result = await addProductToCollection(
-      { platform: 'yishou', productNo },
-      { adapterConfig: config }
-    )
-
-    return createSuccessResponse(result)
-  } catch (error: unknown) {
+  return createSuccessResponse(result)
+}, {
+  onError: (error: unknown) => {
     // 已收藏是预期内的业务结果，不当成异常打日志
     const message = error instanceof Error ? error.message : ''
     if (message.includes('已收藏')) {
@@ -59,5 +54,5 @@ export default defineEventHandler(async (event) => {
       ErrorCode.UNKNOWN_ERROR,
       error instanceof Error ? error.message : '未知错误'
     )
-  }
+  },
 })

@@ -8,63 +8,58 @@
 
 import { getOrderAdapter, MANUAL_ORDER_MAX_NUM, placeAutoOrder } from '@core'
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
 import { ensureRenewAfterManualOrder, type RenewEnsureAction } from '../../tasks/auto-renew'
+import { defineApiHandler } from '../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse('UNAUTHORIZED', '请先登录')
-    }
+export default defineApiHandler('手动下单', async (event, user) => {
+  // 下单链路必须带一手登录态
+  const { config: adapterConfig, account, hasCredential } = await resolveAdapterConfigForRequest(user.username, event)
 
-    // 下单链路必须带一手登录态
-    const { config: adapterConfig, account, hasCredential } = await resolveAdapterConfigForRequest(currentUser.username, event)
+  const body = await readBody(event)
+  const goodsId = String(body?.goodsId || '')
+  const goodsNo = String(body?.goodsNo || '')
 
-    const body = await readBody(event)
-    const goodsId = String(body?.goodsId || '')
-    const goodsNo = String(body?.goodsNo || '')
+  if (!hasCredential) {
+    return createErrorResponse(
+      ErrorCode.AUTH_REQUIRED,
+      '下单需要一手登录态，请先在账号管理中选择带登录态的账号'
+    )
+  }
 
-    if (!hasCredential) {
-      return createErrorResponse(
-        ErrorCode.AUTH_REQUIRED,
-        '下单需要一手登录态，请先在账号管理中选择带登录态的账号'
-      )
-    }
+  if (!goodsId || !goodsNo) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, '缺少商品 ID 或货号')
+  }
 
-    if (!goodsId || !goodsNo) {
-      return createErrorResponse(ErrorCode.INVALID_PARAMS, '缺少商品 ID 或货号')
-    }
+  const adapter = getOrderAdapter('yishou', adapterConfig)
+  if (!adapter) {
+    return createErrorResponse(ErrorCode.PLATFORM_NOT_SUPPORTED, '当前平台不支持下单')
+  }
 
-    const adapter = getOrderAdapter('yishou', adapterConfig)
-    if (!adapter) {
-      return createErrorResponse(ErrorCode.PLATFORM_NOT_SUPPORTED, '当前平台不支持下单')
-    }
+  // 与自动下单同一口径：按规格循环分配，尽量买够件数（封顶 5 件）
+  const result = await placeAutoOrder(adapter, {
+    goodsId,
+    goodsNo,
+    config: { enabled: true, num: MANUAL_ORDER_MAX_NUM },
+  })
 
-    // 与自动下单同一口径：按规格循环分配，尽量买够件数（封顶 5 件）
-    const result = await placeAutoOrder(adapter, {
-      goodsId,
-      goodsNo,
-      config: { enabled: true, num: MANUAL_ORDER_MAX_NUM },
+  // 与自动下单一致：建单成功后确保该账号有 12 小时续期任务。
+  // 已有运行中的任务时把时长重置为 12 小时（extended），否则新建（created）。
+  // best-effort——无账号或异常都只返回 skipped，不影响下单结果。
+  let renewAction: RenewEnsureAction = 'skipped'
+  if (result.success && result.orderSn) {
+    renewAction = await ensureRenewAfterManualOrder({
+      userId: user.username,
+      email: user.email,
+      accountId: account?.id ?? null,
     })
+  }
 
-    // 与自动下单一致：建单成功后确保该账号有 12 小时续期任务。
-    // 已有运行中的任务时把时长重置为 12 小时（extended），否则新建（created）。
-    // best-effort——无账号或异常都只返回 skipped，不影响下单结果。
-    let renewAction: RenewEnsureAction = 'skipped'
-    if (result.success && result.orderSn) {
-      renewAction = await ensureRenewAfterManualOrder({
-        userId: currentUser.username,
-        email: currentUser.email,
-        accountId: account?.id ?? null,
-      })
-    }
-
-    return createSuccessResponse({ ...result, renewAction })
-  } catch (error: unknown) {
+  return createSuccessResponse({ ...result, renewAction })
+}, {
+  onError: (error: unknown) => {
     console.error('手动下单失败:', error)
     const message = error instanceof Error ? error.message : '未知错误'
     return createErrorResponse(ErrorCode.API_ERROR, message)
-  }
+  },
 })

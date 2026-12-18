@@ -5,6 +5,7 @@
 import { YishouAdapter } from './adapters';
 import type { AdapterConfig } from './adapters/types';
 import type { CollectionStockCheckResult, CollectionStockResult } from './types';
+import { sleepInterruptible } from './utils/async';
 import {
   sendTabEmail,
   createTabChangeTemplate,
@@ -366,25 +367,6 @@ export type TabProgressCallback = (progress: TabMonitorProgress) => void;
  * 监控结果回调函数类型
  */
 export type TabResultCallback = (result: TabMonitorResult) => void;
-
-/**
- * 可被取消打断的睡眠：任务停止时立即结束等待（休眠可能是几个小时）
- */
-const sleepInterruptible = (ms: number, signal: AbortSignal): Promise<void> => {
-  if (signal.aborted || ms <= 0) {
-    return Promise.resolve();
-  }
-
-  return new Promise<void>((resolve) => {
-    const onDone = () => {
-      clearTimeout(timer);
-      signal.removeEventListener('abort', onDone);
-      resolve();
-    };
-    const timer = setTimeout(onDone, ms);
-    signal.addEventListener('abort', onDone, { once: true });
-  });
-};
 
 /**
  * 比较两次商品列表的差异（逐轮对比模式使用）

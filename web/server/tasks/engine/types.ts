@@ -85,6 +85,19 @@ export interface TaskProjectOptions {
   activeAccountId?: string
 }
 
+/** 收藏夹补收藏熔断通知（收藏夹服务层发出，任务层只消费） */
+export interface CollectionBlockNotice {
+  /** true=熔断，false=已恢复 */
+  blocked: boolean
+  productNo: string
+  accountId: string
+  /** 连续失败次数（恢复时传 0） */
+  attempts: number
+  /** 熔断时间戳（恢复时为 0） */
+  blockedAt: number
+  message: string
+}
+
 /** 任务种类定义 */
 export interface TaskKindDefinition<S> {
   kind: TaskKind
@@ -154,6 +167,30 @@ export interface TaskKindDefinition<S> {
    * 在 service.remove 调用，失败不应阻止任务删除。
    */
   onRemove?(record: TaskRecordBase<S>): void | Promise<void>
+
+  /**
+   * 重新发起时重置任务时长（可选）
+   *
+   * 由 service.extend 在「同 record 上按新时长重启」前调用，种类负责改自己的
+   * state.config.duration；未实现的任务不支持延长时长。
+   */
+  extend?(record: TaskRecordBase<S>, durationSeconds: number): void
+
+  /**
+   * 循环异常结束时的业务收尾（可选）
+   *
+   * 引擎只负责把任务状态改为 stopped 并落盘；错误字段写到哪里由种类决定
+   * （如到货写 result.error，价格写 state.lastError）。
+   */
+  onError?(record: TaskRecordBase<S>, error: unknown): void
+
+  /**
+   * 收藏夹补收藏熔断状态变化（可选）
+   *
+   * 订阅了共享收藏夹通道的任务在熔断 / 恢复时收到通知，负责把标记写进自己的
+   * state.collection（任务卡片据此展示处理提示）。
+   */
+  onCollectionBlocked?(record: TaskRecordBase<S>, event: CollectionBlockNotice): void
 
   /**
    * 重启后续跑前的校正：

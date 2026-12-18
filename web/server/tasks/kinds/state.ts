@@ -1,5 +1,5 @@
 /**
- * 四类任务的业务状态（落盘结构 v2）
+ * 各任务（stock / price / tab / renew / timed-order）的业务状态（落盘结构 v2）
  *
  * 约束：
  * 1. 只放业务数据，不放凭证（凭证在 tasks.secret 列）；
@@ -201,6 +201,8 @@ export interface TabTaskState {
     added?: number
     error?: string
   }
+  /** 监控循环异常结束时的错误原因（引擎通过 onError 钩子写入） */
+  lastError?: string
   events: TaskEvent[]
 }
 

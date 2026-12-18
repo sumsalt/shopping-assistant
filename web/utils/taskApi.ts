@@ -1,7 +1,7 @@
 /**
  * 任务接口地址表
  *
- * 四类任务的路由形状完全一致（list / status / delete / restart），
+ * 各任务的路由形状一致（list / status / delete / restart 等），
  * 只有前缀不同。把「kind → 前缀」固定在这一处，页面从这里取，
  * 避免每个页面各写一份字符串。
  */

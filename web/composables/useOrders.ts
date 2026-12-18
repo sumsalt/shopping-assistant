@@ -1,5 +1,5 @@
 import type { Ref } from 'vue'
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 import type { OrderListItem, OrderStatusTab } from '@core'
 
 /** 本次查询使用的账号摘要（脱敏） */

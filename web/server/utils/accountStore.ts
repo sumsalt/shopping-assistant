@@ -13,22 +13,12 @@ import { randomBytes } from 'node:crypto'
 import { getDb } from './db'
 import { activeAccountIdForIngress, setAccountBinding } from './accountBindings'
 
-/** 一手请求通道 */
-export type RequestChannel = 'wx' | 'app'
+import type { RequestProfile } from '@core/contract'
 
-/**
- * 一次抓包的完整请求快照
- *
- * params 是公共参数（含 uid/token/udid/openid 等，不含 t_t/sign 与业务参数）；
- * headers 是关键请求头（User-Agent / Content-Type / equipmd5 等）。
- * 发请求时以 params/headers 为基础，只覆盖动态 t_t 与签名。
- */
-export interface AccountRequestProfile {
-  channel: RequestChannel
-  params: Record<string, string>
-  headers: Record<string, string>
-  path?: string
-}
+export type { RequestChannel } from '@core/contract'
+
+/** 抓包请求快照（与共享契约层同一结构） */
+export type AccountRequestProfile = RequestProfile
 
 /** 账号记录 */
 export interface AccountRecord {

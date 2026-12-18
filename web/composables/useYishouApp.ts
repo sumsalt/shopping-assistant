@@ -10,7 +10,7 @@
  *   说明没装 App 或被系统拦截，执行 fallback。
  */
 import { ref, onMounted } from 'vue'
-import { buildYishouProductLink } from '~/utils/yishou-deeplink'
+import { buildYishouProductLink } from '@core/yishou-deeplink'
 
 /** 手机端才可能唤起一手 App，桌面浏览器点了没有 App 可开 */
 const detectMobile = (): boolean =>

@@ -9,19 +9,13 @@
  * 后续新增运行级配置继续放这里，key 用扁平字符串。
  */
 
+import type { GateWindowSetting } from '@core/contract'
 import { getDb } from './db'
 
-/** 分时段闸门窗口（与 core 的 GateWindow 结构一致，单位毫秒） */
-export interface GateWindowSetting {
-  start: string
-  end: string
-  ipMs: number
-  uidMs: number
-  enabled: boolean
-}
+export type { GateWindowSetting } from '@core/contract'
 
 /** 运行设置结构 */
-export interface RuntimeSettings {
+export interface StoredRuntimeSettings {
   /** 代理地址，如 http://127.0.0.1:8080 */
   proxyUrl: string
   /** 是否启用代理 */
@@ -55,7 +49,7 @@ const KEY_GATE_IP_INTERVAL_MS = 'gateIpIntervalMs'
 const KEY_GATE_UID_INTERVAL_MS = 'gateUidIntervalMs'
 const KEY_GATE_WINDOWS = 'gateWindows'
 
-const DEFAULT_SETTINGS: RuntimeSettings = {
+const DEFAULT_SETTINGS: StoredRuntimeSettings = {
   proxyUrl: '',
   proxyEnabled: false,
   activeAccounts: {},
@@ -85,7 +79,7 @@ const decodeAccountMap = (raw: string | undefined): Record<string, string> => {
 }
 
 /** 读取全部设置 */
-export const getRuntimeSettings = (): RuntimeSettings => {
+export const getRuntimeSettings = (): StoredRuntimeSettings => {
   const db = getDb()
   if (!db) {
     return { ...DEFAULT_SETTINGS, activeAccounts: {}, collectionAccounts: {} }
@@ -148,7 +142,7 @@ const put = (key: string, value: string): void => {
  *
  * 只覆盖传入的字段，未传的保持原值。
  */
-export const saveRuntimeSettings = (input: Partial<RuntimeSettings>): RuntimeSettings => {
+export const saveRuntimeSettings = (input: Partial<StoredRuntimeSettings>): StoredRuntimeSettings => {
   const db = getDb()
   if (!db) {
     return getRuntimeSettings()

@@ -1,4 +1,4 @@
-import type { ApiResponse } from '@/types'
+import type { ApiResponse } from '@core/contract'
 import type { CouponListItem, CouponListResult } from '@core'
 
 /** 服务端返回的券列表（附带账号口径，供页面提示「未登录也能选券」） */

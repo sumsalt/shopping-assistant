@@ -5,22 +5,17 @@
 
 import { getQuery } from 'h3'
 import { createSuccessResponse, createErrorResponse } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { getShopBySupplyId } from '../../utils/shopStore'
+import { defineApiHandler } from '../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  const currentUser = getCurrentUser(event)
-  if (!currentUser) {
-    return createErrorResponse('UNAUTHORIZED', '请先登录')
-  }
-
+export default defineApiHandler('查询店铺评分', async (event, user) => {
   const query = getQuery(event)
   const supplyId = typeof query.supplyId === 'string' ? query.supplyId.trim() : ''
   if (!supplyId) {
     return createErrorResponse('INVALID_PARAMS', '缺少供应商标识')
   }
 
-  const shop = getShopBySupplyId(currentUser.username, supplyId)
+  const shop = getShopBySupplyId(user.username, supplyId)
   return createSuccessResponse({
     rating: shop?.rating ?? 0,
     shop: shop

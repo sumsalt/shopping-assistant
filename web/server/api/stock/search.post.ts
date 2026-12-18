@@ -10,28 +10,22 @@
 import { searchGoodsByKeyword } from '@core'
 import type { StockCheckError } from '@core'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { resolveAdapterConfigForRequest } from '../../utils/adapterConfig'
+import { defineApiHandler } from '../../utils/apiHandler'
 
 interface SearchBody {
   keyword?: string
   page?: number
 }
 
-export default defineEventHandler(async (event) => {
-  const currentUser = getCurrentUser(event)
-  if (!currentUser) {
-    return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
-  }
-
-  const body = await readBody<SearchBody>(event)
+export default defineApiHandler('搜索商品', async (event, user) => {  const body = await readBody<SearchBody>(event)
   const keyword = (body?.keyword ?? '').trim()
   if (!keyword) {
     return createErrorResponse(ErrorCode.INVALID_PARAMS, '搜索关键词不能为空')
   }
 
   // 不主动去掉登录态：按当前账号快照完整回放（有凭证就带上，没有也能搜索）
-  const { config: adapterConfig } = await resolveAdapterConfigForRequest(currentUser.username, event)
+  const { config: adapterConfig } = await resolveAdapterConfigForRequest(user.username, event)
 
   try {
     const result = await searchGoodsByKeyword(

@@ -34,6 +34,7 @@ import {
   COLLECTION_INDEX_TTL_MS,
   COLLECTION_WRITE_GAP_MS,
 } from '@core'
+import type { CollectionBlockNotice } from './engine/types'
 
 /** 固定页大小：与引擎一致 */
 const PAGE_SIZE = 20
@@ -211,17 +212,7 @@ const collectCircuit = createCollectionCircuit({
 const COLLECTION_BLOCKED_MESSAGE =
   '该商品在收藏夹里显示「已收藏」，但收藏夹列表接口不返回它，自动补收藏已停止。请到 App 里取消收藏后重新收藏，或删除任务后重建。'
 
-export interface CollectionBlockEvent {
-  /** true=熔断，false=已恢复 */
-  blocked: boolean
-  productNo: string
-  accountId: string
-  /** 连续失败次数（恢复时传 0） */
-  attempts: number
-  /** 熔断时间戳（恢复时为 0） */
-  blockedAt: number
-  message: string
-}
+export type CollectionBlockEvent = CollectionBlockNotice
 
 type CollectionBlockListener = (event: CollectionBlockEvent, subscriberIds: string[]) => void
 

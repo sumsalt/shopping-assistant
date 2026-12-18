@@ -16,65 +16,60 @@
 
 import { readBody } from 'h3'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getCurrentUser } from '../../utils/session'
 import { getAccount, setActiveAccount, setAccountLocalAddress } from '../../utils/accountStore'
 import { toAccountView, accountLabel } from '../../utils/accountMask'
 import { ingressKeyOf, resolveIngress } from '../../utils/networkAddresses'
 import { checkAccountBinding } from '../../utils/accountBindings'
+import { defineApiHandler } from '../../utils/apiHandler'
 
-export default defineEventHandler(async (event) => {
-  try {
-    const currentUser = getCurrentUser(event)
-    if (!currentUser) {
-      return createErrorResponse('UNAUTHORIZED', '请先登录')
+export default defineApiHandler('设置当前账号', async (event, user) => {
+  const body = await readBody(event)
+  const rawId = body?.id
+  if (rawId !== undefined && rawId !== null && typeof rawId !== 'string') {
+    return createErrorResponse('INVALID_PARAMS', '账号 ID 格式错误')
+  }
+  const id = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : null
+
+  const ingress = await resolveIngress(event)
+  const ingressKey = ingressKeyOf(ingress.publicIp)
+
+  if (id) {
+    const target = getAccount(id)
+    if (!target) {
+      return createErrorResponse('NOT_FOUND', '账号不存在')
     }
-
-    const body = await readBody(event)
-    const rawId = body?.id
-    if (rawId !== undefined && rawId !== null && typeof rawId !== 'string') {
-      return createErrorResponse('INVALID_PARAMS', '账号 ID 格式错误')
+    if (target.userId !== user.username) {
+      return createErrorResponse('FORBIDDEN', '无权使用此账号')
     }
-    const id = typeof rawId === 'string' && rawId.trim() ? rawId.trim() : null
-
-    const ingress = await resolveIngress(event)
-    const ingressKey = ingressKeyOf(ingress.publicIp)
-
-    if (id) {
-      const target = getAccount(id)
-      if (!target) {
-        return createErrorResponse('NOT_FOUND', '账号不存在')
-      }
-      if (target.userId !== currentUser.username) {
-        return createErrorResponse('FORBIDDEN', '无权使用此账号')
-      }
-      // 同一账号只能服务一个入口：被其他入口占用时拒绝，不做静默改绑
-      const conflict = checkAccountBinding(id, 'active', ingressKey, accountLabel(target))
-      if (conflict) {
-        return createErrorResponse(ErrorCode.INVALID_PARAMS, conflict)
-      }
+    // 同一账号只能服务一个入口：被其他入口占用时拒绝，不做静默改绑
+    const conflict = checkAccountBinding(id, 'active', ingressKey, accountLabel(target))
+    if (conflict) {
+      return createErrorResponse(ErrorCode.INVALID_PARAMS, conflict)
     }
+  }
 
-    const account = setActiveAccount(currentUser.username, id, ingressKey)
-    if (id && !account) {
-      return createErrorResponse('UNKNOWN_ERROR', '设置当前账号失败')
-    }
-
-    // 出口跟随本次入口：账号之后的请求从同一个公网 IP 出去。
-    // 识别不到入口（本地开发 / 端口映射未透传）时保持账号原有出口不变。
-    let view = account
-    if (account && ingress.localAddress && account.localAddress !== ingress.localAddress) {
-      if (setAccountLocalAddress(account.id, ingress.localAddress)) {
-        view = getAccount(account.id) ?? account
-      }
-    }
-
-    return createSuccessResponse({
-      account: view ? toAccountView(view) : null,
-      activeAccountId: id || '',
-      ingress,
-    })
-  } catch (error) {
-    console.error('[Accounts] 设置当前账号失败:', error)
+  const account = setActiveAccount(user.username, id, ingressKey)
+  if (id && !account) {
     return createErrorResponse('UNKNOWN_ERROR', '设置当前账号失败')
   }
+
+  // 出口跟随本次入口：账号之后的请求从同一个公网 IP 出去。
+  // 识别不到入口（本地开发 / 端口映射未透传）时保持账号原有出口不变。
+  let view = account
+  if (account && ingress.localAddress && account.localAddress !== ingress.localAddress) {
+    if (setAccountLocalAddress(account.id, ingress.localAddress)) {
+      view = getAccount(account.id) ?? account
+    }
+  }
+
+  return createSuccessResponse({
+    account: view ? toAccountView(view) : null,
+    activeAccountId: id || '',
+    ingress,
+  })
+}, {
+  onError: (error) => {
+    console.error('[Accounts] 设置当前账号失败:', error)
+    return createErrorResponse('UNKNOWN_ERROR', '设置当前账号失败')
+  },
 })

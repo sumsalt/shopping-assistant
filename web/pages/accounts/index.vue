@@ -527,12 +527,12 @@
 
 <script setup lang="ts">
 import type {
-  AccountItem,
-  AccountVerifyResult,
-  RevealField,
   AccountPayload,
-} from '@/composables/useAccounts'
-import type { RequestProfile } from '@/types'
+  AccountVerifyResult,
+  AccountView,
+  RevealField,
+  RequestProfile,
+} from '@core/contract'
 import {
   parseYishouCapture,
   PROFILE_PARAM_GROUPS,
@@ -585,7 +585,7 @@ const EMPTY_ACTIVE_ACCOUNT = {
 }
 
 const activeAccount = computed(() => configStore.activeAccount ?? EMPTY_ACTIVE_ACCOUNT)
-const isActive = (item: AccountItem): boolean => mounted.value && activeAccount.value.id === item.id
+const isActive = (item: AccountView): boolean => mounted.value && activeAccount.value.id === item.id
 
 /** 请求信息折叠状态，默认全部收起 */
 const expandedProfiles = reactive<Record<string, boolean>>({})
@@ -597,7 +597,7 @@ const toggleProfile = (id: string) => {
 /** 登录态自检结果（按账号 id 存，仅本地展示） */
 const verifyResults = reactive<Record<string, AccountVerifyResult>>({})
 
-const handleVerify = async (item: AccountItem) => {
+const handleVerify = async (item: AccountView) => {
   const result = await verifyAccount(item.id)
   if (result) {
     verifyResults[item.id] = result
@@ -610,7 +610,7 @@ const handleVerify = async (item: AccountItem) => {
 }
 
 /** 按分组整理列表里的（已脱敏）公共参数 */
-const paramGroupsOf = (item: AccountItem) => {
+const paramGroupsOf = (item: AccountView) => {
   const params = item.requestParams || {}
   const keys = Object.keys(params)
   return PROFILE_PARAM_GROUPS.map(group => ({
@@ -624,7 +624,7 @@ const paramGroupsOf = (item: AccountItem) => {
   })).filter(group => group.entries.length > 0)
 }
 
-const headerEntriesOf = (item: AccountItem): Array<[string, string]> =>
+const headerEntriesOf = (item: AccountView): Array<[string, string]> =>
   Object.entries(item.requestHeaders || {})
 
 /** 搜索关键词：手机号 / uin / 备注 */
@@ -642,7 +642,7 @@ interface FilterOption {
   label: string
   negativeLabel: string
   /** 取值函数：布尔字段直接读 item[key]，非布尔字段（如 localAddress）在这里转换成布尔 */
-  pick?: (item: AccountItem) => boolean
+  pick?: (item: AccountView) => boolean
 }
 
 const filterOptions: FilterOption[] = [
@@ -697,7 +697,7 @@ const filterChipClass = (state: FilterState): string => {
 const filterHint = (option: FilterOption): string =>
   `${option.label}：点击依次切换「不限 → 只看是 → 只看否」`
 
-const hasAnyTag = (item: AccountItem): boolean =>
+const hasAnyTag = (item: AccountView): boolean =>
   item.isVerified || item.isNewUser || item.hasOrdered || item.hasToken || item.hasPassword
 
 /** 兼容旧版 UiSwitch 回传的 '1' / '0'（现在统一回传布尔） */
@@ -751,11 +751,11 @@ const clearFilters = () => {
 /** 已读取的明文，key 为 `${id}:${field}` */
 const revealedValues = reactive<Record<string, string>>({})
 const revealKey = (id: string, field: RevealField) => `${id}:${field}`
-const isRevealed = (item: AccountItem, field: RevealField): boolean =>
+const isRevealed = (item: AccountView, field: RevealField): boolean =>
   revealKey(item.id, field) in revealedValues
 
 /** 展示值：已显示用明文，否则用列表接口给的掩码 */
-const displayed = (item: AccountItem, field: RevealField): string => {
+const displayed = (item: AccountView, field: RevealField): string => {
   const key = revealKey(item.id, field)
   if (key in revealedValues) {
     return revealedValues[key] || '（空）'
@@ -764,7 +764,7 @@ const displayed = (item: AccountItem, field: RevealField): string => {
 }
 
 /** 取明文（没读过就先读一次） */
-const resolvePlain = async (item: AccountItem, field: RevealField): Promise<string | null> => {
+const resolvePlain = async (item: AccountView, field: RevealField): Promise<string | null> => {
   const key = revealKey(item.id, field)
   if (key in revealedValues) {
     return revealedValues[key]
@@ -777,7 +777,7 @@ const resolvePlain = async (item: AccountItem, field: RevealField): Promise<stri
   return value
 }
 
-const toggleReveal = async (item: AccountItem, field: RevealField) => {
+const toggleReveal = async (item: AccountView, field: RevealField) => {
   const key = revealKey(item.id, field)
   if (key in revealedValues) {
     delete revealedValues[key]
@@ -804,7 +804,7 @@ const copyValue = async (value: string) => {
   }
 }
 
-const handleCopy = async (item: AccountItem, field: RevealField) => {
+const handleCopy = async (item: AccountView, field: RevealField) => {
   const value = await resolvePlain(item, field)
   if (value) {
     await copyValue(value)
@@ -843,7 +843,7 @@ const handleRefresh = () => {
 
 /** 设为当前账号：只提交 id，快照留在服务端 */
 const switchingAccountId = ref('')
-const handleSetActive = async (item: AccountItem) => {
+const handleSetActive = async (item: AccountView) => {
   switchingAccountId.value = item.id
   try {
     const result = await configStore.setActiveAccount(item.id)
@@ -869,7 +869,7 @@ const handleSetActive = async (item: AccountItem) => {
  * 查看指定账号的收藏夹：临时查看，不改变当前使用账号。
  * 只有保存了抓包请求信息的账号才能跳转。
  */
-const viewCollection = (item: AccountItem) => {
+const viewCollection = (item: AccountView) => {
   if (!item.hasRequestProfile) {
     toast.warning('请先为该账号保存抓包请求信息')
     return
@@ -878,7 +878,7 @@ const viewCollection = (item: AccountItem) => {
 }
 
 /** 按钮禁用时说明原因，抓包缺登录态时提前警示 */
-const viewButtonTitle = (item: AccountItem, label: string): string => {
+const viewButtonTitle = (item: AccountView, label: string): string => {
   if (!item.hasRequestProfile) {
     return '请先为该账号保存抓包请求信息'
   }
@@ -892,7 +892,7 @@ const viewButtonTitle = (item: AccountItem, label: string): string => {
  * 查看指定账号的订单：临时查看，不改变当前使用账号。
  * 与收藏夹同一套门控：只有保存了抓包请求信息的账号才能跳转。
  */
-const viewOrders = (item: AccountItem) => {
+const viewOrders = (item: AccountView) => {
   if (!item.hasRequestProfile) {
     toast.warning('请先为该账号保存抓包请求信息')
     return
@@ -919,7 +919,7 @@ const openLogin = (phone = '') => {
  * 账号已保存密码时直接重登（换新 token，设备不变）；没密码时弹窗让用户补一次，
  * 补完会随登录结果一起存进账号，下次就能一键重登。
  */
-const handleRowLogin = async (item: AccountItem) => {
+const handleRowLogin = async (item: AccountView) => {
   if (!item.phone) {
     toast.warning('该账号没有手机号，无法用密码登录')
     return
@@ -1080,7 +1080,7 @@ const openCreate = () => {
   showDialog.value = true
 }
 
-const openEdit = (item: AccountItem) => {
+const openEdit = (item: AccountView) => {
   editingId.value = item.id
   resetForm()
   // 密码 / token 不回填：留空即保持原值；抓包快照同样保持原值，除非本次重新识别或清除
@@ -1185,7 +1185,7 @@ const handleSubmit = async () => {
   }
 }
 
-const handleDelete = async (item: AccountItem) => {
+const handleDelete = async (item: AccountView) => {
   const confirmed = await confirmDialog({
     title: '删除账号',
     message: `确定删除「${accountDisplayName(item)}」吗？删除后无法恢复。`,

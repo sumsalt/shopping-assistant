@@ -1,7 +1,7 @@
 /**
  * 到货监控任务定义
  *
- * 循环仍由核心库 createCancellableMonitor 驱动（下一迭代再切到 runMonitorLoop），
+ * 循环由核心库 createCancellableMonitor 驱动，
  * 这里只做输入校验、状态映射与统一视图投影。
  */
 
@@ -17,10 +17,8 @@ import {
   createAutoOrderFailedTemplate,
   MAX_AUTO_ORDER_NUM,
   orderNumForRound,
-  isFullNumReached,
   normalizeNum,
   type AutoOrderConfig,
-  type AutoOrderResult,
   type CollectionStockResult,
   type MonitorResult,
   type MonitorTask,
@@ -32,10 +30,11 @@ import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
 import { ingressKeyOf } from '../../utils/networkAddresses'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
 import { ensureAutoRenewFromOrder } from '../auto-renew'
-import { TaskApiError, capEvents, makeEvent } from '../engine/types'
+import { TaskApiError, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
 import type { StockTaskState } from './state'
 import {
+  applyCustodyBlock,
   assertCollectionAccountForIngress,
   assertOrderAddress,
   resolveOrderAccount,
@@ -43,26 +42,12 @@ import {
   subscribeCollection,
   unsubscribeCollection,
 } from './collection-support'
+import { num, pushEvent, readSkus } from './shared'
 
 const KIND: TaskKind = 'stock'
 const VERSION = 2
-const MAX_EVENTS = 50
 const LIST_EVENT_LIMIT = 5
-const MAX_MONITOR_SKUS = 50
 const DEFAULT_DURATION = 6 * 60 * 60 // 6 小时，与前端统一的时长档位默认值一致
-
-const num = (value: unknown, fallback: number): number => {
-  const parsed = Number(value)
-  return Number.isFinite(parsed) ? parsed : fallback
-}
-
-const readSkus = (raw: unknown): string[] => {
-  if (!Array.isArray(raw)) return []
-  return [...new Set(raw.map(item => String(item ?? '').trim()).filter(Boolean))].slice(
-    0,
-    MAX_MONITOR_SKUS
-  )
-}
 
 const readAutoOrder = (
   raw: any,
@@ -105,12 +90,6 @@ const toCoreAutoOrder = (state: StockTaskState): AutoOrderConfig | undefined => 
     ...(policy.sku ? { sku: policy.sku } : {}),
     ...(policy.requireFullNum ? { requireFullNum: true } : {}),
   }
-}
-
-const pushEvent = (state: StockTaskState, event: ReturnType<typeof makeEvent>): void => {
-  const key = `${event.type}:${Math.floor(event.at / 1000)}`
-  if (state.events.some(item => `${item.type}:${Math.floor(item.at / 1000)}` === key)) return
-  state.events = capEvents([event, ...state.events], MAX_EVENTS)
 }
 
 export const stockDefinition: TaskKindDefinition<StockTaskState> = {
@@ -457,6 +436,14 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
     // 只注销本任务的订阅：收藏由引擎对账清理（扫到且无订阅 → onDirty → releaseCollected）。
     // 同货号若有其他任务订阅，不受影响；任务不再直接删收藏，漏删也能在下一轮自愈。
     unsubscribeCollection(productNo, record.id, state.collection?.accountId)
+  },
+
+  onError(record, error) {
+    record.state.result.error = error instanceof Error ? error.message : String(error)
+  },
+
+  onCollectionBlocked(record, event) {
+    applyCustodyBlock(record.state.collection, event)
   },
 }
 

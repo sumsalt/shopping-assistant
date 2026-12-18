@@ -19,7 +19,7 @@
  *   失败订单仍保持原状（待支付/已关闭），可能有商品残留在购物车需手动清理。
  */
 
-import { StockCheckError, StockCheckErrorType } from './types';
+import { StockCheckError } from './types';
 import { findMergeSkuConflicts } from './merge-sku';
 import type { MergeSkuConflict, MergeSkuOrderSnapshot } from './merge-sku';
 import type {
