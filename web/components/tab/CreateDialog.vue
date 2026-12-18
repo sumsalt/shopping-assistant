@@ -23,6 +23,19 @@
           </div>
         </div>
 
+        <!-- 优惠券活动模板：券 ID 与档位随活动变化，先选活动再拉券 -->
+        <div v-if="form.source === 'coupon'">
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">优惠券活动</label>
+          <UiSelect
+            v-model="couponTemplateId"
+            :options="couponTemplateOptions"
+            @change="handleCouponTemplateChange"
+          />
+          <p class="mt-1.5 text-xs text-gray-500">
+            不同活动对应不同模板，选定后从该活动页实时拉取当天可领的券档位
+          </p>
+        </div>
+
         <!-- 快速选择：Tab 用常用 Tab 列表，优惠券用实时券列表 -->
         <div>
           <div class="flex items-center justify-between mb-1.5">
@@ -314,6 +327,29 @@ const SOURCES = [
   },
 ]
 
+/**
+ * 优惠券活动模板
+ *
+ * 每个活动页对应一个 templateId，券 ID / 档位都从该模板接口实时拉取；
+ * preferred 是打开弹窗时默认选中的档位（找不到就退回当前领取中的第一档）。
+ */
+const COUPON_TEMPLATES = [
+  {
+    id: '120509',
+    label: '800-400',
+    description: '活动模板 120509',
+    preferredThreshold: 800,
+    preferredReduce: 400,
+  },
+  {
+    id: '138950',
+    label: '冬款红包',
+    description: '活动模板 138950',
+    preferredThreshold: 1000,
+    preferredReduce: 500,
+  },
+]
+
 const MODES = [
   {
     value: 'accumulate' as const,
@@ -353,6 +389,12 @@ const SORT_OPTIONS: Array<{ value: number; label: string }> = [
 
 const form = ref(defaultForm())
 const selectedOption = ref('')
+const couponTemplateId = ref(COUPON_TEMPLATES[0].id)
+const couponTemplateOptions = COUPON_TEMPLATES.map(template => ({
+  value: template.id,
+  label: template.label,
+  description: template.description,
+}))
 
 const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
 
@@ -464,7 +506,7 @@ const selectedCouponState = computed(() =>
 /** 拉券列表，成功后默认选中「满800减400」（这个弹窗最常见的场景），没有则不预选 */
 const loadCouponList = async (force = false) => {
   const previous = selectedOption.value
-  await loadCoupons(force)
+  await loadCoupons(force, couponTemplateId.value)
   if (coupons.value.length === 0) return
   // 刷新后旧选择仍然有效就保留，避免把用户刚选的券顶掉
   if (previous && couponOptions.value.some(option => option.value === previous)) return
@@ -472,19 +514,30 @@ const loadCouponList = async (force = false) => {
 }
 
 const applyPreferredCoupon = () => {
-  const is800400 = (coupon: { threshold: number; reduce: number }) =>
-    coupon.threshold === 800 && coupon.reduce === 400
-  // 优先正在领取的 800-400；不在领券时间时退到最近一场的 800-400
+  const template = COUPON_TEMPLATES.find(item => item.id === couponTemplateId.value)
+  const preferredThreshold = template?.preferredThreshold ?? 800
+  const preferredReduce = template?.preferredReduce ?? 400
+  const isPreferred = (coupon: { threshold: number; reduce: number }) =>
+    coupon.threshold === preferredThreshold && coupon.reduce === preferredReduce
+  // 优先正在领取的目标档位（如 800-400 / 满1000减500）；不在领券时间时退到最近一场
   const active = coupons.value.filter(coupon => coupon.state === 'active')
   const preferred =
-    active.find(is800400) ||
+    active.find(isPreferred) ||
     active[0] ||
-    visibleCoupons.value.find(is800400) ||
+    visibleCoupons.value.find(isPreferred) ||
     visibleCoupons.value[0]
   if (!preferred) return
   selectedOption.value = `${preferred.couponId}:${preferred.threshold}:${preferred.reduce}`
   form.value.tabId = preferred.couponId
   form.value.tabName = preferred.label
+}
+
+/** 切换优惠券活动：清掉上一个活动的券选择，重新拉该模板的券列表 */
+const handleCouponTemplateChange = () => {
+  selectedOption.value = ''
+  form.value.tabId = ''
+  form.value.tabName = ''
+  void loadCouponList(true)
 }
 
 const handleSelectFromDropdown = () => {
@@ -557,6 +610,7 @@ watch(
     if (open) {
       form.value = defaultForm()
       selectedOption.value = ''
+      couponTemplateId.value = COUPON_TEMPLATES[0].id
     }
   }
 )

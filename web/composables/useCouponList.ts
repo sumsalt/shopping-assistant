@@ -34,16 +34,36 @@ export const useCouponList = () => {
 
   /** 上次成功拉取的时间（毫秒），用于缓存判断 */
   let loadedAt = 0
+  /** 上次成功拉取的模板 ID；切换活动模板时必须重新拉取 */
+  let loadedTemplateId = ''
+  /** 请求序号：快速切换模板时丢弃旧请求的返回，避免旧活动券覆盖新活动 */
+  let requestSeq = 0
 
-  const load = async (force = false): Promise<void> => {
-    if (isLoading.value) return
-    if (!force && coupons.value.length > 0 && Date.now() - loadedAt < CACHE_TTL_MS) return
+  const load = async (force = false, templateId = ''): Promise<void> => {
+    const targetTemplateId = String(templateId ?? '').trim()
+    const templateChanged = targetTemplateId !== loadedTemplateId
+    if (
+      !force &&
+      !templateChanged &&
+      coupons.value.length > 0 &&
+      Date.now() - loadedAt < CACHE_TTL_MS
+    ) {
+      return
+    }
 
+    if (templateChanged) {
+      coupons.value = []
+      activeCouponIds.value = []
+    }
+
+    const seq = ++requestSeq
     isLoading.value = true
     error.value = null
 
     try {
-      const response = await $fetch<ApiResponse<CouponListPayload>>('/api/tab-monitor/coupons')
+      const query = targetTemplateId ? `?templateId=${encodeURIComponent(targetTemplateId)}` : ''
+      const response = await $fetch<ApiResponse<CouponListPayload>>(`/api/tab-monitor/coupons${query}`)
+      if (seq !== requestSeq) return
 
       if (response.success && response.data) {
         coupons.value = response.data.coupons || []
@@ -51,6 +71,7 @@ export const useCouponList = () => {
         serverNow.value = response.data.now || Date.now()
         hasCredential.value = response.data.hasCredential !== false
         loadedAt = Date.now()
+        loadedTemplateId = targetTemplateId
         if (coupons.value.length === 0) {
           error.value = '当前活动没有可选的券，可手动填写券 ID'
         }
@@ -58,11 +79,12 @@ export const useCouponList = () => {
         error.value = response.error?.message || '券列表加载失败，可手动填写券 ID'
       }
     } catch (err) {
+      if (seq !== requestSeq) return
       const responseMessage = (err as { data?: { error?: { message?: string } } })?.data?.error
         ?.message
       error.value = responseMessage || (err instanceof Error ? err.message : '券列表加载失败')
     } finally {
-      isLoading.value = false
+      if (seq === requestSeq) isLoading.value = false
     }
   }
 
