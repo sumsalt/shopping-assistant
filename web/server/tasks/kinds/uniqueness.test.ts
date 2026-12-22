@@ -1,8 +1,9 @@
 import { describe, expect, it, vi } from 'vitest'
 import { priceDefinition } from './price'
 import { stockDefinition } from './stock'
+import { tabDefinition } from './tab'
 import type { TaskRecordBase } from '../engine/types'
-import type { PriceTaskState, StockTaskState } from './state'
+import type { TabTaskState } from './state'
 
 /** 隔离外部依赖，uniqueness 是纯校验不依赖这些 */
 vi.mock('../../utils/shopStore', () => ({ listBlacklistedSupplyIds: () => [] }))
@@ -78,5 +79,80 @@ describe('创建查重按货号(productNo)去重', () => {
       expect(() => stockDefinition.uniqueness!(rec({ productId: 'ID1' }), [existing])).toThrow()
       expect(() => stockDefinition.uniqueness!(rec({ productId: 'ID2' }), [existing])).not.toThrow()
     })
+  })
+})
+
+describe('Tab / 优惠券监控查重', () => {
+  const tabRec = (
+    params: { source?: 'tab' | 'coupon'; id?: string; couponId?: string },
+    overrides: Partial<TaskRecordBase<any>> = {}
+  ): TaskRecordBase<TabTaskState> =>
+    ({
+      id: 'tab_' + Math.random(),
+      kind: 'tab',
+      userId: 'u1',
+      status: 'running',
+      createdAt: new Date(1_700_000_000_000),
+      updatedAt: new Date(1_700_000_000_000),
+      version: 2,
+      state: {
+        tab: { id: params.id ?? '', name: '监控' },
+        config: {
+          source: params.source ?? 'tab',
+          ...(params.couponId ? { couponId: params.couponId } : {}),
+          interval: 60,
+          duration: 3600,
+          mode: 'accumulate',
+        },
+      },
+      ...overrides,
+    }) as unknown as TaskRecordBase<TabTaskState>
+
+  it('同一 Tab ID 已有运行中任务时拒绝创建', () => {
+    const existing = tabRec({ source: 'tab', id: '207324' })
+    expect(() => tabDefinition.uniqueness!(tabRec({ source: 'tab', id: '207324' }), [existing])).toThrow(
+      /Tab 207324 已有监控任务在运行/
+    )
+  })
+
+  it('不同 Tab ID 放行', () => {
+    const existing = tabRec({ source: 'tab', id: '207324' })
+    expect(() => tabDefinition.uniqueness!(tabRec({ source: 'tab', id: '207325' }), [existing])).not.toThrow()
+  })
+
+  it('同一优惠券 ID 已有运行中任务时拒绝创建', () => {
+    const existing = tabRec({ source: 'coupon', id: '294392', couponId: '294392' })
+    expect(() =>
+      tabDefinition.uniqueness!(tabRec({ source: 'coupon', id: '294392', couponId: '294392' }), [existing])
+    ).toThrow(/优惠券 294392 已有监控任务在运行/)
+  })
+
+  it('Tab 与优惠券即使 ID 相同也互不冲突（命名空间隔离）', () => {
+    const existing = tabRec({ source: 'tab', id: '207324' })
+    expect(() =>
+      tabDefinition.uniqueness!(tabRec({ source: 'coupon', id: '207324', couponId: '207324' }), [existing])
+    ).not.toThrow()
+    const coupon = tabRec({ source: 'coupon', id: '207324', couponId: '207324' })
+    expect(() => tabDefinition.uniqueness!(tabRec({ source: 'tab', id: '207324' }), [coupon])).not.toThrow()
+  })
+
+  it('跨用户 / 非 running 的任务不参与查重', () => {
+    const otherUser = tabRec({ source: 'tab', id: '207324' }, { userId: 'u2' })
+    const stopped = tabRec({ source: 'tab', id: '207324' }, { status: 'stopped' })
+    const completed = tabRec({ source: 'tab', id: '207324' }, { status: 'completed' })
+    expect(() =>
+      tabDefinition.uniqueness!(tabRec({ source: 'tab', id: '207324' }), [otherUser, stopped, completed])
+    ).not.toThrow()
+  })
+
+  it('优惠券老任务缺 couponId 时按 tab.id 查重', () => {
+    const legacy = tabRec({ source: 'coupon', id: '294392' })
+    expect(() =>
+      tabDefinition.uniqueness!(tabRec({ source: 'coupon', id: '294392', couponId: '294392' }), [legacy])
+    ).toThrow(/优惠券 294392/)
+  })
+
+  it('重发即替换：开启 removeOriginalOnRestart', () => {
+    expect(tabDefinition.removeOriginalOnRestart).toBe(true)
   })
 })

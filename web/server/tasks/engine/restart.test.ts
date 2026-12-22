@@ -116,6 +116,25 @@ describe('TaskService.restart 原地重建语义', () => {
   })
 })
 
+describe('TaskService.restart 查重范围', () => {
+  it('查重时排除被重发的原任务自身', async () => {
+    const registry = new TaskRegistry<FakeState>('stock')
+    const definition = makeDefinition(false)
+    const seen: string[][] = []
+    definition.uniqueness = (_record, all) => {
+      seen.push(all.map(item => item.id))
+    }
+    const service = new TaskService(definition, registry)
+    const original = makeRecord('stock_origin')
+    registry.add(original)
+
+    await service.restart('u1', original.id)
+
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).not.toContain('stock_origin')
+  })
+})
+
 describe('TaskService.restartMany 批量重发运行中的任务', () => {
   it('只重发 running 的任务，已结束的跳过并回传原因', async () => {
     const registry = new TaskRegistry<FakeState>('stock')

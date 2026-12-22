@@ -216,7 +216,12 @@ export class TaskService<S> {
       ...(secret ? { secret } : {}),
     }
 
-    this.definition.uniqueness?.(record, this.registry.all())
+    // 查重时排除被重发的原任务本身（未开启 removeOriginalOnRestart 时它仍在注册表里），
+    // 是否保留旧任务由 removeOriginalOnRestart 决定，不应被自己挡住
+    this.definition.uniqueness?.(
+      record,
+      this.registry.all().filter(item => item.id !== original.id)
+    )
     this.registry.add(record)
     this.start(record)
     return record

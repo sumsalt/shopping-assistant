@@ -404,6 +404,34 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     return record.state.config.duration
   },
 
+  // 重发即替换：先移除旧任务再创建，避免同一 Tab / 券留下两个运行中监控
+  removeOriginalOnRestart: true,
+
+  uniqueness(record, all) {
+    // 优惠券与 Tab 是两个命名空间：同一串 ID 可能既是券 ID 又是 Tab ID，需带来源前缀；
+    // 老任务没有 source 字段时按 tab 处理（couponId 缺失也回退到 tab.id）。
+    const keyOf = (state: TabTaskState): string =>
+      state.config.source === 'coupon'
+        ? `coupon:${String(state.config.couponId ?? state.tab.id).trim()}`
+        : `tab:${String(state.tab.id).trim()}`
+
+    const key = keyOf(record.state)
+    const duplicate = all.find(
+      item =>
+        item.userId === record.userId &&
+        item.status === 'running' &&
+        keyOf(item.state as TabTaskState) === key
+    )
+    if (!duplicate) return
+
+    const state = record.state
+    const label =
+      state.config.source === 'coupon'
+        ? `优惠券 ${String(state.config.couponId ?? state.tab.id).trim()}`
+        : `Tab ${String(state.tab.id).trim()}`
+    throw new TaskApiError(ErrorCode.DUPLICATE, `${label} 已有监控任务在运行，请先删除后再发起`)
+  },
+
   restore(record) {
     // 老任务只存了 ID：补出详情，保证「查看累计商品」有内容
     if (!record.state.seenProducts?.length && record.state.seenProductIds?.length) {
