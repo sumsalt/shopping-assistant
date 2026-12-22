@@ -23,42 +23,54 @@
           </div>
         </div>
 
-        <!-- 优惠券活动模板：券 ID 与档位随活动变化，先选活动再拉券 -->
-        <div v-if="form.source === 'coupon'">
-          <label class="block text-sm font-medium text-gray-700 mb-1.5">优惠券活动</label>
+        <!-- 活动模板：优惠券档位 / 分类 Tab 列表都从活动页实时拉取 -->
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">
+            {{ form.source === 'coupon' ? '优惠券活动' : '活动模板' }}
+          </label>
           <UiSelect
+            v-if="form.source === 'coupon'"
             v-model="couponTemplateId"
             :options="couponTemplateOptions"
             @change="handleCouponTemplateChange"
           />
+          <UiSelect
+            v-else
+            v-model="tabTemplateId"
+            :options="tabTemplateOptions"
+            @change="handleTabTemplateChange"
+          />
           <p class="mt-1.5 text-xs text-gray-500">
-            不同活动对应不同模板，选定后从该活动页实时拉取当天可领的券档位
+            {{
+              form.source === 'coupon'
+                ? '不同活动对应不同模板，选定后从该活动页实时拉取当天可领的券档位'
+                : '不同活动对应不同模板，选定后从该活动页实时拉取分类 Tab 列表'
+            }}
           </p>
         </div>
 
-        <!-- 快速选择：Tab 用常用 Tab 列表，优惠券用实时券列表 -->
+        <!-- 快速选择：优惠券用实时券列表，Tab 用模板 tabList + 常用 Tab -->
         <div>
           <div class="flex items-center justify-between mb-1.5">
             <label class="block text-sm font-medium text-gray-700">
-              {{ form.source === 'coupon' ? '选择优惠券' : '快速选择' }}
+              {{ form.source === 'coupon' ? '选择优惠券' : '选择 Tab' }}
             </label>
             <button
-              v-if="form.source === 'coupon'"
               type="button"
               class="inline-flex items-center gap-1 text-xs text-blue-600 transition-colors hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
-              :disabled="couponLoading"
-              @click="loadCouponList(true)"
+              :disabled="optionsLoading"
+              @click="handleRefreshOptions"
             >
               <svg
                 class="w-3.5 h-3.5"
-                :class="couponLoading ? 'animate-spin' : ''"
+                :class="optionsLoading ? 'animate-spin' : ''"
                 fill="none"
                 stroke="currentColor"
                 viewBox="0 0 24 24"
               >
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
               </svg>
-              {{ couponLoading ? '拉取中…' : '刷新' }}
+              {{ optionsLoading ? '拉取中…' : '刷新' }}
             </button>
           </div>
 
@@ -74,7 +86,8 @@
             v-else
             v-model="selectedOption"
             :options="tabOptions"
-            placeholder="-- 请选择 --"
+            :placeholder="tabLoading ? '正在拉取 Tab 列表…' : '-- 请选择 --'"
+            :disabled="tabLoading || tabOptions.length === 0"
             @change="handleSelectFromDropdown"
           />
 
@@ -94,6 +107,15 @@
               {{ outsideCouponHint }}
             </p>
           </template>
+          <template v-else>
+            <p v-if="tabError" class="mt-1.5 text-xs text-amber-600">{{ tabError }}</p>
+            <p v-else-if="selectedTemplateTab" class="mt-1.5 text-xs text-gray-500">
+              活动模板 {{ tabTemplateId }} · {{ selectedTemplateTab.name }}（Tab ID {{ selectedTemplateTab.id }}）
+            </p>
+            <p v-else class="mt-1.5 text-xs text-gray-500">
+              选定活动模板后从这里实时拉取分类 Tab；也可在下方手动填写 Tab ID。
+            </p>
+          </template>
         </div>
 
         <!-- ID 和名称 -->
@@ -105,7 +127,7 @@
             <input
               v-model="form.tabId"
               type="text"
-              :placeholder="form.source === 'coupon' ? '选择券后自动填充，也可手动输入' : '请输入 Tab ID'"
+              :placeholder="form.source === 'coupon' ? '选择券后自动填充，也可手动输入' : '选择模板 Tab 或常用项后自动填充，也可手动输入'"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
               required
             />
@@ -276,20 +298,7 @@ const emit = defineEmits<{
 
 /** 常用 Tab 的快捷选项；也允许直接手填 ID */
 const TAB_OPTIONS = [
-  { id: '146453', name: '2000-1100-羽绒服' },
-  // 外套抓到两个 tabId，都保留（一手改过分类 ID）
-  { id: '133352', name: '2000-1100-外套' },
-  { id: '133353', name: '2000-1100-外套' },
-  { id: '120946', name: '2000-1100-牛仔裤' },
-  { id: '133350', name: '2000-1100-休闲裤' },
-  { id: '120942', name: '2000-1100-连衣裙' },
-  { id: '133351', name: '2000-1100-半身裙' },
-  { id: '120943', name: '2000-1100-套装' },
-  { id: '161716', name: '2000-1100-T恤' },
-  { id: '120945', name: '2000-1100-针织' },
-  { id: '120944', name: '2000-1100-衬衫' },
-  { id: '120947', name: '2000-1100-小衫' },
-  { id: '120949', name: '2000-1100-鞋包配' },
+  // 2000-1100（模板 125386）的分类 Tab 已改为选活动模板后实时拉取，不再写死
   // 冬款红包（满1000减500）活动页分类 tabId（模板 138950）
   { id: '207268', name: '冬款红包-羽绒服' },
   { id: '207270', name: '冬款红包-羊毛外套' },
@@ -348,6 +357,27 @@ const COUPON_TEMPLATES = [
     preferredThreshold: 1000,
     preferredReduce: 500,
   },
+  {
+    id: '125386',
+    label: '2000-1100',
+    description: '活动模板 125386',
+    preferredThreshold: 2000,
+    preferredReduce: 1100,
+  },
+]
+
+/**
+ * Tab 监控可用的活动模板
+ *
+ * 选定模板后从 /template/getNewTemplateH5 实时拉取 tabList，再选具体分类 Tab。
+ * 2000-1100（活动页「满2000减1100」）对应模板 125386。
+ */
+const TAB_TEMPLATES = [
+  {
+    id: '125386',
+    label: '2000-1100',
+    description: '活动模板 125386',
+  },
 ]
 
 const MODES = [
@@ -375,11 +405,6 @@ const defaultForm = () => ({
   dailyResetTimes: ['04:00', '16:40'] as string[],
 })
 
-const tabOptions = TAB_OPTIONS.map(tab => ({
-  value: tab.id,
-  label: `${tab.name} (ID: ${tab.id})`,
-}))
-
 /** 价格排序方式 */
 const SORT_OPTIONS: Array<{ value: number; label: string }> = [
   { value: 1, label: '默认排序' },
@@ -395,6 +420,12 @@ const couponTemplateOptions = COUPON_TEMPLATES.map(template => ({
   label: template.label,
   description: template.description,
 }))
+const tabTemplateId = ref(TAB_TEMPLATES[0].id)
+const tabTemplateOptions = TAB_TEMPLATES.map(template => ({
+  value: template.id,
+  label: template.label,
+  description: template.description,
+}))
 
 const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
 
@@ -406,6 +437,52 @@ const {
   error: couponError,
   load: loadCoupons,
 } = useCouponList()
+
+/** 活动模板分类 Tab：先选模板，再实时拉取 tabList */
+const {
+  tabs: templateTabs,
+  isLoading: tabLoading,
+  error: tabError,
+  load: loadTemplateTabs,
+} = useTemplateTabs()
+
+/** 当前选中活动模板拉到的 Tab（名称带活动前缀，如「2000-1100-羽绒服」） */
+const templateTabChoices = computed(() => {
+  const template = TAB_TEMPLATES.find(item => item.id === tabTemplateId.value)
+  const prefix = template?.label ?? ''
+  return templateTabs.value.map(tab => ({
+    id: tab.tabId,
+    name: prefix ? `${prefix}-${tab.tabName}` : tab.tabName,
+  }))
+})
+
+/** 合并模板 Tab 与常用预设：模板实时结果优先，同 ID 去重 */
+const tabChoices = computed(() => {
+  const seen = new Set<string>()
+  const merged: Array<{ id: string; name: string }> = []
+  for (const tab of [...templateTabChoices.value, ...TAB_OPTIONS]) {
+    if (seen.has(tab.id)) continue
+    seen.add(tab.id)
+    merged.push(tab)
+  }
+  return merged
+})
+
+const tabOptions = computed(() =>
+  tabChoices.value.map(tab => ({
+    value: tab.id,
+    label: `${tab.name} (ID: ${tab.id})`,
+  }))
+)
+
+/** 当前选中的项来自活动模板（用于提示来源模板） */
+const selectedTemplateTab = computed(() =>
+  templateTabChoices.value.find(tab => tab.id === selectedOption.value)
+)
+
+const optionsLoading = computed(() =>
+  form.value.source === 'coupon' ? couponLoading.value : tabLoading.value
+)
 
 const pad2 = (value: number) => String(value).padStart(2, '0')
 
@@ -540,6 +617,31 @@ const handleCouponTemplateChange = () => {
   void loadCouponList(true)
 }
 
+/** 拉取活动模板的分类 Tab 列表；保留仍然有效的旧选择 */
+const loadTabList = async (force = false) => {
+  const previous = selectedOption.value
+  await loadTemplateTabs(force, tabTemplateId.value)
+  if (previous && tabOptions.value.some(option => option.value === previous)) return
+  if (previous) selectedOption.value = ''
+}
+
+/** 切换活动模板（Tab）：清掉上一个活动的 Tab 选择，重新拉取 tabList */
+const handleTabTemplateChange = () => {
+  selectedOption.value = ''
+  form.value.tabId = ''
+  form.value.tabName = ''
+  void loadTabList(true)
+}
+
+/** 刷新当前监控类型对应的候选列表 */
+const handleRefreshOptions = () => {
+  if (form.value.source === 'coupon') {
+    void loadCouponList(true)
+  } else {
+    void loadTabList(true)
+  }
+}
+
 const handleSelectFromDropdown = () => {
   if (form.value.source === 'coupon') {
     const selected = selectedCoupon.value
@@ -549,7 +651,7 @@ const handleSelectFromDropdown = () => {
     return
   }
 
-  const selected = TAB_OPTIONS.find(item => item.id === selectedOption.value)
+  const selected = tabChoices.value.find(item => item.id === selectedOption.value)
   if (!selected) return
   form.value.tabId = selected.id
   form.value.tabName = selected.name
@@ -600,6 +702,7 @@ watch(
     form.value.sort = source === 'coupon' ? 0 : 1
     selectedOption.value = ''
     if (source === 'coupon') void loadCouponList()
+    else void loadTabList()
   }
 )
 
@@ -608,9 +711,13 @@ watch(
   () => props.open,
   open => {
     if (open) {
+      const previousSource = form.value.source
       form.value = defaultForm()
       selectedOption.value = ''
       couponTemplateId.value = COUPON_TEMPLATES[0].id
+      tabTemplateId.value = TAB_TEMPLATES[0].id
+      // 上一个来源是优惠券时，source watcher 会负责拉 Tab 列表；否则这里直接拉
+      if (previousSource === 'tab') void loadTabList()
     }
   }
 )

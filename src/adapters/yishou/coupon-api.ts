@@ -11,7 +11,13 @@
  * 匿名也能返回，但登录态下数据更完整，因此调用方有账号时优先带登录态。
  */
 
-import type { CouponListItem, CouponListResult, Platform } from '../../types';
+import type {
+  CouponListItem,
+  CouponListResult,
+  Platform,
+  TemplateTabItem,
+  TemplateTabListResult,
+} from '../../types';
 import type { GateFlow } from '../../utils/request-gate';
 import type { YishouClient } from './client';
 import { withErrorContext } from './client';
@@ -41,11 +47,20 @@ export interface YishouCouponBlockRaw {
   [key: string]: unknown;
 }
 
+/** 活动模板响应里的分类 Tab 原始结构 */
+export interface YishouTemplateTabRaw {
+  tabId?: string | number;
+  tabName?: string;
+  [key: string]: unknown;
+}
+
 export interface YishouCouponTemplateRaw {
   /** 活动页当前展示的楼层（字段最全） */
   template_marketing?: YishouCouponBlockRaw[];
   /** 整期券发放计划：一天一张券，带各自领取时段 */
   redPacketList?: YishouCouponTierRaw[];
+  /** 活动页分类 Tab 列表（Tab 监控按它选择 tabId） */
+  tabList?: YishouTemplateTabRaw[];
   [key: string]: unknown;
 }
 
@@ -204,6 +219,36 @@ export const mapCouponTemplate = (
     now,
     activeCouponIds,
     coupons,
+  };
+};
+
+/**
+ * 把活动模板响应里的 tabList 摊平成 Tab 列表
+ *
+ * 跳过空 tabId；同一 tabId 只保留第一条；名称缺失时退回「Tab {tabId}」。
+ */
+export const mapTemplateTabs = (
+  raw: YishouCouponTemplateRaw | undefined | null,
+  platform: Platform,
+  templateId: string
+): TemplateTabListResult => {
+  const list = Array.isArray(raw?.tabList) ? raw.tabList : [];
+  const seen = new Set<string>();
+  const tabs: TemplateTabItem[] = [];
+
+  for (const item of list) {
+    const tabId = String(item?.tabId ?? '').trim();
+    if (!tabId || seen.has(tabId)) continue;
+    seen.add(tabId);
+    const tabName = String(item?.tabName ?? '').trim() || `Tab ${tabId}`;
+    tabs.push({ tabId, tabName });
+  }
+
+  return {
+    platform,
+    templateId,
+    fetchedAt: Date.now(),
+    tabs,
   };
 };
 

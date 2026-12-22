@@ -6,7 +6,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { formatCouponLabel, mapCouponTemplate } from './coupon-api'
+import { formatCouponLabel, mapCouponTemplate, mapTemplateTabs } from './coupon-api'
 import type { YishouCouponTemplateRaw } from './coupon-api'
 
 const sample: YishouCouponTemplateRaw = {
@@ -243,5 +243,77 @@ describe('mapCouponTemplate 合并发放计划与时段状态', () => {
 
     expect(result.coupons).toHaveLength(3)
     expect(result.activeCouponIds).toEqual(['290343'])
+  })
+})
+
+
+describe('mapTemplateTabs', () => {
+  /** 取自 2026-12-22 抓包（templateId=125386，满2000减1100）的 tabList 片段 */
+  const captureRaw: YishouCouponTemplateRaw = {
+    template_marketing: [
+      {
+        list: [
+          {
+            data: [
+              {
+                coupon_id: '294392',
+                condition_goods_amount: '2000',
+                reduce_amount: '1100',
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    tabList: [
+      { tabName: '羽绒服', tabId: '207324' },
+      { tabName: '羊毛外套', tabId: '207325' },
+      { tabName: '短外套', tabId: 133352 },
+      { tabName: '牛仔裤', tabId: '120946' },
+      { tabName: '套装', tabId: '120943' },
+    ],
+  }
+
+  it('解析抓包里的 tabList，保持顺序并归一成字符串 ID', () => {
+    const result = mapTemplateTabs(captureRaw, 'yishou', '125386')
+
+    expect(result.platform).toBe('yishou')
+    expect(result.templateId).toBe('125386')
+    expect(result.tabs).toEqual([
+      { tabId: '207324', tabName: '羽绒服' },
+      { tabId: '207325', tabName: '羊毛外套' },
+      { tabId: '133352', tabName: '短外套' },
+      { tabId: '120946', tabName: '牛仔裤' },
+      { tabId: '120943', tabName: '套装' },
+    ])
+  })
+
+  it('同一活动里的券档位不影响 tabList 解析（两个能力共用响应）', () => {
+    // 模板响应同时带券和 Tab；Tab 解析只产出 tabList，不掺入券 ID
+    const result = mapTemplateTabs(captureRaw, 'yishou', '125386')
+    expect(result.tabs.some(tab => tab.tabId === '294392')).toBe(false)
+  })
+
+  it('跳过空 tabId、去重重复 tabId，名称缺失时给兜底', () => {
+    const raw: YishouCouponTemplateRaw = {
+      tabList: [
+        { tabName: '无 ID', tabId: '' },
+        { tabName: '重复', tabId: '1' },
+        { tabName: '重复第二次', tabId: ' 1 ' },
+        { tabName: '', tabId: '2' },
+      ],
+    }
+
+    const result = mapTemplateTabs(raw, 'yishou', '125386')
+    expect(result.tabs).toEqual([
+      { tabId: '1', tabName: '重复' },
+      { tabId: '2', tabName: 'Tab 2' },
+    ])
+  })
+
+  it('缺失 / 空 tabList 返回空列表而不是抛错', () => {
+    expect(mapTemplateTabs(null, 'yishou', '125386').tabs).toEqual([])
+    expect(mapTemplateTabs({}, 'yishou', '125386').tabs).toEqual([])
+    expect(mapTemplateTabs({ tabList: [] }, 'yishou', '125386').tabs).toEqual([])
   })
 })

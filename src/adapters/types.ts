@@ -14,6 +14,7 @@ import type {
   RenewOrderResult,
   WaitPayConfirmData,
   KeywordSearchResult,
+  TemplateTabListResult,
   AddToCollectionResult,
   ShopDetail,
   ShopGoodsPage,
@@ -117,6 +118,14 @@ export interface PlatformAdapter {
    * 未实现时调用方应提示「当前平台不支持优惠券列表」。
    */
   getCouponList?(templateId?: string): Promise<CouponListResult>;
+
+  /**
+   * 查询活动模板分类 Tab 列表（Tab 监控用）
+   *
+   * 与优惠券同源（/template/getNewTemplateH5 的 data.tabList），匿名可用。
+   * 未实现时调用方应提示「当前平台不支持活动模板 Tab 列表」。
+   */
+  getTemplateTabList?(templateId?: string): Promise<TemplateTabListResult>;
 
   /**
    * 关键词搜索商品（匿名可用；不是所有平台都支持）

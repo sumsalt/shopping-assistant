@@ -97,6 +97,10 @@ export type { ShopDetailRequest, ShopGoodsRequest } from './shop-detail';
 // 优惠券档位（券 ID 每天变化，创建监控前实时拉取）
 export { getCouponList } from './coupon-list';
 export type { CouponListRequest } from './coupon-list';
+
+// 活动模板分类 Tab 列表（Tab 监控先选模板再选 Tab）
+export { getTemplateTabList } from './template-tabs';
+export type { TemplateTabListRequest } from './template-tabs';
 export type { CheckStockOptions, CollectionStockRequest, ProductSkuRequest, OrderListRequest, AddCollectionRequest, RemoveCollectionRequest } from './stock-check';
 
 // 导出关键词商品搜索（类型 KeywordSearchItem / KeywordSearchResult 由 export * from './types' 带出）

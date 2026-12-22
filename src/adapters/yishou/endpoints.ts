@@ -62,6 +62,9 @@ export const TEMPLATE_H5 = `${BASE}/template/getNewTemplateH5`;
 /** 优惠券活动模板 ID：抓包里的 120509（「大促领券」页），可在代码里换 */
 export const DEFAULT_COUPON_TEMPLATE_ID = '120509';
 
+/** 活动模板默认 ID：满2000减1100（抓包 125386），同时提供券档位与分类 tabList */
+export const DEFAULT_ACTIVITY_TEMPLATE_ID = '125386';
+
 /**
  * 关键词搜索商品列表（抓包来自 iOS App，路径首字母大写）
  *

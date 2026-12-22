@@ -23,6 +23,7 @@ import type {
   YishouTabGoodsData,
   KeywordSearchResult,
   CouponListResult,
+  TemplateTabListResult,
   ShopDetail,
   ShopGoodsPage,
 } from '../../types';
@@ -32,7 +33,7 @@ import type { AdapterConfig, RenewOrderAdapter } from '../types';
 import * as EP from './endpoints';
 import { YishouClient, withErrorContext, WRITE_REQUEST_TIMEOUT_MS } from './client';
 import { YishouOrderApi } from './order-api';
-import { fetchCouponTemplate, mapCouponTemplate } from './coupon-api';
+import { fetchCouponTemplate, mapCouponTemplate, mapTemplateTabs } from './coupon-api';
 import {
   mapCollectionItemToResult,
   mapGoodsToSkuResult,
@@ -316,6 +317,20 @@ export class YishouAdapter extends BaseAdapter {
     const id = String(templateId ?? '').trim() || EP.DEFAULT_COUPON_TEMPLATE_ID;
     const raw = await fetchCouponTemplate(this.client, id, 'manual');
     return mapCouponTemplate(raw, 'yishou', id);
+  }
+
+  /**
+   * 活动模板分类 Tab 列表（Tab 监控用，抓包 POST /template/getNewTemplateH5）
+   *
+   * 与优惠券共用同一活动模板响应里的 tabList；Tab ID 会随活动调整，
+   * 创建 Tab 监控前实时拉取。页面低频率查看走 manual（bypass）。
+   */
+  async getTemplateTabList(
+    templateId: string = EP.DEFAULT_ACTIVITY_TEMPLATE_ID
+  ): Promise<TemplateTabListResult> {
+    const id = String(templateId ?? '').trim() || EP.DEFAULT_ACTIVITY_TEMPLATE_ID;
+    const raw = await fetchCouponTemplate(this.client, id, 'manual');
+    return mapTemplateTabs(raw, 'yishou', id);
   }
 
   /**

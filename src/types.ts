@@ -1138,6 +1138,31 @@ export interface CouponListResult {
   coupons: CouponListItem[];
 }
 
+/** 活动模板里的一个分类 Tab */
+export interface TemplateTabItem {
+  /** Tab ID（创建 Tab 监控用） */
+  tabId: string;
+  /** Tab 名称（如「羽绒服」） */
+  tabName: string;
+}
+
+/**
+ * 活动模板 Tab 列表（POST /template/getNewTemplateH5 的 data.tabList）
+ *
+ * 同一个活动模板既返回券档位也返回分类 Tab；Tab ID 会随活动调整，
+ * 创建 Tab 监控前按 templateId 实时拉取，不再写死。
+ */
+export interface TemplateTabListResult {
+  /** 平台类型 */
+  platform: Platform;
+  /** 使用的活动模板 ID */
+  templateId: string;
+  /** 拉取时间（毫秒时间戳） */
+  fetchedAt: number;
+  /** 模板下的分类 Tab 列表 */
+  tabs: TemplateTabItem[];
+}
+
 /** 店铺商品列表分页结果 */
 export interface ShopGoodsPage {
   /** 平台类型 */
