@@ -421,6 +421,17 @@
           </p>
         </div>
 
+        <!-- 备注：与店铺评分列表里的备注共用一份 -->
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">备注</label>
+          <UiTextarea
+            v-model="shopRatingNoteDraft"
+            :rows="3"
+            :max-length="2000"
+            placeholder="记录档口特点、拿货体验等（可选）"
+          />
+        </div>
+
         <p v-if="shopRatingError" class="text-sm text-red-600">{{ shopRatingError }}</p>
       </div>
 
@@ -557,6 +568,8 @@ const handleToggleCollection = async () => {
 const showShopRatingDialog = ref(false)
 const shopRating = ref(0)          // 已保存的评分，0 = 未评分
 const shopRatingDraft = ref(0)     // 弹窗里的临时选择，0 = 尚未选星（必须明确选一颗才能保存）
+const shopRatingNote = ref('')     // 已保存的备注
+const shopRatingNoteDraft = ref('') // 弹窗里的备注草稿
 const shopRatingError = ref('')
 const savingShopRating = ref(false)
 
@@ -568,16 +581,19 @@ const loadShopRating = async () => {
   const supplyId = skuResult.value?.provider?.supplyId
   if (!supplyId) {
     shopRating.value = 0
+    shopRatingNote.value = ''
     return
   }
   try {
     const response = await $fetch<{
       success: boolean
-      data?: { rating: number }
+      data?: { rating: number; shop?: { note?: string } | null }
     }>('/api/shops/rating', { query: { supplyId } })
     shopRating.value = response.success && response.data ? response.data.rating : 0
+    shopRatingNote.value = response.success ? response.data?.shop?.note ?? '' : ''
   } catch {
     shopRating.value = 0
+    shopRatingNote.value = ''
   }
 }
 
@@ -590,6 +606,7 @@ const openShopRating = () => {
   shopRatingError.value = ''
   // 回显已保存评分；没评过分则保持未选（0），避免默认 5 星被误存
   shopRatingDraft.value = shopRating.value
+  shopRatingNoteDraft.value = shopRatingNote.value
   showShopRatingDialog.value = true
 }
 
@@ -616,6 +633,7 @@ const saveShopRating = async () => {
           marketName: provider.market || '',
           image: provider.image || '',
           rating: shopRatingDraft.value,
+          note: shopRatingNoteDraft.value.trim(),
         },
       }
     )
@@ -625,6 +643,7 @@ const saveShopRating = async () => {
     }
 
     shopRating.value = shopRatingDraft.value
+    shopRatingNote.value = shopRatingNoteDraft.value.trim()
     showShopRatingDialog.value = false
     toast.success(
       shopRating.value === 1

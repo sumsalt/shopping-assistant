@@ -58,6 +58,17 @@
         </p>
       </div>
 
+      <!-- 备注：与店铺评分列表里的备注共用一份 -->
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-2">备注</label>
+        <UiTextarea
+          v-model="noteDraft"
+          :rows="3"
+          :max-length="2000"
+          placeholder="记录档口特点、拿货体验等（可选）"
+        />
+      </div>
+
       <p v-if="error" class="text-sm text-red-600">{{ error }}</p>
     </div>
 
@@ -90,18 +101,21 @@ const props = withDefaults(
     shop?: ShopRatingTarget | null
     /** 已保存的评分，0 = 未评分 */
     rating?: number
+    /** 已保存的备注，打开时回显 */
+    note?: string
   }>(),
-  { shop: null, rating: 0 }
+  { shop: null, rating: 0, note: '' }
 )
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
-  /** 保存成功，带回新评分 */
-  saved: [rating: number]
+  /** 保存成功，带回新评分与新备注 */
+  saved: [rating: number, note: string]
 }>()
 
 const toast = useToast()
 const draft = ref(0)
+const noteDraft = ref('')
 const error = ref('')
 const saving = ref(false)
 
@@ -116,6 +130,7 @@ watch(
   open => {
     if (!open) return
     draft.value = props.rating || 0
+    noteDraft.value = props.note || ''
     error.value = ''
   }
 )
@@ -142,6 +157,7 @@ const handleSave = async () => {
           marketName: shop.market || '',
           image: shop.image || '',
           rating: draft.value,
+          note: noteDraft.value.trim(),
         },
       }
     )
@@ -150,7 +166,7 @@ const handleSave = async () => {
       return
     }
 
-    emit('saved', draft.value)
+    emit('saved', draft.value, noteDraft.value.trim())
     emit('update:open', false)
     toast.success(draft.value === 1 ? '已标记 1 星，该店铺商品将不再抓取' : '评分已保存')
   } catch (err) {

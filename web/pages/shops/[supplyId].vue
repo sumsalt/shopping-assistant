@@ -205,6 +205,7 @@
       v-model:open="showRating"
       :shop="ratingTarget"
       :rating="rating"
+      :note="note"
       @saved="onRatingSaved"
     />
   </div>
@@ -221,7 +222,7 @@ const route = useRoute()
 const router = useRouter()
 
 const supplyId = computed(() => String(route.params.supplyId ?? '').trim())
-const { detail, rating, isLoading, isLoadingMore, error, hasMore, page, refresh, loadMore } =
+const { detail, rating, note, isLoading, isLoadingMore, error, hasMore, page, refresh, loadMore } =
   useShopDetail(supplyId)
 
 const showRating = ref(false)
@@ -246,8 +247,9 @@ const formatCount = (value: number): string => {
   return String(value)
 }
 
-const onRatingSaved = (value: number) => {
+const onRatingSaved = (value: number, nextNote: string) => {
   rating.value = value
+  note.value = nextNote
 }
 
 const openProduct = (productId: string) => {

@@ -32,6 +32,8 @@ export const useShopDetail = (supplyId: Ref<string>) => {
 
   const detail = ref<ShopDetail | null>(null)
   const rating = ref(0)
+  /** 已保存的店铺备注（评分弹窗回显用） */
+  const note = ref('')
   const isLoading = ref(false)
   const isLoadingMore = ref(false)
   const error = ref<string | null>(null)
@@ -67,6 +69,7 @@ export const useShopDetail = (supplyId: Ref<string>) => {
       if (response.success && response.data) {
         detail.value = response.data.detail
         rating.value = response.data.rating
+        note.value = response.data.shop?.note ?? ''
       } else {
         const errorMsg = response.error?.message || '店铺详情加载失败'
         error.value = errorMsg
@@ -118,6 +121,7 @@ export const useShopDetail = (supplyId: Ref<string>) => {
   return {
     detail,
     rating,
+    note,
     isLoading,
     isLoadingMore,
     error,
