@@ -8,7 +8,7 @@ import { tabService } from './kinds'
 import { buildTabSeenPage, type TabSeenPage, type TabSeenQuery } from './tab-seen-page'
 import { TaskApiError } from './engine/types'
 import { ErrorCode } from '../utils/response'
-import { listBlacklistedSupplyIds } from '../utils/shopStore'
+import { listBlacklistedSupplyIds, listShops } from '../utils/shopStore'
 
 export type { TabSeenPage, TabSeenQuery, TabSeenViewItem } from './tab-seen-page'
 
@@ -28,7 +28,8 @@ export const queryTabSeen = (
     record.state,
     record.createdAt,
     listBlacklistedSupplyIds(username),
-    rawQuery
+    rawQuery,
+    listShops(username)
   )
 
   return {

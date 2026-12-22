@@ -128,4 +128,107 @@ describe('buildTabSeenPage', () => {
     expect(buildTabSeenPage({ seenProducts: many }, createdAt, [], {}).limit).toBe(50)
     expect(buildTabSeenPage({ seenProducts: many }, createdAt, [], { limit: 999 }).items).toHaveLength(200)
   })
+
+  describe('按店铺表筛选', () => {
+    const shops = [
+      { supplyId: 's1', name: '羽绒工厂', rating: 5, category: '羽绒服' },
+      { supplyId: 's2', name: '牛仔铺', rating: 4, category: '牛仔裤' },
+      { supplyId: 's3', name: '未分类店', rating: 0, category: '' },
+    ]
+    const baseProducts = [
+      item({ productId: 'p1', supplyId: 's1', shopName: '抓取旧名', marketName: '男装' }),
+      item({ productId: 'p2', supplyId: 's2', shopName: '牛仔铺', marketName: '女装' }),
+      item({ productId: 'p3', supplyId: 's1', shopName: '抓取旧名', marketName: '女装' }),
+      item({ productId: 'p4', supplyId: 's3', shopName: '未分类店', marketName: '男装' }),
+      item({ productId: 'p5', supplyId: 's9', shopName: '表外店铺', marketName: '男装' }),
+      item({ productId: 'p6', shopName: '无供应商', marketName: '女装' }),
+    ]
+
+    it('返回店铺选项：优先用店铺表名称，表外店铺与无供应商也能兜底', () => {
+      const page = buildTabSeenPage({ seenProducts: baseProducts }, createdAt, [], {}, shops)
+      expect(page.shops.map(s => s.name)).toEqual(
+        expect.arrayContaining(['羽绒工厂', '牛仔铺', '未分类店', '表外店铺'])
+      )
+      expect(page.shops.find(s => s.supplyId === 's1')).toMatchObject({
+        name: '羽绒工厂',
+        rating: 5,
+        category: '羽绒服',
+      })
+      expect(page.shops.some(s => s.name === '无供应商')).toBe(false)
+      expect(page.shops).toHaveLength(4)
+    })
+
+    it('按店铺 supplyId 筛选', () => {
+      const page = buildTabSeenPage(
+        { seenProducts: baseProducts },
+        createdAt,
+        [],
+        { shop: 's1' },
+        shops
+      )
+      expect(page.totalAll).toBe(6)
+      expect(page.total).toBe(2)
+      expect(page.items.map(i => i.productId).sort()).toEqual(['p1', 'p3'])
+    })
+
+    it('按店铺评分筛选，支持具体星级与未评分', () => {
+      const five = buildTabSeenPage(
+        { seenProducts: baseProducts },
+        createdAt,
+        [],
+        { rating: '5' },
+        shops
+      )
+      expect(five.total).toBe(2)
+      expect(five.items.every(i => i.supplyId === 's1')).toBe(true)
+      expect(five.ratings).toEqual([5, 4])
+      expect(five.hasUnrated).toBe(true)
+
+      const unrated = buildTabSeenPage(
+        { seenProducts: baseProducts },
+        createdAt,
+        [],
+        { rating: 'unrated' },
+        shops
+      )
+      expect(unrated.items.map(i => i.productId).sort()).toEqual(['p4', 'p5', 'p6'])
+    })
+
+    it('按店铺分类筛选，支持未分类（表里分类为空或表里没有该店铺）', () => {
+      const down = buildTabSeenPage(
+        { seenProducts: baseProducts },
+        createdAt,
+        [],
+        { category: '羽绒服' },
+        shops
+      )
+      expect(down.total).toBe(2)
+      expect(down.items.map(i => i.productId).sort()).toEqual(['p1', 'p3'])
+      expect(down.categories).toEqual(['羽绒服', '牛仔裤'])
+      expect(down.hasUncategorized).toBe(true)
+
+      const none = buildTabSeenPage(
+        { seenProducts: baseProducts },
+        createdAt,
+        [],
+        { category: '__none__' },
+        shops
+      )
+      expect(none.items.map(i => i.productId).sort()).toEqual(['p4', 'p5', 'p6'])
+    })
+
+    it('市场 / 店铺 / 评分 / 分类多个条件取交集，先筛后分页', () => {
+      const page = buildTabSeenPage(
+        { seenProducts: baseProducts },
+        createdAt,
+        [],
+        { market: '女装', shop: 's1', rating: '5', category: '羽绒服', offset: 0, limit: 1 },
+        shops
+      )
+      expect(page.total).toBe(1)
+      expect(page.totalAll).toBe(6)
+      expect(page.items[0].productId).toBe('p3')
+      expect(page.hasMore).toBe(false)
+    })
+  })
 })

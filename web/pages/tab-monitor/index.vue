@@ -147,33 +147,117 @@
             </svg>
           </template>
         </UiInput>
-        <!-- 市场筛选 + 排序切换：都在服务端做（全量筛选/排序后再分页），翻页顺序才连续 -->
+        <!-- 筛选入口 + 排序：筛选集中在可展开面板，避免多个下拉挤在一行 -->
         <div
-          v-if="!seenLoading && (seenItems.length > 0 || seenMarket !== 'all')"
-          class="flex items-center justify-between gap-2"
+          v-if="!seenLoading && (seenItems.length > 0 || hasActiveSeenFilters || seenKeyword.trim())"
+          class="space-y-2"
         >
-          <label class="flex min-w-0 items-center gap-1.5 text-xs text-gray-500">
-            <span class="shrink-0">市场</span>
-            <UiSelect
-              v-model="seenMarket"
-              :options="marketOptions"
-              size="sm"
-              :block="false"
-              aria-label="按市场筛选商品"
-              @change="changeSeenMarket"
-            />
-          </label>
-          <label class="flex shrink-0 items-center gap-1.5 text-xs text-gray-500">
-            <span class="shrink-0">排序</span>
-            <UiSelect
-              v-model="seenSort"
-              :options="sortOptions"
-              size="sm"
-              :block="false"
-              aria-label="商品排序方式"
-              @change="changeSeenSort"
-            />
-          </label>
+          <div class="flex items-center justify-between gap-2">
+            <button
+              type="button"
+              class="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors"
+              :class="seenFilterPanelOpen || activeSeenFilterCount > 0
+                ? 'border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100'
+                : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'"
+              :aria-expanded="seenFilterPanelOpen"
+              aria-controls="seen-filter-panel"
+              @click="seenFilterPanelOpen = !seenFilterPanelOpen"
+            >
+              <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+              </svg>
+              筛选
+              <span
+                v-if="activeSeenFilterCount > 0"
+                class="min-w-[1.1rem] rounded-full bg-blue-600 px-1 text-center text-[10px] font-semibold leading-[1.1rem] text-white"
+              >
+                {{ activeSeenFilterCount }}
+              </span>
+            </button>
+            <label class="flex shrink-0 items-center gap-1.5 text-xs text-gray-500">
+              <span class="shrink-0">排序</span>
+              <UiSelect
+                v-model="seenSort"
+                :options="sortOptions"
+                size="sm"
+                :block="false"
+                aria-label="商品排序方式"
+                @change="changeSeenSort"
+              />
+            </label>
+          </div>
+
+          <!-- 已选条件：面板收起时也能看到当前筛选，点标签即可移除 -->
+          <div v-if="activeSeenFilterChips.length > 0" class="flex flex-wrap items-center gap-1.5">
+            <button
+              v-for="chip in activeSeenFilterChips"
+              :key="chip.key"
+              type="button"
+              class="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[11px] text-blue-700 hover:bg-blue-100"
+              :title="`移除筛选：${chip.label}`"
+              @click="removeSeenFilter(chip.key)"
+            >
+              <span class="max-w-[10rem] truncate">{{ chip.label }}</span>
+              <svg class="h-3 w-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              class="px-1 text-[11px] text-gray-500 underline-offset-2 hover:text-gray-700 hover:underline"
+              @click="resetSeenFilters()"
+            >
+              清空筛选
+            </button>
+          </div>
+
+          <!-- 展开面板：四个下拉，移动端两列、桌面端四列 -->
+          <div
+            v-if="seenFilterPanelOpen"
+            id="seen-filter-panel"
+            class="grid grid-cols-2 gap-2 rounded-lg border border-gray-100 bg-gray-50/70 p-2.5 sm:grid-cols-4"
+          >
+            <label class="flex min-w-0 flex-col gap-1 text-[11px] text-gray-500">
+              <span>市场</span>
+              <UiSelect
+                v-model="seenMarket"
+                :options="marketOptions"
+                size="sm"
+                aria-label="按市场筛选商品"
+                @change="changeSeenFilter"
+              />
+            </label>
+            <label class="flex min-w-0 flex-col gap-1 text-[11px] text-gray-500">
+              <span>店铺</span>
+              <UiSelect
+                v-model="seenShop"
+                :options="shopOptions"
+                size="sm"
+                aria-label="按店铺筛选商品"
+                @change="changeSeenFilter"
+              />
+            </label>
+            <label class="flex min-w-0 flex-col gap-1 text-[11px] text-gray-500">
+              <span>店铺评分</span>
+              <UiSelect
+                v-model="seenRating"
+                :options="ratingOptions"
+                size="sm"
+                aria-label="按店铺评分筛选商品"
+                @change="changeSeenFilter"
+              />
+            </label>
+            <label class="flex min-w-0 flex-col gap-1 text-[11px] text-gray-500">
+              <span>店铺分类</span>
+              <UiSelect
+                v-model="seenCategory"
+                :options="categoryOptions"
+                size="sm"
+                aria-label="按店铺分类筛选商品"
+                @change="changeSeenFilter"
+              />
+            </label>
+          </div>
         </div>
 
         <!-- 搜索/筛选刷新的轻量提示：不清空列表、不卸载输入框，只显示一行状态 -->
@@ -188,7 +272,21 @@
           加载中...
         </div>
         <div v-else-if="seenItems.length === 0" class="py-12 text-center text-sm text-gray-500">
-          {{ seenKeyword.trim() ? '没有匹配的商品，换个关键词试试' : (seenMarket === 'all' ? '暂无记录，任务发现新商品后会出现在这里' : '该市场暂无记录，可切换到「全部」查看') }}
+          <p>
+            {{ seenKeyword.trim()
+              ? '没有匹配的商品，换个关键词试试'
+              : (hasActiveSeenFilters
+                ? '当前筛选下暂无商品，试试放宽筛选条件'
+                : '暂无记录，任务发现新商品后会出现在这里') }}
+          </p>
+          <button
+            v-if="seenKeyword.trim() || hasActiveSeenFilters"
+            type="button"
+            class="mt-3 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs text-gray-600 hover:bg-gray-50"
+            @click="resetSeenFilters(true)"
+          >
+            清空搜索与筛选
+          </button>
         </div>
         <div
           v-else
@@ -328,7 +426,13 @@ import { formatDiscount } from '@/utils/discount'
 import type { TaskSummary, TaskScanView } from '@core/contract'
 import type { AutoOrderResult, ProductSkuResult } from '@core'
 import type { ApiResponse } from '@core/contract'
-import type { TabSeenProductItem } from '@/composables/useTabSeen'
+import type {
+  TabSeenListResponse,
+  TabSeenProductItem,
+  TabSeenQueryParams,
+  TabSeenShopOption,
+  TabSeenSort,
+} from '@/composables/useTabSeen'
 import type { PriceMonitorProduct } from '~/composables/usePriceMonitor'
 
 definePageMeta({ title: 'Tab 监控任务', keepalive: true })
@@ -510,32 +614,106 @@ const handleBulkDelete = async () => {
 const seenDialogOpen = ref(false)
 const seenTaskId = ref('')
 /** 累计商品排序方式：最近发现 / 折扣优先 / 价格升序 / 价格降序 */
-type SeenSort = 'recent' | 'discount' | 'priceAsc' | 'priceDesc'
-const seenSort = ref<SeenSort>('recent')
+const seenSort = ref<TabSeenSort>('recent')
 /** 排序下拉选项 */
-const sortOptions: Array<{ value: SeenSort; label: string }> = [
+const sortOptions: Array<{ value: TabSeenSort; label: string }> = [
   { value: 'recent', label: '最近发现' },
   { value: 'discount', label: '折扣优先' },
   { value: 'priceAsc', label: '价格从低到高' },
   { value: 'priceDesc', label: '价格从高到低' },
 ]
-/** 累计商品市场筛选：'all' 表示全部，否则为具体市场名 */
-const seenMarket = ref('all')
 /** 累计商品关键词搜索：商品名 / 货号 / 店铺，服务端过滤 */
 const seenKeyword = ref('')
 /** 搜索/筛选刷新的轻量状态：不清空列表、不卸载输入框，避免失焦 */
 const seenRefreshing = ref(false)
 /** 搜索防抖定时器 */
 let seenSearchTimer: ReturnType<typeof setTimeout> | null = null
-/** 当前任务可选的市场列表（由 seen 接口返回） */
+
+/* ---------------- 筛选：市场 / 店铺 / 店铺评分 / 店铺分类 ---------------- */
+
+/** 筛选条件统一用 'all' 表示不筛选；分类未分类用 '__none__'，评分未评分用 'unrated' */
+const SEEN_FILTER_ALL = 'all'
+const SEEN_UNCATEGORIZED = '__none__'
+const SEEN_UNRATED = 'unrated'
+
+/** 筛选面板是否展开：默认收起，避免弹窗顶部被多行下拉占满 */
+const seenFilterPanelOpen = ref(false)
+/** 市场筛选 */
+const seenMarket = ref(SEEN_FILTER_ALL)
+/** 店铺筛选（supplyId） */
+const seenShop = ref(SEEN_FILTER_ALL)
+/** 店铺评分筛选（1-5 / unrated） */
+const seenRating = ref(SEEN_FILTER_ALL)
+/** 店铺分类筛选（分类名 / __none__） */
+const seenCategory = ref(SEEN_FILTER_ALL)
+
+/** 当前任务可选选项（由 seen 接口按全量可见商品返回） */
 const seenMarkets = ref<string[]>([])
-/** 未做市场筛选的商品总数，供「全部」选项展示 */
+const seenShops = ref<TabSeenShopOption[]>([])
+const seenCategories = ref<string[]>([])
+const seenRatings = ref<number[]>([])
+const seenHasUnrated = ref(false)
+const seenHasUncategorized = ref(false)
+/** 未做筛选的商品总数，供「全部」选项展示 */
 const seenTotalAll = ref(0)
 /** 市场下拉选项：全部（总数）+ 各市场 */
 const marketOptions = computed(() => [
-  { value: 'all', label: `全部（${seenTotalAll.value}）` },
+  { value: SEEN_FILTER_ALL, label: `全部（${seenTotalAll.value}）` },
   ...seenMarkets.value.map(m => ({ value: m, label: m })),
 ])
+/** 店铺下拉选项：只列当前任务里出现过的店铺，名称优先取店铺表 */
+const shopOptions = computed(() => [
+  {
+    value: SEEN_FILTER_ALL,
+    label: seenShops.value.length ? `全部店铺（${seenShops.value.length}）` : '全部店铺',
+  },
+  ...seenShops.value.map(shop => ({ value: shop.supplyId, label: shop.name })),
+])
+/** 评分下拉选项：只列当前任务里出现过的评分，外加未评分 */
+const ratingOptions = computed(() => [
+  { value: SEEN_FILTER_ALL, label: '全部评分' },
+  ...seenRatings.value.map(rating => ({ value: String(rating), label: `${rating} 星` })),
+  ...(seenHasUnrated.value ? [{ value: SEEN_UNRATED, label: '未评分' }] : []),
+])
+/** 分类下拉选项：只列当前任务里出现过的分类，外加未分类 */
+const categoryOptions = computed(() => [
+  { value: SEEN_FILTER_ALL, label: '全部分类' },
+  ...seenCategories.value.map(category => ({ value: category, label: category })),
+  ...(seenHasUncategorized.value ? [{ value: SEEN_UNCATEGORIZED, label: '未分类' }] : []),
+])
+
+type SeenFilterKey = 'market' | 'shop' | 'rating' | 'category'
+
+/** 已启用的筛选条件数量（筛选按钮角标） */
+const activeSeenFilterCount = computed(
+  () =>
+    [seenMarket.value, seenShop.value, seenRating.value, seenCategory.value].filter(
+      value => value !== SEEN_FILTER_ALL
+    ).length
+)
+const hasActiveSeenFilters = computed(() => activeSeenFilterCount.value > 0)
+
+/** 已选条件标签：面板收起时也能看到当前筛选，并可单个移除 */
+const activeSeenFilterChips = computed<Array<{ key: SeenFilterKey; label: string }>>(() => {
+  const chips: Array<{ key: SeenFilterKey; label: string }> = []
+  if (seenMarket.value !== SEEN_FILTER_ALL) {
+    chips.push({ key: 'market', label: `市场：${seenMarket.value}` })
+  }
+  if (seenShop.value !== SEEN_FILTER_ALL) {
+    const shop = seenShops.value.find(item => item.supplyId === seenShop.value)
+    chips.push({ key: 'shop', label: `店铺：${shop?.name || seenShop.value}` })
+  }
+  if (seenRating.value !== SEEN_FILTER_ALL) {
+    const label = seenRating.value === SEEN_UNRATED ? '未评分' : `${seenRating.value} 星`
+    chips.push({ key: 'rating', label: `评分：${label}` })
+  }
+  if (seenCategory.value !== SEEN_FILTER_ALL) {
+    const label = seenCategory.value === SEEN_UNCATEGORIZED ? '未分类' : seenCategory.value
+    chips.push({ key: 'category', label: `分类：${label}` })
+  }
+  return chips
+})
+
 const seenItems = ref<TabSeenProductItem[]>([])
 const seenHasMore = ref(false)
 const seenLoading = ref(false)
@@ -558,6 +736,31 @@ const stockMonitorProduct = ref<PriceMonitorProduct | null>(null)
 
 const SEEN_PAGE_SIZE = 50
 
+/** 当前筛选 / 排序 / 搜索条件（分页与刷新共用同一份参数） */
+const currentSeenQuery = (offset: number, limit = SEEN_PAGE_SIZE): TabSeenQueryParams => ({
+  offset,
+  limit,
+  sort: seenSort.value,
+  market: seenMarket.value,
+  keyword: seenKeyword.value,
+  shop: seenShop.value,
+  rating: seenRating.value,
+  category: seenCategory.value,
+})
+
+/** 把接口响应写回列表与筛选项 */
+const applySeenResponse = (data: TabSeenListResponse) => {
+  seenItems.value = data.items
+  seenHasMore.value = data.hasMore
+  seenMarkets.value = data.markets ?? []
+  seenShops.value = data.shops ?? []
+  seenCategories.value = data.categories ?? []
+  seenRatings.value = data.ratings ?? []
+  seenHasUnrated.value = data.hasUnrated ?? false
+  seenHasUncategorized.value = data.hasUncategorized ?? false
+  seenTotalAll.value = data.totalAll ?? data.total
+}
+
 // 打开累计商品：每次都从第一页重新拉，避免看到过期数据
 const openSeenDialog = async (task: TaskSummary) => {
   seenDialogOpen.value = true
@@ -566,22 +769,26 @@ const openSeenDialog = async (task: TaskSummary) => {
   seenHasMore.value = false
   seenLoading.value = true
   seenRefreshing.value = false
-  // 每次打开都回到全部市场、清空搜索，避免沿用上次关闭时的筛选造成困惑
-  seenMarket.value = 'all'
+  // 每次打开都回到全部筛选、清空搜索，避免沿用上次关闭时的筛选造成困惑
+  seenMarket.value = SEEN_FILTER_ALL
+  seenShop.value = SEEN_FILTER_ALL
+  seenRating.value = SEEN_FILTER_ALL
+  seenCategory.value = SEEN_FILTER_ALL
+  seenFilterPanelOpen.value = false
   seenKeyword.value = ''
   if (seenSearchTimer) clearTimeout(seenSearchTimer)
   seenMarkets.value = []
+  seenShops.value = []
+  seenCategories.value = []
+  seenRatings.value = []
+  seenHasUnrated.value = false
+  seenHasUncategorized.value = false
   seenTotalAll.value = 0
   // 重新打开弹窗从顶部开始，清掉上一次可能残留的滚动位置
   rememberedSeenScrollTop = 0
 
-  const data = await fetchSeenProducts(task.id, 0, SEEN_PAGE_SIZE, seenSort.value, seenMarket.value, seenKeyword.value)
-  if (data) {
-    seenItems.value = data.items
-    seenHasMore.value = data.hasMore
-    seenMarkets.value = data.markets ?? []
-    seenTotalAll.value = data.totalAll ?? data.total
-  }
+  const data = await fetchSeenProducts(task.id, currentSeenQuery(0))
+  if (data) applySeenResponse(data)
   seenLoading.value = false
 
   // 一页没填满容器时用户看不到滚动条，也就触发不了加载，主动补几页
@@ -589,7 +796,7 @@ const openSeenDialog = async (task: TaskSummary) => {
 }
 
 /**
- * 从第一页重新拉当前关键词/市场/排序下的商品。
+ * 从第一页重新拉当前筛选 / 排序 / 搜索下的商品。
  * 用 seenRefreshing 轻量状态而非 seenLoading：
  *   - 不把 seenItems 清空、不切到「加载中」整屏，列表和搜索框 DOM 保持稳定，
  *     输入焦点不丢（移动端键盘不会收起）、也不会整屏闪动；
@@ -600,20 +807,8 @@ const reloadSeenFromStart = async () => {
   if (!seenTaskId.value) return
   seenRefreshing.value = true
   try {
-    const data = await fetchSeenProducts(
-      seenTaskId.value,
-      0,
-      SEEN_PAGE_SIZE,
-      seenSort.value,
-      seenMarket.value,
-      seenKeyword.value
-    )
-    if (data) {
-      seenItems.value = data.items
-      seenHasMore.value = data.hasMore
-      seenMarkets.value = data.markets ?? []
-      seenTotalAll.value = data.totalAll ?? data.total
-    }
+    const data = await fetchSeenProducts(seenTaskId.value, currentSeenQuery(0))
+    if (data) applySeenResponse(data)
     // 换了结果集，滚动回到顶部（不清空列表，仅在有容器时归零）
     rememberedSeenScrollTop = 0
     if (seenListRef.value) seenListRef.value.scrollTop = 0
@@ -628,8 +823,30 @@ const changeSeenSort = async () => {
   await reloadSeenFromStart()
 }
 
-/** 切换市场：重置到第一页重新拉，筛选在服务端全局做完再分页 */
-const changeSeenMarket = async () => {
+/** 切换任一筛选条件：重置到第一页重新拉，筛选在服务端全局做完再分页 */
+const changeSeenFilter = async () => {
+  await reloadSeenFromStart()
+}
+
+/** 移除单个已选条件 */
+const removeSeenFilter = async (key: SeenFilterKey) => {
+  if (key === 'market') seenMarket.value = SEEN_FILTER_ALL
+  else if (key === 'shop') seenShop.value = SEEN_FILTER_ALL
+  else if (key === 'rating') seenRating.value = SEEN_FILTER_ALL
+  else seenCategory.value = SEEN_FILTER_ALL
+  await reloadSeenFromStart()
+}
+
+/** 清空筛选；includeKeyword=true 时连同搜索词一起清空（无结果页的「清空搜索与筛选」） */
+const resetSeenFilters = async (includeKeyword = false) => {
+  seenMarket.value = SEEN_FILTER_ALL
+  seenShop.value = SEEN_FILTER_ALL
+  seenRating.value = SEEN_FILTER_ALL
+  seenCategory.value = SEEN_FILTER_ALL
+  if (includeKeyword) {
+    seenKeyword.value = ''
+    if (seenSearchTimer) clearTimeout(seenSearchTimer)
+  }
   await reloadSeenFromStart()
 }
 
@@ -652,11 +869,7 @@ const loadMoreSeen = async () => {
   try {
     const data = await fetchSeenProducts(
       seenTaskId.value,
-      seenItems.value.length,
-      SEEN_PAGE_SIZE,
-      seenSort.value,
-      seenMarket.value,
-      seenKeyword.value
+      currentSeenQuery(seenItems.value.length)
     )
     if (data) {
       // 空页说明数据已经到底，避免滚动反复请求同一页

@@ -28,12 +28,30 @@ export interface TabSeenProductItem {
   firstSeenAt: string
 }
 
+/** 店铺筛选选项（按当前任务累计商品实际涉及的店铺生成） */
+export interface TabSeenShopOption {
+  supplyId: string
+  name: string
+  rating: number
+  category: string
+}
+
 export interface TabSeenListResponse {
   taskId: string
   tabName: string
   /** 当前任务累计商品涉及的市场（已排除黑名单、去重排序），用于筛选下拉 */
   markets: string[]
-  /** 未做市场筛选的总数 */
+  /** 当前任务累计商品涉及的店铺，用于店铺筛选 */
+  shops: TabSeenShopOption[]
+  /** 当前任务累计商品涉及的店铺分类（按枚举顺序） */
+  categories: string[]
+  /** 当前任务累计商品涉及的店铺评分（降序） */
+  ratings: number[]
+  /** 是否有未评分的商品（店铺表无记录/无评分） */
+  hasUnrated: boolean
+  /** 是否有未分类的商品（店铺表无记录/分类为空） */
+  hasUncategorized: boolean
+  /** 未做筛选的总数 */
   totalAll: number
   total: number
   offset: number
@@ -42,20 +60,39 @@ export interface TabSeenListResponse {
   items: TabSeenProductItem[]
 }
 
+export type TabSeenSort = 'recent' | 'discount' | 'priceAsc' | 'priceDesc'
+
+export interface TabSeenQueryParams {
+  offset?: number
+  limit?: number
+  sort?: TabSeenSort
+  market?: string
+  keyword?: string
+  shop?: string
+  rating?: string
+  category?: string
+}
+
 export const useTabSeen = () => {
   const toast = useToast()
 
   const fetchSeenProducts = async (
     taskId: string,
-    offset = 0,
-    limit = 50,
-    sort: 'recent' | 'discount' | 'priceAsc' | 'priceDesc' = 'recent',
-    market = 'all',
-    keyword = ''
+    params: TabSeenQueryParams = {}
   ): Promise<TabSeenListResponse | null> => {
     try {
       const response = await $fetch<ApiResponse<TabSeenListResponse>>('/api/tab-monitor/seen', {
-        query: { taskId, offset, limit, sort, market, q: keyword },
+        query: {
+          taskId,
+          offset: params.offset ?? 0,
+          limit: params.limit ?? 50,
+          sort: params.sort ?? 'recent',
+          market: params.market ?? 'all',
+          q: params.keyword ?? '',
+          shop: params.shop ?? 'all',
+          rating: params.rating ?? 'all',
+          category: params.category ?? 'all',
+        },
       })
       if (response.success && response.data) return response.data
 
