@@ -47,7 +47,7 @@ import { num, pushEvent, readSkus } from './shared'
 const KIND: TaskKind = 'stock'
 const VERSION = 2
 const LIST_EVENT_LIMIT = 5
-const DEFAULT_DURATION = 6 * 60 * 60 // 6 小时，与前端统一的时长档位默认值一致
+const DEFAULT_DURATION = 12 * 60 * 60 // 12 小时，与前端统一的时长档位默认值一致
 
 const readAutoOrder = (
   raw: any,

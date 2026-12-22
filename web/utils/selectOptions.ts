@@ -22,8 +22,8 @@ export const TASK_DURATION_OPTIONS: Array<{ value: number; label: string }> = [
 
 /** 各任务类型的默认时长（秒） */
 export const DEFAULT_DURATION_BY_KIND = {
-  /** 到货监控：6 小时 */
-  stock: 6 * 60 * 60,
+  /** 到货监控：12 小时 */
+  stock: 12 * 60 * 60,
   /** 价格监控：14 天 */
   price: 14 * 24 * 60 * 60,
   /** Tab 监控：7 天 */

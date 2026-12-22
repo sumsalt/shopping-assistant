@@ -8,7 +8,7 @@
 
 import { DEFAULT_DURATION_BY_KIND, TASK_DURATION_OPTIONS } from './selectOptions'
 
-/** 默认监控时长（秒）：6 小时，见统一的时长档位表 */
+/** 默认监控时长（秒）：12 小时，见统一的时长档位表 */
 export const DEFAULT_STOCK_MONITOR_DURATION = DEFAULT_DURATION_BY_KIND.stock
 
 /** 可选的监控时长：与其它任务共用同一份档位表 */
