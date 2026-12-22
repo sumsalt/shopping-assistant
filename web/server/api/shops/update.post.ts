@@ -29,7 +29,11 @@ export default defineApiHandler('修改店铺评分', async (event, user) => {
     return createErrorResponse('INVALID_PARAMS', parsed.error)
   }
 
-  const shop = updateShop(id, parsed.value)
+  const shop = updateShop(id, {
+    ...parsed.value,
+    // 未传分类时保留原值，兼容旧客户端
+    category: parsed.value.category ?? existing.category,
+  })
   if (!shop) {
     return createErrorResponse('UNKNOWN_ERROR', '保存失败，请稍后重试')
   }

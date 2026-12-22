@@ -58,6 +58,17 @@
         </p>
       </div>
 
+      <!-- 店铺分类：手动选择，与店铺列表编辑共用一份 -->
+      <div>
+        <label class="block text-sm font-medium text-gray-700 mb-2">店铺分类</label>
+        <UiSelect
+          v-model="categoryDraft"
+          :options="SHOP_CATEGORY_SELECT_OPTIONS"
+          placeholder="选择店铺分类（可选）"
+          aria-label="店铺分类"
+        />
+      </div>
+
       <!-- 备注：与店铺评分列表里的备注共用一份 -->
       <div>
         <label class="block text-sm font-medium text-gray-700 mb-2">备注</label>
@@ -87,6 +98,7 @@
 
 <script setup lang="ts">
 /** 店铺评分弹窗：按 supplyId upsert，评 1 星即拉黑（与商品详情页同一套口径） */
+import { SHOP_CATEGORY_SELECT_OPTIONS } from '@/utils/shopCategories'
 
 interface ShopRatingTarget {
   supplyId: string
@@ -103,19 +115,22 @@ const props = withDefaults(
     rating?: number
     /** 已保存的备注，打开时回显 */
     note?: string
+    /** 已保存的分类，打开时回显 */
+    category?: string
   }>(),
-  { shop: null, rating: 0, note: '' }
+  { shop: null, rating: 0, note: '', category: '' }
 )
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
-  /** 保存成功，带回新评分与新备注 */
-  saved: [rating: number, note: string]
+  /** 保存成功，带回新评分、新备注与新分类 */
+  saved: [rating: number, note: string, category: string]
 }>()
 
 const toast = useToast()
 const draft = ref(0)
 const noteDraft = ref('')
+const categoryDraft = ref('')
 const error = ref('')
 const saving = ref(false)
 
@@ -131,6 +146,7 @@ watch(
     if (!open) return
     draft.value = props.rating || 0
     noteDraft.value = props.note || ''
+    categoryDraft.value = props.category || ''
     error.value = ''
   }
 )
@@ -158,6 +174,7 @@ const handleSave = async () => {
           image: shop.image || '',
           rating: draft.value,
           note: noteDraft.value.trim(),
+          category: categoryDraft.value,
         },
       }
     )
@@ -166,7 +183,7 @@ const handleSave = async () => {
       return
     }
 
-    emit('saved', draft.value, noteDraft.value.trim())
+    emit('saved', draft.value, noteDraft.value.trim(), categoryDraft.value)
     emit('update:open', false)
     toast.success(draft.value === 1 ? '已标记 1 星，该店铺商品将不再抓取' : '评分已保存')
   } catch (err) {

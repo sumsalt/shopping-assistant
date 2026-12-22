@@ -421,6 +421,17 @@
           </p>
         </div>
 
+        <!-- 店铺分类：手动选择 -->
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">店铺分类</label>
+          <UiSelect
+            v-model="shopRatingCategoryDraft"
+            :options="SHOP_CATEGORY_SELECT_OPTIONS"
+            placeholder="选择店铺分类（可选）"
+            aria-label="店铺分类"
+          />
+        </div>
+
         <!-- 备注：与店铺评分列表里的备注共用一份 -->
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1.5">备注</label>
@@ -453,6 +464,7 @@
 import type { AutoOrderResult } from '@core'
 import type { ApiResponse } from '@core/contract'
 import { formatDiscount } from '@/utils/discount'
+import { SHOP_CATEGORY_SELECT_OPTIONS } from '@/utils/shopCategories'
 // stock/ 下的组件会自动加目录前缀（StockTimedOrderDialog），这里显式引入避免歧义
 import TimedOrderDialog from '@/components/stock/TimedOrderDialog.vue'
 
@@ -570,6 +582,8 @@ const shopRating = ref(0)          // 已保存的评分，0 = 未评分
 const shopRatingDraft = ref(0)     // 弹窗里的临时选择，0 = 尚未选星（必须明确选一颗才能保存）
 const shopRatingNote = ref('')     // 已保存的备注
 const shopRatingNoteDraft = ref('') // 弹窗里的备注草稿
+const shopRatingCategory = ref('') // 已保存的分类
+const shopRatingCategoryDraft = ref('') // 弹窗里的分类草稿
 const shopRatingError = ref('')
 const savingShopRating = ref(false)
 
@@ -582,18 +596,21 @@ const loadShopRating = async () => {
   if (!supplyId) {
     shopRating.value = 0
     shopRatingNote.value = ''
+    shopRatingCategory.value = ''
     return
   }
   try {
     const response = await $fetch<{
       success: boolean
-      data?: { rating: number; shop?: { note?: string } | null }
+      data?: { rating: number; shop?: { note?: string; category?: string } | null }
     }>('/api/shops/rating', { query: { supplyId } })
     shopRating.value = response.success && response.data ? response.data.rating : 0
     shopRatingNote.value = response.success ? response.data?.shop?.note ?? '' : ''
+    shopRatingCategory.value = response.success ? response.data?.shop?.category ?? '' : ''
   } catch {
     shopRating.value = 0
     shopRatingNote.value = ''
+    shopRatingCategory.value = ''
   }
 }
 
@@ -607,6 +624,7 @@ const openShopRating = () => {
   // 回显已保存评分；没评过分则保持未选（0），避免默认 5 星被误存
   shopRatingDraft.value = shopRating.value
   shopRatingNoteDraft.value = shopRatingNote.value
+  shopRatingCategoryDraft.value = shopRatingCategory.value
   showShopRatingDialog.value = true
 }
 
@@ -634,6 +652,7 @@ const saveShopRating = async () => {
           image: provider.image || '',
           rating: shopRatingDraft.value,
           note: shopRatingNoteDraft.value.trim(),
+          category: shopRatingCategoryDraft.value,
         },
       }
     )
@@ -644,6 +663,7 @@ const saveShopRating = async () => {
 
     shopRating.value = shopRatingDraft.value
     shopRatingNote.value = shopRatingNoteDraft.value.trim()
+    shopRatingCategory.value = shopRatingCategoryDraft.value
     showShopRatingDialog.value = false
     toast.success(
       shopRating.value === 1

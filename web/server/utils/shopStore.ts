@@ -24,6 +24,8 @@ export interface ShopRecord {
   supplyId: string
   /** 市场名称（辅助识别） */
   marketName: string
+  /** 店铺分类（服装一级品类，手动选择，可为空） */
+  category: string
   /** 店铺图标 URL（详情页评分时自动保存） */
   image: string
   createdAt: Date
@@ -38,6 +40,7 @@ export interface ShopInput {
   url?: string
   supplyId?: string
   marketName?: string
+  category?: string
   image?: string
 }
 
@@ -49,6 +52,7 @@ export interface ShopRatingInput {
   image: string
   rating: number
   note?: string
+  category?: string
 }
 
 /** 数据库行 */
@@ -62,6 +66,7 @@ interface ShopRow {
   supply_id?: string
   market_name?: string
   image?: string
+  category?: string
   created_at: number
   updated_at: number
 }
@@ -76,6 +81,7 @@ const toRecord = (row: ShopRow): ShopRecord => ({
   url: row.url ?? '',
   supplyId: row.supply_id ?? '',
   marketName: row.market_name ?? '',
+  category: row.category ?? '',
   image: row.image ?? '',
   createdAt: new Date(row.created_at),
   updatedAt: new Date(row.updated_at),
@@ -137,8 +143,8 @@ export const createShop = (userId: string, input: ShopInput): ShopRecord | null 
 
   try {
     db.prepare(`
-      INSERT INTO shops (id, user_id, name, rating, note, url, supply_id, market_name, image, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO shops (id, user_id, name, rating, note, url, supply_id, market_name, image, category, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       userId,
@@ -149,6 +155,7 @@ export const createShop = (userId: string, input: ShopInput): ShopRecord | null 
       input.supplyId ?? '',
       input.marketName ?? '',
       input.image ?? '',
+      input.category ?? '',
       now,
       now
     )
@@ -162,6 +169,7 @@ export const createShop = (userId: string, input: ShopInput): ShopRecord | null 
       url: input.url ?? '',
       supplyId: input.supplyId ?? '',
       marketName: input.marketName ?? '',
+      category: input.category ?? '',
       image: input.image ?? '',
       createdAt: new Date(now),
       updatedAt: new Date(now),
@@ -185,7 +193,7 @@ export const updateShop = (id: string, input: ShopInput): ShopRecord | null => {
     const result = db
       .prepare(`
         UPDATE shops
-        SET name = ?, rating = ?, note = ?, url = ?, supply_id = ?, market_name = ?, image = ?, updated_at = ?
+        SET name = ?, rating = ?, note = ?, url = ?, supply_id = ?, market_name = ?, image = ?, category = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
@@ -196,6 +204,7 @@ export const updateShop = (id: string, input: ShopInput): ShopRecord | null => {
         input.supplyId ?? '',
         input.marketName ?? '',
         input.image ?? '',
+        input.category ?? '',
         Date.now(),
         id
       ) as { changes?: number }
@@ -292,7 +301,7 @@ export const upsertShopRating = (
     if (existing) {
       db.prepare(`
         UPDATE shops
-        SET name = ?, market_name = ?, image = ?, rating = ?, note = ?, updated_at = ?
+        SET name = ?, market_name = ?, image = ?, rating = ?, note = ?, category = ?, updated_at = ?
         WHERE id = ?
       `).run(
         input.name || existing.name,
@@ -300,6 +309,7 @@ export const upsertShopRating = (
         input.image || existing.image,
         input.rating,
         input.note ?? existing.note,
+        input.category ?? existing.category,
         now,
         existing.id
       )
@@ -308,8 +318,8 @@ export const upsertShopRating = (
 
     const id = generateId()
     db.prepare(`
-      INSERT INTO shops (id, user_id, name, rating, note, url, supply_id, market_name, image, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?)
+      INSERT INTO shops (id, user_id, name, rating, note, url, supply_id, market_name, image, category, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?)
     `).run(
       id,
       userId,
@@ -319,6 +329,7 @@ export const upsertShopRating = (
       input.supplyId,
       input.marketName,
       input.image,
+      input.category ?? '',
       now,
       now
     )

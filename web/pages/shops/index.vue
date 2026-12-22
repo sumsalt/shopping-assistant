@@ -80,16 +80,29 @@
             </template>
           </UiInput>
         </div>
-        <div class="flex items-center gap-2 flex-shrink-0">
-          <label class="text-xs text-gray-500 whitespace-nowrap" for="shop-sort">排序</label>
-          <UiSelect
-            id="shop-sort"
-            v-model="sortBy"
-            :options="SORT_OPTIONS"
-            size="sm"
-            :block="false"
-            aria-label="排序方式"
-          />
+        <div class="flex items-center gap-3 flex-shrink-0">
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-gray-500 whitespace-nowrap" for="shop-category-filter">分类</label>
+            <UiSelect
+              id="shop-category-filter"
+              v-model="categoryFilter"
+              :options="categoryFilterOptions"
+              size="sm"
+              :block="false"
+              aria-label="按分类筛选"
+            />
+          </div>
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-gray-500 whitespace-nowrap" for="shop-sort">排序</label>
+            <UiSelect
+              id="shop-sort"
+              v-model="sortBy"
+              :options="SORT_OPTIONS"
+              size="sm"
+              :block="false"
+              aria-label="排序方式"
+            />
+          </div>
         </div>
       </div>
 
@@ -193,6 +206,10 @@
               <p v-if="shop.marketName || shop.supplyId" class="mt-0.5 text-xs text-gray-400 truncate">
                 {{ [shop.marketName, shop.supplyId ? `ID ${shop.supplyId}` : ''].filter(Boolean).join(' · ') }}
               </p>
+              <span
+                v-if="shop.category"
+                class="mt-1 inline-flex items-center rounded-full border border-blue-100 bg-blue-50 px-2 py-0.5 text-xs text-blue-700"
+              >{{ shop.category }}</span>
             </div>
             <span
               class="flex-shrink-0 text-xs px-2 py-0.5 rounded-full border"
@@ -297,6 +314,18 @@
           placeholder="如：十三行、沙河"
         />
 
+        <div>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5" for="shop-category">
+            店铺分类（可选）
+          </label>
+          <UiSelect
+            id="shop-category"
+            v-model="form.category"
+            :options="SHOP_CATEGORY_SELECT_OPTIONS"
+            aria-label="店铺分类"
+          />
+        </div>
+
         <UiInput
           v-model="form.image"
           label="店铺图标 URL（可选）"
@@ -368,6 +397,7 @@
 
 <script setup lang="ts">
 import type { ShopItem } from '~/composables/useShops'
+import { SHOP_CATEGORIES, SHOP_CATEGORY_SELECT_OPTIONS } from '@/utils/shopCategories'
 
 // 页面元信息
 definePageMeta({
@@ -395,6 +425,8 @@ const route = useRoute()
 const searchKeyword = ref(typeof route.query.keyword === 'string' ? route.query.keyword : '')
 /** 星级筛选：0 表示全部 */
 const ratingFilter = ref(0)
+/** 分类筛选：'' 全部，'__none__' 未分类 */
+const categoryFilter = ref('')
 /** 排序方式 */
 const sortBy = ref<'updated' | 'rating-desc' | 'rating-asc' | 'name'>('updated')
 
@@ -408,6 +440,23 @@ const SORT_OPTIONS: Array<{
   { value: 'rating-asc', label: '星级从低到高' },
   { value: 'name', label: '店铺名称' },
 ]
+
+/** 分类筛选选项：只列出当前数据里出现过的分类 */
+const categoryFilterOptions = computed(() => {
+  const counts = new Map<string, number>()
+  for (const shop of shops.value) {
+    const key = shop.category || ''
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const options: Array<{ value: string; label: string }> = [{ value: '', label: '全部分类' }]
+  for (const category of SHOP_CATEGORIES) {
+    const count = counts.get(category) ?? 0
+    if (count > 0) options.push({ value: category, label: `${category}（${count}）` })
+  }
+  const uncategorized = counts.get('') ?? 0
+  if (uncategorized > 0) options.push({ value: '__none__', label: `未分类（${uncategorized}）` })
+  return options
+})
 
 /** 筛选条选项 */
 const ratingOptions = computed(() => [
@@ -446,10 +495,15 @@ const filteredShops = computed(() => {
     if (ratingFilter.value && shop.rating !== ratingFilter.value) {
       return false
     }
+    if (categoryFilter.value === '__none__') {
+      if (shop.category) return false
+    } else if (categoryFilter.value && shop.category !== categoryFilter.value) {
+      return false
+    }
     if (!keyword) {
       return true
     }
-    return [shop.name, shop.note, shop.url, shop.supplyId, shop.marketName].some(field =>
+    return [shop.name, shop.note, shop.url, shop.supplyId, shop.marketName, shop.category].some(field =>
       (field || '').toLowerCase().includes(keyword)
     )
   })
@@ -484,6 +538,7 @@ const handleRefresh = () => {
 const clearFilters = () => {
   searchKeyword.value = ''
   ratingFilter.value = 0
+  categoryFilter.value = ''
   onlyBlocked.value = false
 }
 
@@ -499,6 +554,7 @@ const form = ref({
   url: '',
   supplyId: '',
   marketName: '',
+  category: '',
   image: '',
 })
 
@@ -507,7 +563,16 @@ const openCreate = () => {
   editingId.value = null
   formError.value = ''
   hoverRating.value = 0
-  form.value = { name: '', rating: 5, note: '', url: '', supplyId: '', marketName: '', image: '' }
+  form.value = {
+    name: '',
+    rating: 5,
+    note: '',
+    url: '',
+    supplyId: '',
+    marketName: '',
+    category: '',
+    image: '',
+  }
   showDialog.value = true
 }
 
@@ -523,6 +588,7 @@ const openEdit = (shop: ShopItem) => {
     url: shop.url,
     supplyId: shop.supplyId || '',
     marketName: shop.marketName || '',
+    category: shop.category || '',
     image: shop.image || '',
   }
   showDialog.value = true
@@ -545,6 +611,7 @@ const handleSubmit = async () => {
     url: form.value.url.trim(),
     supplyId,
     marketName: form.value.marketName.trim(),
+    category: form.value.category,
     image: form.value.image.trim(),
   }
 

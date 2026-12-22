@@ -3,6 +3,7 @@
  */
 
 import type { ShopInput } from './shopStore'
+import { isShopCategory } from '../../utils/shopCategories'
 
 /** 校验结果 */
 export type ParseShopResult =
@@ -31,6 +32,31 @@ const normalizeUrl = (raw: string): string => {
     return value
   }
   return `https://${value}`
+}
+
+/** 分类解析结果：undefined 表示请求未携带该字段（更新时可保留原值） */
+export type ParseShopCategoryResult =
+  | { ok: true; value: string | undefined }
+  | { ok: false; error: string }
+
+/**
+ * 校验店铺分类：空串表示清空为未分类；undefined 表示未传；其余必须在枚举内
+ */
+export const parseShopCategory = (raw: unknown): ParseShopCategoryResult => {
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: undefined }
+  }
+  if (typeof raw !== 'string') {
+    return { ok: false, error: '店铺分类格式不正确' }
+  }
+  const value = raw.trim()
+  if (!value) {
+    return { ok: true, value: '' }
+  }
+  if (!isShopCategory(value)) {
+    return { ok: false, error: '店铺分类不在可选范围内' }
+  }
+  return { ok: true, value }
 }
 
 /**
@@ -76,6 +102,12 @@ export const parseShopInput = (body: unknown): ParseShopResult => {
     return { ok: false, error: '星级需在 1-5 之间' }
   }
 
+  const categoryResult = parseShopCategory(raw.category)
+  if (!categoryResult.ok) {
+    return categoryResult
+  }
+  const category = categoryResult.value
+
   const note = typeof raw.note === 'string' ? raw.note.trim() : ''
   if (note.length > NOTE_MAX) {
     return { ok: false, error: `备注不能超过 ${NOTE_MAX} 个字符` }
@@ -96,5 +128,5 @@ export const parseShopInput = (body: unknown): ParseShopResult => {
     }
   }
 
-  return { ok: true, value: { name, rating, note, url, supplyId, marketName, image } }
+  return { ok: true, value: { name, rating, note, url, supplyId, marketName, category, image } }
 }

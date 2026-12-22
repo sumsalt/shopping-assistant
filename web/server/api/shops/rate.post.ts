@@ -9,6 +9,7 @@
 import { readBody } from 'h3'
 import { createSuccessResponse, createErrorResponse } from '../../utils/response'
 import { upsertShopRating } from '../../utils/shopStore'
+import { parseShopCategory } from '../../utils/shopValidate'
 import { defineApiHandler } from '../../utils/apiHandler'
 
 export default defineApiHandler('更新店铺评分', async (event, user) => {
@@ -31,6 +32,11 @@ export default defineApiHandler('更新店铺评分', async (event, user) => {
   const str = (key: string, max: number): string =>
     body && typeof body[key] === 'string' ? body[key].trim().slice(0, max) : ''
 
+  const categoryResult = parseShopCategory(body?.category)
+  if (!categoryResult.ok) {
+    return createErrorResponse('INVALID_PARAMS', categoryResult.error)
+  }
+
   const shop = upsertShopRating(user.username, {
     supplyId,
     name: str('name', 40),
@@ -38,6 +44,7 @@ export default defineApiHandler('更新店铺评分', async (event, user) => {
     image: str('image', 2000),
     rating,
     note: str('note', 2000),
+    category: categoryResult.value,
   })
   if (!shop) {
     return createErrorResponse('UNKNOWN_ERROR', '保存失败，请稍后重试')

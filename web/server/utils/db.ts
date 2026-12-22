@@ -104,10 +104,16 @@ const createTables = (instance: SqliteDatabase): void => {
       supply_id TEXT NOT NULL DEFAULT '',
       market_name TEXT NOT NULL DEFAULT '',
       image TEXT NOT NULL DEFAULT '',
+      category TEXT NOT NULL DEFAULT '',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     )
   `)
+  // 老库兼容：店铺分类是后加的列（幂等补列）
+  const latestShopColumns = instance.prepare('PRAGMA table_info(shops)').all() as { name: string }[]
+  if (!latestShopColumns.some(column => column.name === 'category')) {
+    instance.exec("ALTER TABLE shops ADD COLUMN category TEXT NOT NULL DEFAULT ''")
+  }
   instance.exec('CREATE INDEX IF NOT EXISTS idx_shops_user ON shops (user_id, updated_at DESC)')
   // 有 supply_id 的评分记录（来自详情页/拉黑）一个用户一家店只保留一条
   instance.exec(

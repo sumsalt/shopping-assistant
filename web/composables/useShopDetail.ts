@@ -16,6 +16,7 @@ export interface ShopDetailPayload {
     url: string
     supplyId: string
     marketName: string
+    category: string
     image: string
     updatedAt: string
   } | null
@@ -34,6 +35,8 @@ export const useShopDetail = (supplyId: Ref<string>) => {
   const rating = ref(0)
   /** 已保存的店铺备注（评分弹窗回显用） */
   const note = ref('')
+  /** 已保存的店铺分类（评分弹窗回显用） */
+  const category = ref('')
   const isLoading = ref(false)
   const isLoadingMore = ref(false)
   const error = ref<string | null>(null)
@@ -70,6 +73,7 @@ export const useShopDetail = (supplyId: Ref<string>) => {
         detail.value = response.data.detail
         rating.value = response.data.rating
         note.value = response.data.shop?.note ?? ''
+        category.value = response.data.shop?.category ?? ''
       } else {
         const errorMsg = response.error?.message || '店铺详情加载失败'
         error.value = errorMsg
@@ -122,6 +126,7 @@ export const useShopDetail = (supplyId: Ref<string>) => {
     detail,
     rating,
     note,
+    category,
     isLoading,
     isLoadingMore,
     error,

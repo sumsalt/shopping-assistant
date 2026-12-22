@@ -17,6 +17,8 @@ export interface ShopItem {
   /** 供应商标识，为空表示手填店铺 */
   supplyId: string
   marketName: string
+  /** 店铺分类（服装品类，手动选择，可为空） */
+  category: string
   /** 店铺图标 URL */
   image: string
   createdAt: string
@@ -31,6 +33,7 @@ export interface ShopPayload {
   url?: string
   supplyId?: string
   marketName?: string
+  category?: string
   image?: string
 }
 
@@ -42,6 +45,7 @@ export interface ShopRatePayload {
   image: string
   rating: number
   note?: string
+  category?: string
 }
 
 /** 星级分布 */

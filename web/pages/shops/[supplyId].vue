@@ -76,9 +76,15 @@
           <div class="min-w-0 flex-1">
             <div class="flex flex-wrap items-start justify-between gap-2">
               <div class="min-w-0">
-                <h1 class="text-lg font-bold text-gray-900 break-words">
-                  {{ detail.name || `供应商 ${supplyId}` }}
-                </h1>
+                <div class="flex flex-wrap items-center gap-2">
+                  <h1 class="text-lg font-bold text-gray-900 break-words">
+                    {{ detail.name || `供应商 ${supplyId}` }}
+                  </h1>
+                  <span
+                    v-if="category"
+                    class="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700"
+                  >{{ category }}</span>
+                </div>
                 <p class="mt-1 text-xs text-gray-500">
                   {{ [detail.market, detail.address].filter(Boolean).join(' · ') || '市场信息暂无' }}
                 </p>
@@ -206,6 +212,7 @@
       :shop="ratingTarget"
       :rating="rating"
       :note="note"
+      :category="category"
       @saved="onRatingSaved"
     />
   </div>
@@ -222,8 +229,19 @@ const route = useRoute()
 const router = useRouter()
 
 const supplyId = computed(() => String(route.params.supplyId ?? '').trim())
-const { detail, rating, note, isLoading, isLoadingMore, error, hasMore, page, refresh, loadMore } =
-  useShopDetail(supplyId)
+const {
+  detail,
+  rating,
+  note,
+  category,
+  isLoading,
+  isLoadingMore,
+  error,
+  hasMore,
+  page,
+  refresh,
+  loadMore,
+} = useShopDetail(supplyId)
 
 const showRating = ref(false)
 
@@ -247,9 +265,10 @@ const formatCount = (value: number): string => {
   return String(value)
 }
 
-const onRatingSaved = (value: number, nextNote: string) => {
+const onRatingSaved = (value: number, nextNote: string, nextCategory: string) => {
   rating.value = value
   note.value = nextNote
+  category.value = nextCategory
 }
 
 const openProduct = (productId: string) => {
