@@ -144,18 +144,21 @@ describe('buildTabSeenPage', () => {
       item({ productId: 'p6', shopName: '无供应商', marketName: '女装' }),
     ]
 
-    it('返回店铺选项：优先用店铺表名称，表外店铺与无供应商也能兜底', () => {
+    it('店铺选项只取店铺表与任务商品列表的交集，名称用店铺表', () => {
       const page = buildTabSeenPage({ seenProducts: baseProducts }, createdAt, [], {}, shops)
       expect(page.shops.map(s => s.name)).toEqual(
-        expect.arrayContaining(['羽绒工厂', '牛仔铺', '未分类店', '表外店铺'])
+        expect.arrayContaining(['羽绒工厂', '牛仔铺', '未分类店'])
       )
       expect(page.shops.find(s => s.supplyId === 's1')).toMatchObject({
         name: '羽绒工厂',
         rating: 5,
         category: '羽绒服',
       })
+      // 店铺表里没有的 supplyId、无 supplyId 的商品都不进店铺下拉
+      expect(page.shops.some(s => s.supplyId === 's9')).toBe(false)
+      expect(page.shops.some(s => s.name === '表外店铺')).toBe(false)
       expect(page.shops.some(s => s.name === '无供应商')).toBe(false)
-      expect(page.shops).toHaveLength(4)
+      expect(page.shops).toHaveLength(3)
     })
 
     it('按店铺 supplyId 筛选', () => {

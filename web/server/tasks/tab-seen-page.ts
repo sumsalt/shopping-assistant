@@ -135,15 +135,16 @@ export const buildTabSeenPage = (
     )
   ).sort((a, b) => a.localeCompare(b, 'zh-CN'))
 
-  // 店铺筛选选项：当前任务里出现过的店铺，名称优先用店铺表，其次抓取值
+  // 店铺筛选选项：只列店铺表与当前任务商品列表的交集店铺（店铺表里没有记录的不进选项）
   const shopOptionsMap = new Map<string, TabSeenShopOption>()
   for (const item of visibleProducts) {
     const supplyId = (item.supplyId || '').trim()
     if (!supplyId || shopOptionsMap.has(supplyId)) continue
     const shop = shopBySupplyId.get(supplyId)
+    if (!shop) continue
     shopOptionsMap.set(supplyId, {
       supplyId,
-      name: (shop?.name || '').trim() || (item.shopName || '').trim() || `店铺 ${supplyId}`,
+      name: (shop.name || '').trim() || (item.shopName || '').trim() || `店铺 ${supplyId}`,
       rating: ratingFor(item) ?? 0,
       category: categoryFor(item),
     })
