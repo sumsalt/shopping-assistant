@@ -129,6 +129,14 @@ export interface TabMonitorConfig {
    * 任务停止时也可以留着请求，下次续跑的第一轮会先执行它。
    */
   consumeFullScanRequest?: () => boolean | Promise<boolean>;
+  /**
+   * 每翻完一页的回调（仅常规监控轮次触发，可选）
+   *
+   * 初始化基线、每日重建、手动全量抓取不触发，只在这几类之外的主循环
+   * （含因新商品触发的补抓页）逐页调用；回调按页顺序串行 await，
+   * 传入已去重、已过滤黑名单店铺的本页商品，用于按页筛选并自动下单。
+   */
+  onPageScanned?: (items: CollectionStockResult[]) => void | Promise<void>;
 }
 
 /**
@@ -816,7 +824,8 @@ export const createCancellableTabMonitor = (
      */
     const fetchPages = async (
       pages: number,
-      startPage: number = page
+      startPage: number = page,
+      onPage?: (items: CollectionStockResult[]) => void | Promise<void>
     ): Promise<{
       list: CollectionStockResult[];
       pagesFetched: number;
@@ -827,6 +836,14 @@ export const createCancellableTabMonitor = (
       const seenPageKeys = new Set<string>();
       let pagesFetched = 0;
       let exhausted = false;
+      // 黑名单每次 fetchPages 只读取一次（按页回调过滤与末尾整体过滤共用）
+      let blacklistedCache: Set<string> | null = null;
+      const readBlacklist = async (): Promise<Set<string>> => {
+        if (!blacklistedCache) {
+          blacklistedCache = await resolveBlacklistedSuppliers();
+        }
+        return blacklistedCache;
+      };
 
       for (let offset = 0; offset < pages; offset++) {
         const currentPage = startPage + offset;
@@ -847,6 +864,7 @@ export const createCancellableTabMonitor = (
           exhausted = true;
         }
 
+        const pageItems: CollectionStockResult[] = [];
         for (const item of items) {
           const key = dedupeKey(item);
           if (seenPageKeys.has(key)) {
@@ -854,6 +872,19 @@ export const createCancellableTabMonitor = (
           }
           seenPageKeys.add(key);
           merged.push(item);
+          pageItems.push(item);
+        }
+
+        // 按页回调（自动下单等）：传本页去重后且过滤黑名单店铺的商品，按页顺序串行执行
+        if (onPage && pageItems.length > 0) {
+          const blacklistedForPage = await readBlacklist();
+          const visiblePageItems =
+            blacklistedForPage.size > 0
+              ? pageItems.filter(item => !item.supplyId || !blacklistedForPage.has(item.supplyId))
+              : pageItems;
+          if (visiblePageItems.length > 0) {
+            await onPage(visiblePageItems);
+          }
         }
 
         // 全量抓取页数多，每 10 页打一条进度，避免日志刷屏
@@ -867,7 +898,7 @@ export const createCancellableTabMonitor = (
       }
 
       // 店铺黑名单：直接丢掉整条商品，既不参与比对也不进入累计记录
-      const blacklisted = await resolveBlacklistedSuppliers();
+      const blacklisted = await readBlacklist();
       const list =
         blacklisted.size > 0
           ? merged.filter(item => !item.supplyId || !blacklisted.has(item.supplyId))
@@ -1229,7 +1260,8 @@ export const createCancellableTabMonitor = (
         // 每轮先抓前 scanPages 页（默认 5 页）：
         // - 这几页里没有新商品 → 本轮结束，不继续翻页
         // - 这几页里出现新商品 → 继续翻页抓取剩余商品，避免漏掉排在后面的新商品
-        const scanned = await fetchPages(scanPages);
+        // 常规轮次逐页回调（自动下单等），初始化和手动全量不会走到这里
+        const scanned = await fetchPages(scanPages, page, config.onPageScanned);
         let pagesFetched = scanned.pagesFetched;
         currentList = scanned.list;
         // 是否已确认抓到列表末尾：决定本轮能否把「未出现的已见商品」判为无货
@@ -1252,7 +1284,8 @@ export const createCancellableTabMonitor = (
           ) {
             const rest = await fetchPages(
               MAX_TAB_FULL_SCAN_PAGE_COUNT - scanPages,
-              page + scanPages
+              page + scanPages,
+              config.onPageScanned
             );
             pagesFetched += rest.pagesFetched;
             currentList = mergeProducts(scanned.list, rest.list);

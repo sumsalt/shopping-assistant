@@ -418,6 +418,14 @@ export class YishouAdapter extends BaseAdapter {
     return this.order.prepareCheckout(input);
   }
 
+  /** 批量准备结算：多个商品分别加购后一次结算确认，合成一笔订单 */
+  prepareBatchCheckout(
+    entries: Parameters<YishouOrderApi['prepareBatchCheckout']>[0],
+    address: Parameters<YishouOrderApi['prepareBatchCheckout']>[1]
+  ) {
+    return this.order.prepareBatchCheckout(entries, address);
+  }
+
   /** 用 prepareCheckout 的上下文建单 */
   createOrder(protocol: unknown, payTool: string) {
     return this.order.createOrder(protocol, payTool);

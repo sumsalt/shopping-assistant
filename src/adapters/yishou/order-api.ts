@@ -17,6 +17,7 @@
  */
 
 import type {
+  BatchCheckoutEntry,
   CheckoutLine,
   CheckoutReady,
   CheckoutSettledItem,
@@ -284,6 +285,143 @@ export class YishouOrderApi {
     }
   }
 
+  /**
+   * 批量准备结算：多个商品分别加购 → 一次购物车明细 → 一次结算确认
+   *
+   * 与 prepareCheckout 的差异：多个商品各自 `add_goods_to_cart` 后按 rec_ids
+   * 逗号拼接统一做一次 confirm_order_v4，最终合成一笔订单。
+   * 单个商品规格失效 / 加购失败会跳过它，不阻断整批；全部失败才抛错。
+   * 任一步失败都会清掉本批已加入购物车的条目。
+   */
+  async prepareBatchCheckout(
+    entries: BatchCheckoutEntry[],
+    address: YishouAddress
+  ): Promise<CheckoutReady> {
+    this.client.requireAuth(AUTH_MESSAGE);
+
+    const uid = this.client.uid;
+    const seconds = Math.floor(Date.now() / 1000);
+    const addCartId = buildTrackingId(uid, seconds);
+    const payId = buildTrackingId(uid, seconds);
+
+    const added: Array<{ goodsId: string; goodsNo: string; recId: string; lines: CheckoutLine[] }> = [];
+
+    try {
+      // ① 逐个商品加购：单个商品失败跳过，继续处理其余商品
+      for (const entry of entries) {
+        const goodsId = String(entry.goodsId ?? '').trim();
+        const goodsNo = String(entry.goodsNo ?? '').trim();
+        const lines = (entry.lines || []).filter(line => line && line.sku && line.num > 0);
+        if (!goodsId || lines.length === 0) continue;
+
+        let recId = '';
+        try {
+          const goods = await this.client.post<YishouCartGoodsInfoRaw>(EP.CART_GOODS_INFO, {
+            goods_id: goodsId,
+            goods_no: goodsNo,
+            from_page: '1',
+          });
+          const addSelected = buildAddCartSelected(goods?.attribute || [], lines);
+          if (addSelected === '[]') continue;
+
+          const eventId = buildEventId(uid, Date.now());
+          const cart = await this.client.post<{ rec_id?: string | number }>(EP.CART_ADD, {
+            goods_id: goodsId,
+            selected: addSelected,
+            ...CART_ADD_SOURCE,
+            add_cart_id: addCartId,
+            event_id: eventId,
+            landing_event_id: eventId,
+          });
+          recId = String(cart?.rec_id ?? '');
+          if (!recId) continue;
+          added.push({ goodsId, goodsNo, recId, lines });
+        } catch {
+          // 当前商品加购失败（可能刚售罄）：清掉可能残留的 rec_id 后跳过
+          if (recId) await this.deleteCart(recId).catch(() => undefined);
+        }
+      }
+
+      if (added.length === 0) {
+        throw new StockCheckError(
+          StockCheckErrorType.API_ERROR,
+          '本批商品均无法加入购物车（可能已售罄或规格失效）'
+        );
+      }
+
+      // ② 购物车明细：按 rec_id + 商品定位每个商品选中的规格行
+      const carts = await this.client.post<YishouCartsBySupplyRaw>(EP.CARTS_BY_SUPPLY);
+      const active: typeof added = [];
+      const cartLines: YishouCartLineRaw[] = [];
+      for (const item of added) {
+        const group = pickCartGroup(carts, {
+          recId: item.recId,
+          goodsId: item.goodsId,
+          goodsNo: item.goodsNo,
+        });
+        const lines = group ? pickCartLines(group, item.lines) : [];
+        if (lines.length === 0) continue;
+        active.push(item);
+        cartLines.push(...lines);
+      }
+      if (cartLines.length === 0) {
+        throw new StockCheckError(
+          StockCheckErrorType.API_ERROR,
+          '购物车里找不到本次加购的规格（可能已被抢完）'
+        );
+      }
+
+      // ③ 结算确认：rec_ids 逗号拼接，selected 汇总本批所有商品规格
+      const recIds = active.map(item => item.recId).join(',');
+      const confirm = await this.client.post<YishouConfirmRaw>(EP.ORDER_CONFIRM, {
+        rec_ids: recIds,
+        selected: buildConfirmSelected(cartLines),
+        address_id: address.addressId,
+      });
+
+      const stock: YishouConfirmStockRaw[] = Array.isArray(confirm?.stock) ? confirm.stock : [];
+      const items: CheckoutSettledItem[] = toSettledItems(stock);
+      const num = resolveSettledNum(confirm, stock);
+      const payTools = (confirm?.pay_tool || []).map(item => String(item.pay_tool ?? ''));
+      const selectedExpress = resolveSelectedExpress(confirm?.express_options_v2);
+      const stockWarningMethods = resolveStockWarningMethods(confirm?.stock_warning_options);
+      const settledGoods = Array.from(
+        new Set(stock.map(item => String(item.goods_id ?? '').trim()).filter(Boolean))
+      );
+
+      const protocol: YishouCheckoutProtocol = {
+        recIds,
+        goodsId: '',
+        goodsNo: '',
+        stock,
+        selectedExpress,
+        address,
+        payId,
+        uid,
+        ...(stockWarningMethods ? { stockWarningMethods } : {}),
+      };
+
+      return {
+        items,
+        num,
+        goodsAmount: toOptionalNumber(confirm?.price_tolal ?? confirm?.goods_amount_total),
+        shippingFee: toOptionalNumber(confirm?.shipping_fee ?? confirm?.shipping_fee_total),
+        payTools,
+        address: confirm?.default_address
+          ? mapYishouAddress(confirm.default_address as YishouAddressRaw)
+          : address,
+        protocol,
+        settledGoods,
+      };
+    } catch (error) {
+      // 批量链路失败：逐个清理本批已加入购物车的商品，避免残留污染后续下单
+      for (const item of added) {
+        await this.deleteCart(item.recId).catch(() => undefined);
+      }
+      throw error;
+    }
+  }
+
   /** 从协议句柄里安全地取出下单上下文 */
   private readProtocol(protocol: unknown): YishouCheckoutProtocol {
     const value = protocol as YishouCheckoutProtocol | null;
@@ -485,10 +623,17 @@ export class YishouOrderApi {
     return this.createOrder(protocol, payTool);
   }
 
-  /** 放弃结算：清掉 prepareCheckout 加购的商品 */
+  /** 放弃结算：清掉 prepareCheckout / prepareBatchCheckout 加购的商品 */
   async discardCheckout(protocol: unknown): Promise<void> {
     const ctx = this.readProtocol(protocol);
-    await this.deleteCart(ctx.recIds);
+    // 批量结算的 recIds 是逗号拼接；逐个删除比传逗号列表更稳
+    const ids = String(ctx.recIds || '')
+      .split(',')
+      .map(id => id.trim())
+      .filter(Boolean);
+    for (const id of ids) {
+      await this.deleteCart(id);
+    }
   }
 
   /** 删除购物车商品（内部清理用，也供适配器委托） */

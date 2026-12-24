@@ -8,8 +8,17 @@ import type { TabTaskState } from './state'
 
 const user = { username: 'u1', email: 'a@b.c' } as const
 
-const create = (body: Record<string, unknown>) =>
-  tabDefinition.create({ body, user, accountId: '' })
+/** 默认带登录态（折扣自动下单默认开启需要凭证）；传 null 模拟匿名 */
+const create = (
+  body: Record<string, unknown>,
+  secret: Record<string, unknown> | null = { uid: 'u1', token: 't1' }
+) =>
+  tabDefinition.create({
+    body,
+    user,
+    accountId: '',
+    ...(secret ? { secret: secret as never } : {}),
+  })
 
 /** create 返回可能是 Promise，测试里统一 await 并取 state */
 const createdState = async (body: Record<string, unknown>): Promise<TabTaskState> => {
@@ -128,5 +137,55 @@ describe('检测间隔归一', () => {
       config: { mode: 'accumulate', interval: 1 },
     })
     expect(state.config.interval).toBe(1)
+  })
+})
+
+describe('折扣自动下单配置', () => {
+  it('未传配置时默认开启、默认 1.1 折', async () => {
+    const state = await createdState({ tabId: '146453', tabName: '女装', config: {} })
+    expect(state.config.autoOrder).toEqual({ enabled: true, maxDiscount: 1.1 })
+    expect(state.orderedProductKeys).toEqual([])
+  })
+
+  it('支持自定义折扣阈值', async () => {
+    const state = await createdState({
+      tabId: '146453',
+      tabName: '女装',
+      config: { autoOrder: { enabled: true, maxDiscount: 2.5 } },
+    })
+    expect(state.config.autoOrder).toEqual({ enabled: true, maxDiscount: 2.5 })
+  })
+
+  it('显式关闭时不需要登录态，折扣回落默认 1.1 折', async () => {
+    const result = await Promise.resolve(
+      create(
+        { tabId: '146453', tabName: '女装', config: { autoOrder: { enabled: false } } },
+        null
+      )
+    )
+    expect(result.state.config.autoOrder).toEqual({ enabled: false, maxDiscount: 1.1 })
+  })
+
+  it('默认开启但没有登录态时报错提示', () => {
+    try {
+      create({ tabId: '146453', tabName: '女装', config: {} }, null)
+      throw new Error('should throw')
+    } catch (error) {
+      expect(error).toBeInstanceOf(TaskApiError)
+      expect((error as TaskApiError).code).toBe('AUTH_REQUIRED')
+      expect((error as TaskApiError).message).toContain('登录态')
+    }
+  })
+
+  it('折扣阈值非法时报参数错误', () => {
+    for (const maxDiscount of [0, -1, 11, 'abc']) {
+      expect(() =>
+        create({
+          tabId: '146453',
+          tabName: '女装',
+          config: { autoOrder: { enabled: true, maxDiscount } },
+        })
+      ).toThrow(TaskApiError)
+    }
   })
 })

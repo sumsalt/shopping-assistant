@@ -9,7 +9,11 @@ import {
   createCancellableTabMonitor,
   normalizeTabScanPages,
   tabDedupeKey,
+  getBatchOrderAdapter,
+  placeBatchAutoOrder,
+  sendEmail,
   MAX_TAB_SEEN_PRODUCTS,
+  type CollectionStockResult,
   type TabMonitorConfig,
   type TabMonitorTask,
   type TabSeenProduct,
@@ -25,6 +29,12 @@ import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engi
 import { filterVisibleSeen } from './tab-seen'
 import type { TabTaskState } from './state'
 import { num, pushEvent } from './shared'
+import {
+  AUTO_ORDER_DISCOUNT_MAX,
+  buildDiscountAutoOrderEmail,
+  parseAutoOrderDiscount,
+  pickDiscountAutoOrderItems,
+} from './tab-auto-order'
 
 const KIND: TaskKind = 'tab'
 const VERSION = 2
@@ -81,7 +91,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     return { accountId: resolved.account?.id ?? '', secret: resolved.config, hasCredential: resolved.hasCredential }
   },
 
-  create({ body, user }) {
+  create({ body, user, secret }) {
     const source: 'tab' | 'coupon' = body?.config?.source === 'coupon' ? 'coupon' : 'tab'
     const dailyResetTimes = normalizeResetTimes(body?.config?.dailyResetTimes)
     const couponId =
@@ -93,6 +103,30 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       throw new TaskApiError(ErrorCode.INVALID_PARAMS, 'Tab ID 不能为空')
     }
     if (!body?.tabName) throw new TaskApiError(ErrorCode.INVALID_PARAMS, 'Tab 名称不能为空')
+
+    // 折扣自动下单：创建时默认开启，默认 1.1 折；显式 enabled=false 可关闭
+    const rawAutoOrder = body?.config?.autoOrder
+    const autoOrderEnabled =
+      rawAutoOrder === undefined || rawAutoOrder === null
+        ? true
+        : typeof rawAutoOrder === 'object'
+          ? rawAutoOrder.enabled !== false
+          : Boolean(rawAutoOrder)
+    const autoOrderDiscount = parseAutoOrderDiscount(
+      rawAutoOrder && typeof rawAutoOrder === 'object' ? rawAutoOrder.maxDiscount : undefined
+    )
+    if (autoOrderDiscount === null) {
+      throw new TaskApiError(
+        ErrorCode.INVALID_PARAMS,
+        `折扣自动下单阈值需为 0~${AUTO_ORDER_DISCOUNT_MAX} 折之间的数字`
+      )
+    }
+    if (autoOrderEnabled && !(secret?.uid && secret?.token)) {
+      throw new TaskApiError(
+        ErrorCode.AUTH_REQUIRED,
+        '折扣自动下单需要一手登录态，请先切换到带登录态的账号，或关闭「折扣自动下单」'
+      )
+    }
 
     void user
 
@@ -131,12 +165,14 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           ...(typeof body?.config?.dailyResetHour === 'number'
             ? { dailyResetHour: Math.min(23, Math.max(0, Math.floor(body.config.dailyResetHour))) }
             : {}),
+          autoOrder: { enabled: autoOrderEnabled, maxDiscount: autoOrderDiscount },
         },
         checkCount: 0,
         detectedCount: 0,
         currentTotal: 0,
         seenProductIds: [],
         seenProducts: [],
+        orderedProductKeys: [],
         events: [],
       },
     }
@@ -187,6 +223,123 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       state.config.scanPages = scanPages
     }
 
+    // 折扣自动下单：每翻一页，筛选折扣 ≤ 阈值且任务内没买过的商品合并成一单
+    const autoOrderPolicy = state.config.autoOrder
+    const autoOrderAdapter =
+      autoOrderPolicy?.enabled && record.secret
+        ? getBatchOrderAdapter('yishou', record.secret)
+        : null
+
+    const handlePageAutoOrder = async (items: CollectionStockResult[]): Promise<void> => {
+      if (!autoOrderPolicy?.enabled || !autoOrderAdapter || state.autoOrderBlocked) return
+
+      const orderedKeys = new Set(state.orderedProductKeys ?? [])
+      const candidates = pickDiscountAutoOrderItems(items, {
+        maxDiscount: autoOrderPolicy.maxDiscount,
+        orderedKeys,
+      })
+      if (candidates.length === 0) return
+
+      try {
+        const result = await placeBatchAutoOrder(autoOrderAdapter, {
+          goods: candidates.map(item => ({
+            goodsId: item.productId,
+            goodsNo: item.productNo || '',
+          })),
+        })
+
+        if (result.success) {
+          // 结算时被静默忽略（无货）的商品不记已下单，后续轮次还可再试；
+          // 适配器没返回已结算商品时保底按本批全部商品记录，避免重复下单
+          const orderedIds = new Set((result.orderedGoods ?? []).map(item => item.goodsId))
+          const newlyOrdered =
+            orderedIds.size > 0
+              ? candidates.filter(item => orderedIds.has(item.productId))
+              : candidates
+
+          if (newlyOrdered.length > 0) {
+            const keys = new Set(state.orderedProductKeys ?? [])
+            for (const item of newlyOrdered) keys.add(tabDedupeKey(item))
+            state.orderedProductKeys = [...keys]
+          }
+
+          const orderSn = result.orderSn || ''
+          pushEvent(
+            state,
+            makeEvent('order.created', {
+              title: `折扣自动下单成功（≤${autoOrderPolicy.maxDiscount}折，${newlyOrdered.length} 个商品）`,
+              detail: `订单 ${orderSn}${
+                result.orderAmount !== undefined
+                  ? ` · 金额 ¥${Number(result.orderAmount).toFixed(2)}`
+                  : ''
+              }`,
+              tone: 'success',
+              orderSn,
+              ...(result.orderAmount !== undefined ? { amount: result.orderAmount } : {}),
+              items: newlyOrdered.slice(0, 20).map(item => ({
+                productId: item.productId,
+                productName: item.productName,
+                price: item.price,
+                ...(item.productNo ? { productNo: item.productNo } : {}),
+              })),
+            }),
+            { dedupe: false }
+          )
+
+          const orderedById = new Map(
+            (result.orderedGoods ?? []).map(item => [item.goodsId, item])
+          )
+          await sendEmail({
+            to: record.userEmail,
+            subject: `✅ 折扣自动下单成功：${state.tab.name}（订单 ${orderSn}）`,
+            html: buildDiscountAutoOrderEmail({
+              tabName: state.tab.name,
+              maxDiscount: autoOrderPolicy.maxDiscount,
+              orderSn,
+              orderAmount: result.orderAmount,
+              expireAt: result.expireAt,
+              goods: newlyOrdered.map(item => ({
+                productName: item.productName,
+                ...(item.productNo ? { productNo: item.productNo } : {}),
+                num: orderedById.get(item.productId)?.num ?? 0,
+                price: item.price,
+              })),
+            }),
+          }).catch(() => undefined)
+
+          ctx.save('now')
+          return
+        }
+
+        // 不可重试（登录失效 / 建单结果未知 / 5xx 锁单）熔断本任务的自动下单，
+        // 避免结果不确定时重复建单；可重试（无货 / 被抢完 / 优惠变动）下一轮再试
+        if (!result.retryable) {
+          state.autoOrderBlocked = result.message || '自动下单失败'
+        }
+        pushEvent(
+          state,
+          makeEvent('order.failed', {
+            title: result.retryable ? '折扣自动下单暂时失败' : '折扣自动下单已停止',
+            detail: result.message || '未知原因',
+            tone: result.uncertain ? 'danger' : 'warning',
+          })
+        )
+        ctx.save('now')
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        console.error('[Tab监控] 折扣自动下单异常:', error)
+        pushEvent(
+          state,
+          makeEvent('order.failed', {
+            title: '折扣自动下单异常',
+            detail: message,
+            tone: 'danger',
+          })
+        )
+        ctx.save('now')
+      }
+    }
+
     const config: TabMonitorConfig = {
       ...state.config,
       tabId: state.tab.id,
@@ -198,6 +351,9 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       initialDetectedCount: state.detectedCount,
       // 每轮实时读取黑名单：运行中拉黑也能立刻生效
       getBlacklistedSuppliers: () => listBlacklistedSupplyIds(record.userId),
+      ...(autoOrderPolicy?.enabled && autoOrderAdapter
+        ? { onPageScanned: handlePageAutoOrder }
+        : {}),
       ...(ctx.resume
         ? {
             fullInitialScan: false,
@@ -364,6 +520,9 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           text: state.config.mode === 'diff' ? '逐轮对比' : '累计新商品',
           tone: state.config.mode === 'diff' ? 'info' : 'success',
         },
+        ...(state.config.autoOrder?.enabled
+          ? [{ text: `≤${state.config.autoOrder.maxDiscount}折自动下单`, tone: 'warning' as Tone }]
+          : []),
       ],
       stats: [
         { key: 'checks', label: '次检测', value: state.checkCount },
@@ -382,7 +541,14 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       },
       events,
       order: null,
-      notice: null,
+      notice: state.autoOrderBlocked
+        ? {
+            type: 'order_failed' as const,
+            title: '折扣自动下单已停止',
+            detail: state.autoOrderBlocked,
+            tone: 'danger' as Tone,
+          }
+        : null,
       ...(state.manualScan ? { scan: { ...state.manualScan } } : {}),
       ...(state.lastError ? { lastError: state.lastError } : {}),
     } satisfies TaskSummary
@@ -405,8 +571,15 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   },
 
   // 重发时切到当前激活账号（Tab 无通道概念，直接快照账号 ID + 凭证）
-  resolveRestartAccount({ user, ingress }) {
-    return resolveCurrentTaskAccount(user.username, undefined, ingressKeyOf(ingress?.publicIp))
+  resolveRestartAccount({ record, user, ingress }) {
+    const resolved = resolveCurrentTaskAccount(user.username, undefined, ingressKeyOf(ingress?.publicIp))
+    if (record.state.config.autoOrder?.enabled && !resolved.hasCredential) {
+      throw new TaskApiError(
+        ErrorCode.AUTH_REQUIRED,
+        '折扣自动下单需要一手登录态，请先切换到带登录态的账号'
+      )
+    }
+    return resolved
   },
 
   durationOf(record) {

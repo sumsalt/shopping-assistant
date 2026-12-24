@@ -181,6 +181,17 @@ export interface TabTaskState {
     dailyResetHours?: number[]
     /** 旧配置：单个整点，优先级最低 */
     dailyResetHour?: number
+    /**
+     * 折扣自动下单（Tab 监控专用）
+     *
+     * 每翻一页，折扣 ≤ maxDiscount 且未在本任务下过单的商品合并成一单，
+     * 每个商品固定买 5 件。老任务没有该字段，按关闭处理。
+     */
+    autoOrder?: {
+      enabled: boolean
+      /** 折扣阈值（折），默认 1.1 */
+      maxDiscount: number
+    }
   }
   checkCount: number
   detectedCount: number
@@ -188,6 +199,14 @@ export interface TabTaskState {
   lastDetectedAt?: number
   seenProductIds?: string[]
   seenProducts?: TabSeenItem[]
+  /** 任务内已成功自动下单的商品去重键（tabDedupeKey），避免同一商品重复下单 */
+  orderedProductKeys?: string[]
+  /**
+   * 折扣自动下单被熔断的原因（登录失效 / 建单结果未知等不可重试错误）
+   *
+   * 有值时不再尝试自动下单，避免不确定结果时重复建单；重新发起任务会清空。
+   */
+  autoOrderBlocked?: string
   /**
    * 手动全量抓取状态（卡片按钮触发）
    *

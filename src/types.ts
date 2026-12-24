@@ -643,6 +643,16 @@ export interface CheckoutLine {
   num: number;
 }
 
+/** 批量结算中的一个商品：要加购的规格与件数 */
+export interface BatchCheckoutEntry {
+  /** 商品 ID（goods_id） */
+  goodsId: string;
+  /** 商品货号（goods_no） */
+  goodsNo: string;
+  /** 选中的规格与件数 */
+  lines: CheckoutLine[];
+}
+
 /** 结算确认后的一行明细（适配器 → 编排层） */
 export interface CheckoutSettledItem {
   /** SKU ID */
@@ -673,6 +683,13 @@ export interface CheckoutReady {
   address: YishouAddress;
   /** 不透明协议上下文 */
   protocol: unknown;
+  /**
+   * 本次结算实际认可的商品 ID 列表（多商品合并结算时用于识别实际进入订单的商品）
+   *
+   * 单商品结算可不传；批量结算时服务端会静默丢弃无货商品，
+   * 调用方据此只把真正进入订单的商品记为已下单。
+   */
+  settledGoods?: string[];
 }
 
 /**

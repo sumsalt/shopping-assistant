@@ -25,6 +25,7 @@ import type {
   AutoOrderItem,
   AutoOrderResult,
   AutoOrderStage,
+  BatchCheckoutEntry,
   CheckoutLine,
   CheckoutReady,
   CheckoutSettledItem,
@@ -584,4 +585,268 @@ export const precheckAutoOrder = async (
         ? `库存不足，将按 ${num} 件下单（${detail}）`
         : `可以下单（${detail}，共 ${num} 件）`,
   };
+};
+
+/** 批量折扣自动下单：每个商品固定购买的件数 */
+export const BATCH_AUTO_ORDER_NUM = 5;
+
+/** 批量下单所需的能力（在自动下单能力之上增加多商品合并结算） */
+export interface BatchAutoOrderAdapter extends AutoOrderAdapter {
+  /** 批量准备结算：多个商品分别加购 → 一次结算确认，合并为一笔订单 */
+  prepareBatchCheckout(entries: BatchCheckoutEntry[], address: YishouAddress): Promise<CheckoutReady>;
+}
+
+/** 批量下单的商品入参 */
+export interface BatchOrderGoods {
+  goodsId: string;
+  goodsNo?: string;
+}
+
+/** 批量下单参数 */
+export interface BatchAutoOrderParams {
+  goods: BatchOrderGoods[];
+  /** 支付方式，默认微信 */
+  payTool?: string;
+  /** 收货地址 ID，缺省用账号默认地址 */
+  addressId?: string;
+}
+
+/** 批量下单中实际进入订单的单个商品摘要 */
+export interface BatchAutoOrderGoodsResult {
+  goodsId: string;
+  goodsNo: string;
+  /** 该商品分配的总件数（库存不足时可能少于 5 件） */
+  num: number;
+  /** 规格明细 */
+  items: AutoOrderItem[];
+  /** 规格文案 */
+  skuLabel: string;
+}
+
+/** 批量下单结果 */
+export interface BatchAutoOrderResult {
+  success: boolean;
+  stage: AutoOrderStage;
+  /** 说明 / 错误原因 */
+  message?: string;
+  orderSn?: string;
+  orderAmount?: number;
+  payTool?: string;
+  /** 支付截止时间（毫秒时间戳） */
+  expireAt?: number;
+  /** 实际进入订单的商品（结算时被静默忽略的无货商品不含在内） */
+  orderedGoods?: BatchAutoOrderGoodsResult[];
+  /** 查规格阶段被跳过的商品（无货 / 无可售规格） */
+  skipped?: Array<{ goodsId: string; message: string }>;
+  /** 可重试：暂时没货 / 被抢完，下一轮继续 */
+  retryable?: boolean;
+  /** 结果未知：建单请求中断 / 5xx，订单可能已生成，绝不能自动重试 */
+  uncertain?: boolean;
+}
+
+/**
+ * 批量折扣自动下单：多个商品合并成一笔订单
+ *
+ * 与 placeAutoOrder 的区别：
+ * - 每个商品各自查规格、按固定 5 件分配（多规格轮询分配、库存不足按实际可买）；
+ * - 所有商品统一交给适配器 prepareBatchCheckout，一次结算 + 一次建单；
+ * - 单个商品无货 / 未进入结算时跳过它，其余商品仍可成单。
+ */
+export const placeBatchAutoOrder = async (
+  adapter: BatchAutoOrderAdapter,
+  params: BatchAutoOrderParams
+): Promise<BatchAutoOrderResult> => {
+  const configuredPayTool = params.payTool || DEFAULT_AUTO_ORDER_PAY_TOOL;
+
+  // 去重、去空：同一商品一单只买一次
+  const seenIds = new Set<string>();
+  const goodsList: Array<{ goodsId: string; goodsNo: string }> = [];
+  for (const item of params.goods || []) {
+    const goodsId = String(item?.goodsId ?? '').trim();
+    const goodsNo = String(item?.goodsNo ?? '').trim();
+    if (!goodsId || seenIds.has(goodsId)) continue;
+    seenIds.add(goodsId);
+    goodsList.push({ goodsId, goodsNo });
+  }
+  if (goodsList.length === 0) {
+    return { success: false, stage: 'sku', message: '没有可下单的商品' };
+  }
+
+  // ① 地址：与单商品自动下单一致，指定地址失效时回退第一个
+  let address: YishouAddress | undefined;
+  try {
+    const addresses = await adapter.getAddresses();
+    address =
+      (params.addressId ? addresses.find(item => item.addressId === params.addressId) : undefined) ??
+      addresses[0];
+    if (!address) {
+      return { success: false, stage: 'address', message: '一手账号没有收货地址，请先在 App 中添加' };
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { success: false, stage: 'address', message: `获取收货地址失败：${message}` };
+  }
+
+  // ② 逐个商品查规格并按 5 件分配
+  const entries: BatchCheckoutEntry[] = [];
+  const planned = new Map<string, BatchAutoOrderGoodsResult>();
+  const labelMap = new Map<string, string>();
+  const skipped: Array<{ goodsId: string; message: string }> = [];
+
+  for (const goods of goodsList) {
+    try {
+      const skuResult = await adapter.getOrderProductSkus(goods.goodsId);
+      if (skuResult.inStock === false) {
+        skipped.push({
+          goodsId: goods.goodsId,
+          message: skuResult.stockMessage || '商品当前不可下单',
+        });
+        continue;
+      }
+
+      const allocation = allocateItems(skuResult.skuList, BATCH_AUTO_ORDER_NUM);
+      if (allocation.length === 0) {
+        skipped.push({ goodsId: goods.goodsId, message: '该商品当前没有可售规格' });
+        continue;
+      }
+
+      for (const sku of skuResult.skuList) {
+        labelMap.set(sku.skuId, skuLabelOf(sku));
+      }
+
+      const items: AutoOrderItem[] = allocation.map(item => ({
+        sku: item.sku.skuId,
+        skuLabel: skuLabelOf(item.sku),
+        num: item.num,
+      }));
+      const num = items.reduce((total, item) => total + item.num, 0);
+      entries.push({
+        goodsId: goods.goodsId,
+        goodsNo: goods.goodsNo,
+        lines: allocation.map(item => ({ sku: item.sku.skuId, num: item.num })),
+      });
+      planned.set(goods.goodsId, {
+        goodsId: goods.goodsId,
+        goodsNo: goods.goodsNo,
+        num,
+        items,
+        skuLabel: items.map(item => item.skuLabel).join('、'),
+      });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      skipped.push({ goodsId: goods.goodsId, message });
+    }
+  }
+
+  if (entries.length === 0) {
+    return {
+      success: false,
+      stage: 'sku',
+      message: '本批商品当前均无可售规格',
+      retryable: true,
+      skipped,
+    };
+  }
+
+  // ③ 一次批量结算准备：适配器内部完成多商品加购 + 合并结算确认
+  let ready: CheckoutReady;
+  try {
+    ready = await adapter.prepareBatchCheckout(entries, address);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return {
+      success: false,
+      stage: 'confirm',
+      message,
+      ...(isOutOfStockMessage(message) ? { retryable: true } : {}),
+      skipped,
+    };
+  }
+
+  if (ready.items.length === 0 || ready.num <= 0) {
+    await adapter.discardCheckout(ready.protocol).catch(() => undefined);
+    return {
+      success: false,
+      stage: 'confirm',
+      message: '结算时本批商品已无库存（可能刚被抢完）',
+      retryable: true,
+      skipped,
+    };
+  }
+
+  // ④ 建单：失败语义与单商品自动下单保持一致
+  const payTool = resolvePayTool(configuredPayTool, ready.payTools || []);
+  try {
+    const created = await adapter.createOrder(ready.protocol, payTool);
+
+    let expireAt: number | undefined;
+    let orderAmount = created.orderAmount ?? estimateAmount(ready);
+    if (adapter.getOrderDetail) {
+      const detail = await adapter.getOrderDetail(created.orderSn).catch(() => undefined);
+      expireAt = detail?.expireAt;
+      orderAmount = detail?.orderAmount ?? orderAmount;
+    }
+
+    // 实际进入订单的商品：以结算认可的 goods_id 为准；适配器未返回时按本批全部商品
+    const settledGoods = new Set(
+      ready.settledGoods && ready.settledGoods.length > 0
+        ? ready.settledGoods
+        : entries.map(entry => entry.goodsId)
+    );
+    const orderedGoods: BatchAutoOrderGoodsResult[] = [];
+    for (const entry of entries) {
+      const item = planned.get(entry.goodsId);
+      if (item && settledGoods.has(item.goodsId)) {
+        orderedGoods.push(item);
+      }
+    }
+
+    return {
+      success: true,
+      stage: 'done',
+      orderSn: created.orderSn,
+      orderAmount,
+      payTool: created.payTool || payTool,
+      expireAt,
+      orderedGoods,
+      skipped,
+      message: `已创建待付款订单（${orderedGoods.length} 个商品）`,
+    };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+
+    // 结果未知时不动购物车（可能已生成订单）；其他失败清掉本批加购
+    if (!isUncertainError(error)) {
+      await adapter.discardCheckout(ready.protocol).catch(() => undefined);
+    }
+
+    if (isAuthMessage(message)) {
+      return { success: false, stage: 'create', message: `一手登录态失效：${message}`, skipped };
+    }
+    if (isUncertainError(error)) {
+      return {
+        success: false,
+        stage: 'create',
+        message: `建单请求中断，订单可能已生成，请到 App 核对：${message}`,
+        uncertain: true,
+        skipped,
+      };
+    }
+    if (isServerError(error)) {
+      return {
+        success: false,
+        stage: 'create',
+        message: `建单返回服务端错误，订单未确认且可能已触发锁单（3-5 分钟内同商品无法再下单），请先到 App「我的订单」核对：${message}`,
+        uncertain: true,
+        skipped,
+      };
+    }
+    if (isOutOfStockMessage(message)) {
+      return { success: false, stage: 'create', message, retryable: true, skipped };
+    }
+    if (isDiscountChangedMessage(message)) {
+      return { success: false, stage: 'create', message, retryable: true, skipped };
+    }
+    return { success: false, stage: 'create', message, skipped };
+  }
 };

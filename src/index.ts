@@ -9,6 +9,7 @@ export * from './types';
 export { 
   getAdapter, 
   getOrderAdapter,
+  getBatchOrderAdapter,
   getRenewAdapter,
   getMergeAdapter,
   getSupportedPlatforms, 
@@ -26,14 +27,25 @@ export type { StoredRequestProfile } from './adapter-config';
 export {
   placeAutoOrder,
   precheckAutoOrder,
+  placeBatchAutoOrder,
   normalizeNum,
   orderNumForRound,
   isFullNumReached,
   DEFAULT_AUTO_ORDER_PAY_TOOL,
   MAX_AUTO_ORDER_NUM,
   MANUAL_ORDER_MAX_NUM,
+  BATCH_AUTO_ORDER_NUM,
 } from './auto-order';
-export type { AutoOrderAdapter, PlaceOrderParams, PrecheckOrderResult } from './auto-order';
+export type {
+  AutoOrderAdapter,
+  BatchAutoOrderAdapter,
+  PlaceOrderParams,
+  PrecheckOrderResult,
+  BatchOrderGoods,
+  BatchAutoOrderParams,
+  BatchAutoOrderGoodsResult,
+  BatchAutoOrderResult,
+} from './auto-order';
 export { sleepInterruptible } from './utils/async';
 
 // 合并订单编排层

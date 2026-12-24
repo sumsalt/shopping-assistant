@@ -26,6 +26,8 @@ interface TabMonitorConfig {
   source?: 'tab' | 'coupon'
   /** 优惠券 ID（source=coupon 时必填） */
   couponId?: string
+  /** 折扣自动下单：折扣 ≤ maxDiscount（折）时按页合并下单 */
+  autoOrder?: { enabled: boolean; maxDiscount?: number }
 }
 
 // 创建任务响应类型
@@ -96,6 +98,7 @@ export const useTabMonitor = () => {
         ? { dailyResetTimes: config.dailyResetTimes }
         : {}),
       ...(isCoupon ? { source: 'coupon' as const, couponId: config.couponId ?? config.tabId } : {}),
+      ...(config.autoOrder ? { autoOrder: config.autoOrder } : {}),
     }
 
     const data = await submit<CreateTabTaskResponse>(

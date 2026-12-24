@@ -263,6 +263,34 @@
           <p class="mt-1 text-xs text-gray-500">只影响抓取到的商品顺序，不改变监控范围</p>
         </div>
 
+        <!-- 折扣自动下单 -->
+        <div class="rounded-lg border border-gray-200 p-3">
+          <div class="flex items-start justify-between gap-3">
+            <div>
+              <label class="block text-sm font-medium text-gray-700">折扣自动下单</label>
+              <p class="mt-0.5 text-xs leading-relaxed text-gray-500">
+                折扣 ≤ 设定值（拿货价 ÷ 原价 × 10）的商品自动下单；每翻一页，满足条件的商品合并成一单，每个商品固定买 5 件。
+              </p>
+            </div>
+            <UiSwitch v-model="form.autoOrderEnabled" />
+          </div>
+          <div v-if="form.autoOrderEnabled" class="mt-3">
+            <label class="block text-sm font-medium text-gray-700 mb-1.5">触发折扣（折）</label>
+            <input
+              v-model.number="form.autoOrderDiscount"
+              type="number"
+              min="0.1"
+              max="10"
+              step="0.1"
+              placeholder="默认 1.1 折"
+              class="w-full sm:w-40 px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
+            />
+            <p class="mt-1 text-xs leading-relaxed text-gray-500">
+              默认 1.1 折；同一商品在任务内只下一次单。初始化、每日重建基线和手动全量抓取不会下单。
+            </p>
+          </div>
+        </div>
+
         <!-- 触发阈值 -->
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1.5">
@@ -424,6 +452,9 @@ const defaultForm = () => ({
   mode: 'accumulate' as 'accumulate' | 'diff',
   minChangeCount: 2,
   dailyResetTimes: ['04:00', '16:40'] as string[],
+  /** 折扣自动下单：默认开启，默认 1.1 折 */
+  autoOrderEnabled: true,
+  autoOrderDiscount: 1.1,
 })
 
 /** 价格排序方式 */
@@ -701,6 +732,10 @@ const handleSubmit = async () => {
   const taskId = await createTabMonitorTask({
     ...form.value,
     dailyResetTimes: resetTimes.length > 0 ? resetTimes : ['04:00', '16:40'],
+    autoOrder: {
+      enabled: form.value.autoOrderEnabled,
+      maxDiscount: form.value.autoOrderDiscount,
+    },
     // coupon 模式下 tabId 即券 ID，同时透传 couponId；排序按抓包默认 0
     ...(isCoupon
       ? { couponId: form.value.tabId.trim(), sort: 0 }

@@ -6,7 +6,7 @@ import { StockCheckError, StockCheckErrorType } from '../types';
 import type { Platform } from '../types';
 import type { PlatformAdapter, AdapterConfig, RenewOrderAdapter } from './types';
 import { YishouAdapter } from './yishou';
-import type { AutoOrderAdapter } from '../auto-order';
+import type { AutoOrderAdapter, BatchAutoOrderAdapter } from '../auto-order';
 import type { MergeOrderAdapter } from '../merge-order';
 
 // 适配器注册表
@@ -29,6 +29,12 @@ const ORDER_CAPABILITIES: ReadonlyArray<keyof AutoOrderAdapter> = [
   'prepareCheckout',
   'createOrder',
   'discardCheckout',
+];
+
+/** 批量自动下单所需的能力键（自动下单能力 + 多商品合并结算） */
+const BATCH_ORDER_CAPABILITIES: ReadonlyArray<keyof BatchAutoOrderAdapter> = [
+  ...ORDER_CAPABILITIES,
+  'prepareBatchCheckout',
 ];
 
 /** 订单续期所需的能力键 */
@@ -64,6 +70,19 @@ export const getOrderAdapter = (
 ): AutoOrderAdapter | null => {
   const adapter: unknown = getAdapter(platform, config);
   return hasCapabilities<AutoOrderAdapter>(adapter, ORDER_CAPABILITIES) ? adapter : null;
+};
+
+/**
+ * 获取支持「多商品合并自动下单」的适配器
+ *
+ * 除自动下单能力外还要求支持 prepareBatchCheckout；不支持时返回 null。
+ */
+export const getBatchOrderAdapter = (
+  platform: Platform,
+  config: AdapterConfig = {}
+): BatchAutoOrderAdapter | null => {
+  const adapter: unknown = getAdapter(platform, config);
+  return hasCapabilities<BatchAutoOrderAdapter>(adapter, BATCH_ORDER_CAPABILITIES) ? adapter : null;
 };
 
 /**
