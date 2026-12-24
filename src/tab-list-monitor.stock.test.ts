@@ -43,7 +43,6 @@ vi.mock('./email', () => ({
 
 import {
   createCancellableTabMonitor,
-  tabDedupeKey,
   reconcileSeenStock,
   type TabMonitorConfig,
   type TabMonitorProgress,
@@ -74,12 +73,22 @@ afterEach(() => {
   mocks.templates.length = 0
 })
 
+const stockItem = (
+  productId: string,
+  productNo?: string,
+  inStock = true
+): { productId: string; productNo?: string; inStock: boolean } =>
+  ({
+    productId,
+    ...(productNo ? { productNo } : {}),
+    inStock,
+  })
+
 describe('reconcileSeenStock 纯函数', () => {
   it('历史有、本次全量没有 → 标记无货，并返回增量', () => {
     const records = [seen('a', 'A1', true), seen('b', 'B1', true)]
-    const present = new Set(['no:A1'])
 
-    const updates = reconcileSeenStock(records, present)
+    const updates = reconcileSeenStock(records, [stockItem('a', 'A1')])
 
     expect(records[0].inStock).toBe(true)
     expect(records[1].inStock).toBe(false)
@@ -88,9 +97,8 @@ describe('reconcileSeenStock 纯函数', () => {
 
   it('之前无货、本次全量又出现 → 恢复有货（自愈反复上下架）', () => {
     const records = [seen('a', 'A1', false), seen('b', 'B1', false)]
-    const present = new Set(['no:A1', 'no:B1'])
 
-    const updates = reconcileSeenStock(records, present)
+    const updates = reconcileSeenStock(records, [stockItem('a', 'A1'), stockItem('b', 'B1')])
 
     expect(records.every(item => item.inStock === true)).toBe(true)
     expect(updates).toHaveLength(2)
@@ -100,9 +108,7 @@ describe('reconcileSeenStock 纯函数', () => {
   it('按货号去重：重新上架换了 productId 但货号相同，不算下架', () => {
     // 历史记录货号 A1；本次全量里同货号换了新 ID，dedupeKey 都是 no:A1
     const records = [seen('old-id', 'A1', true)]
-    const present = new Set([tabDedupeKey({ productId: 'new-id', productNo: 'A1' })])
-
-    const updates = reconcileSeenStock(records, present)
+    const updates = reconcileSeenStock(records, [stockItem('new-id', 'A1')])
 
     expect(records[0].inStock).toBe(true)
     expect(updates).toEqual([])
@@ -110,37 +116,48 @@ describe('reconcileSeenStock 纯函数', () => {
 
   it('状态没变化不产生增量（幂等）', () => {
     const records = [seen('a', 'A1', true), seen('b', 'B1', false)]
-    const present = new Set(['no:A1'])
 
-    expect(reconcileSeenStock(records, present)).toEqual([])
+    expect(reconcileSeenStock(records, [stockItem('a', 'A1')])).toEqual([])
   })
 
   it('无货号的老记录退回用 productId 判定', () => {
     const records = [seen('legacy-id', undefined, true)]
-    expect(reconcileSeenStock(records, new Set(['id:legacy-id']))).toEqual([])
-    expect(reconcileSeenStock(records, new Set())).toEqual([
-      { key: 'id:legacy-id', inStock: false },
+    expect(reconcileSeenStock(records, [stockItem('legacy-id')])).toEqual([])
+    expect(reconcileSeenStock(records, [])).toEqual([{ key: 'id:legacy-id', inStock: false }])
+  })
+
+  it('出现在列表但条目自身为售罄 → 按条目状态标记无货（优惠券列表会返回售罄商品）', () => {
+    const records = [seen('a', 'A1', true)]
+
+    const updates = reconcileSeenStock(records, [stockItem('a', 'A1', false)])
+
+    expect(records[0].inStock).toBe(false)
+    expect(updates).toEqual([{ key: 'no:A1', inStock: false }])
+  })
+
+  it('部分抓取（full=false）：只同步出现的商品，未出现的历史商品保持原状', () => {
+    const records = [seen('a', 'A1', true), seen('b', 'B1', true), seen('c', 'C1', false)]
+
+    const updates = reconcileSeenStock(records, [stockItem('a', 'A1', false), stockItem('c', 'C1', true)], {
+      full: false,
+    })
+
+    expect(records.map(item => item.inStock)).toEqual([false, true, true])
+    expect(updates).toEqual([
+      { key: 'no:A1', inStock: false },
+      { key: 'no:C1', inStock: true },
     ])
   })
 })
 
-const item = (productId: string, productNo?: string): CollectionStockResult =>
+const item = (productId: string, productNo?: string, inStock = true): CollectionStockResult =>
   ({
     productId,
     ...(productNo ? { productNo } : {}),
     productName: `商品${productId}`,
     price: 10,
-    inStock: true,
+    inStock,
   }) as CollectionStockResult
-
-const firstPageThenEmpty = (first: CollectionStockResult[]) => {
-  let called = 0
-  return () => {
-    called++
-    // 第 1 页给指定商品；后续页返回空（等价于「全量只有第一页」）
-    return { inStockItems: called === 1 ? first : [], outOfStockItems: [] }
-  }
-}
 
 const baseConfig = (
   initialSeenProducts: TabSeenProduct[],
@@ -182,9 +199,12 @@ describe('全量对账引擎集成', () => {
     expect(updates).toContainEqual({ key: 'no:B1', inStock: false })
   })
 
-  it('只抓第一页（无新商品）时不对账，避免把后续页已见商品误标无货', async () => {
-    // 历史已见 a、b；第一页只有 a，且 a 已见过 → 不触发全量 → 不应产生任何对账更新
-    mocks.getTabGoodsList.mockImplementation(firstPageThenEmpty([item('a', 'A1')]))
+  it('只抓前几页（无新商品）时不做全量对账，但会同步抓到商品自身的有货状态', async () => {
+    // 历史已见 a、b（均标有货）；第一页只有 a 且条目已售罄 → 不触发全量，只更新 a，b 保持有货
+    mocks.getTabGoodsList.mockImplementation(() => ({
+      inStockItems: [],
+      outOfStockItems: [item('a', 'A1', false)],
+    }))
 
     const progress: TabMonitorProgress[] = []
     const { controller, promise } = createCancellableTabMonitor(
@@ -198,6 +218,45 @@ describe('全量对账引擎集成', () => {
     await promise.catch(() => {})
 
     const updates = progress.flatMap(p => p.stockUpdates ?? [])
-    expect(updates).toEqual([])
+    expect(updates).toContainEqual({ key: 'no:A1', inStock: false })
+    expect(updates).not.toContainEqual({ key: 'no:B1', inStock: false })
+  })
+
+  it('全量抓取时列表仍返回的售罄商品按条目状态标为无货，未出现的商品标为无货', async () => {
+    // 历史 a(有货)、b(有货)、d(有货)
+    // 第一页出现售罄的 a + 新商品 c → 触发全量，全量结果 a(售罄)、c(有货) → a 无货、b/d 未出现无货
+    let called = 0
+    mocks.getTabGoodsList.mockImplementation(() => {
+      called++
+      if (called === 1) {
+        return { inStockItems: [item('a', 'A1'), item('b', 'B1'), item('d', 'D1')], outOfStockItems: [] }
+      }
+      if (called === 2) {
+        return { inStockItems: [item('c', 'C1')], outOfStockItems: [item('a', 'A1', false)] }
+      }
+      return { inStockItems: [], outOfStockItems: [] }
+    })
+
+    const progress: TabMonitorProgress[] = []
+    const { controller, promise } = createCancellableTabMonitor(
+      { recipient: 'a@b.c', tabName: '测试' },
+      baseConfig([
+        seen('a', 'A1', true),
+        seen('b', 'B1', true),
+        seen('d', 'D1', true),
+      ]),
+      p => progress.push(p)
+    )
+
+    await new Promise(resolve => setTimeout(resolve, 250))
+    controller.abort()
+    await promise.catch(() => {})
+
+    const latest = progress.flatMap(p => p.stockUpdates ?? [])
+    const byKey = new Map(latest.map(item => [item.key, item.inStock]))
+    expect(byKey.get('no:A1')).toBe(false)
+    expect(byKey.get('no:B1')).toBe(false)
+    expect(byKey.get('no:D1')).toBe(false)
+    expect(byKey.has('no:C1')).toBe(false)
   })
 })

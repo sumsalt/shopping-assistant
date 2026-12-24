@@ -228,32 +228,48 @@ export const tabDedupeKey = (item: { productId: string; productNo?: string }): s
 };
 
 /**
- * 全量抓取后的在售状态对账（纯函数，便于单测）
+ * 已见商品的在售状态同步（纯函数，便于单测）
  *
- * Tab/优惠券列表接口只返回有货商品，因此单条数据恒为有货，无法据此判断下架；
- * 但一次成功的「全量」抓取等价于当前在售商品的完整快照：历史见过、本次全量
- * 未出现的商品即视为下架/无货，本次重新出现的恢复有货（自愈反复上下架）。
- *
- * 注意：调用方必须保证传入的是「全量」结果；只抓第一页时对账会把后续页的
- * 在售商品误标为无货，所以部分页抓取不得调用本函数。
+ * 两种口径：
+ * - `full: true`（完整全量快照）：列表里出现的商品按**条目自身状态**判定
+ *   （inStock 来自 is_apply_replenishment / is_stockout / is_on_sale / goods_status）；
+ *   本次全量未出现的已见商品视为下架/无货，重新出现的按条目状态恢复有货。
+ *   优惠券列表会返回售罄商品（`is_apply_replenishment=3`），这些商品仍在列表里但
+ *   条目本身是 `inStock=false`，因此必须按条目状态，不能只凭「是否出现」。
+ * - `full: false`（部分页抓取 / 全量被页数上限截断）：只同步本次抓到的商品，
+ *   未出现的已见商品保持原状，避免把后面页的在售商品误标为无货。
  *
  * @param seenProducts 历史已见商品（会被原地更新 inStock）
- * @param presentKeys 本次全量商品的去重键集合
+ * @param items 本次抓到的商品列表（带各自的有货状态）
+ * @param options.full 是否为完整全量快照，默认 true
  * @returns 发生状态变化的商品增量更新（未变化的不会产生）
  */
 export const reconcileSeenStock = (
   seenProducts: TabSeenProduct[],
-  presentKeys: Set<string>
+  items: Array<{ productId: string; productNo?: string; inStock?: boolean }>,
+  options: { full?: boolean } = {}
 ): TabSeenStockUpdate[] => {
+  const full = options.full ?? true;
+  const inStockByKey = new Map<string, boolean>();
+  for (const item of items) {
+    // 列表条目缺省按有货处理（与旧口径兼容）；明确的 false 才视为无货
+    inStockByKey.set(tabDedupeKey(item), item.inStock !== false);
+  }
+
   const updates: TabSeenStockUpdate[] = [];
 
   for (const record of seenProducts) {
-    const inStock = presentKeys.has(tabDedupeKey(record));
+    const key = tabDedupeKey(record);
+    const present = inStockByKey.has(key);
+    if (!present && !full) {
+      continue;
+    }
+    const inStock = present ? Boolean(inStockByKey.get(key)) : false;
     if (record.inStock === inStock) {
       continue;
     }
     record.inStock = inStock;
-    updates.push({ key: tabDedupeKey(record), inStock });
+    updates.push({ key, inStock });
   }
 
   return updates;
@@ -804,10 +820,13 @@ export const createCancellableTabMonitor = (
     ): Promise<{
       list: CollectionStockResult[];
       pagesFetched: number;
+      /** 是否已确认抓到列表末尾（遇到空页或未满页），完整覆盖了当前全部商品 */
+      exhausted: boolean;
     }> => {
       const merged: CollectionStockResult[] = [];
       const seenPageKeys = new Set<string>();
       let pagesFetched = 0;
+      let exhausted = false;
 
       for (let offset = 0; offset < pages; offset++) {
         const currentPage = startPage + offset;
@@ -821,7 +840,11 @@ export const createCancellableTabMonitor = (
 
         const items = [...result.inStockItems, ...result.outOfStockItems];
         if (items.length === 0) {
+          exhausted = true;
           break;
+        }
+        if (items.length < pageSize) {
+          exhausted = true;
         }
 
         for (const item of items) {
@@ -858,7 +881,7 @@ export const createCancellableTabMonitor = (
         );
       }
 
-      return { list, pagesFetched };
+      return { list, pagesFetched, exhausted };
     };
 
     /** 抓取当前列表，并把其中没见过的商品记入已见集合 */
@@ -869,16 +892,17 @@ export const createCancellableTabMonitor = (
       list: CollectionStockResult[];
       newlySeen: TabSeenProduct[];
       pagesFetched: number;
+      exhausted: boolean;
     }> => {
-      const { list, pagesFetched } = await fetchPages(pages, startPage);
+      const { list, pagesFetched, exhausted } = await fetchPages(pages, startPage);
 
       // 逐轮对比模式不需要已见集合
       if (mode !== 'accumulate') {
-        return { list, newlySeen: [], pagesFetched };
+        return { list, newlySeen: [], pagesFetched, exhausted };
       }
 
       const { records } = markSeen(list);
-      return { list, newlySeen: records, pagesFetched };
+      return { list, newlySeen: records, pagesFetched, exhausted };
     };
 
     /**
@@ -1043,7 +1067,7 @@ export const createCancellableTabMonitor = (
      */
     const runManualFullScan = async (): Promise<void> => {
       try {
-        const { list, newlySeen, pagesFetched } = await fetchAndMarkSeen(
+        const { list, newlySeen, pagesFetched, exhausted } = await fetchAndMarkSeen(
           MAX_TAB_FULL_SCAN_PAGE_COUNT
         );
 
@@ -1052,10 +1076,10 @@ export const createCancellableTabMonitor = (
         // 首页顺序基准静默刷新：补抓不是「新商品进首页」，没必要打排序日志
         observeFirstPageOrder(list.slice(0, pageSize), checkCount, true);
 
-        // 全量抓取等价于「当前在售全量快照」，顺带对账一次在售状态
+        // 抓取结果完整覆盖全部商品时做全量对账，被页数上限截断时只同步本次抓到的商品状态
         let stockUpdates: TabSeenStockUpdate[] | undefined;
         if (mode === 'accumulate') {
-          const updates = reconcileSeenStock(seenProducts, new Set(list.map(dedupeKey)));
+          const updates = reconcileSeenStock(seenProducts, list, { full: exhausted });
           if (updates.length > 0) {
             stockUpdates = updates;
           }
@@ -1098,9 +1122,20 @@ export const createCancellableTabMonitor = (
         );
       }
 
-      const { list, newlySeen, pagesFetched } = await fetchAndMarkSeen(initPages);
+      const { list, newlySeen, pagesFetched, exhausted } = await fetchAndMarkSeen(initPages);
       previousList = list;
       checkCount++;
+
+      // 初始化同样把已见记录的库存状态对齐到本次结果：
+      // 只有「请求了全量且已确认抓到列表末尾」才算完整快照，否则只同步本次出现过的商品
+      let initStockUpdates: TabSeenStockUpdate[] | undefined;
+      if (mode === 'accumulate') {
+        const initFull = initPages === MAX_TAB_FULL_SCAN_PAGE_COUNT && exhausted;
+        const updates = reconcileSeenStock(seenProducts, list, { full: initFull });
+        if (updates.length > 0) {
+          initStockUpdates = updates;
+        }
+      }
 
       // 初始化只记录首页基准，不打印（避免一上来刷 20 个 id）
       observeFirstPageOrder(list.slice(0, pageSize), checkCount, true);
@@ -1117,7 +1152,7 @@ export const createCancellableTabMonitor = (
 
       // 初次建基线同样只记录不推送（重启续跑时 initialSeenProducts 已包含历史商品）
       lastBaselineResetAt = Date.now();
-      reportProgress(newlySeen);
+      reportProgress(newlySeen, false, initStockUpdates);
     } catch (error) {
       console.error('[Tab监控] 初始化失败:', error);
       throw new Error(`初始化Tab监控失败: ${error instanceof Error ? error.message : String(error)}`);
@@ -1197,6 +1232,8 @@ export const createCancellableTabMonitor = (
         const scanned = await fetchPages(scanPages);
         let pagesFetched = scanned.pagesFetched;
         currentList = scanned.list;
+        // 是否已确认抓到列表末尾：决定本轮能否把「未出现的已见商品」判为无货
+        let scanComplete = scanned.exhausted;
 
         const previousKeys = new Set(previousList.map(entry => dedupeKey(entry)));
         const scannedHasNew = scanned.list.some(entry =>
@@ -1219,6 +1256,7 @@ export const createCancellableTabMonitor = (
             );
             pagesFetched += rest.pagesFetched;
             currentList = mergeProducts(scanned.list, rest.list);
+            scanComplete = rest.exhausted;
           }
 
           console.log(
@@ -1297,23 +1335,23 @@ export const createCancellableTabMonitor = (
           // 累计模式：只认「从没出现过的商品」，反复上下架的老商品不会重复计入
           const { items: newlySeen, records: newlySeenRecords } = markSeen(currentList);
 
-          // 全量抓取后对账在售状态：列表接口只返回有货商品，单条看恒为有货，
-          // 只有「本次全量 vs 历史已见」才能判定下架。仅在本轮确实翻页抓全时执行，
-          // 否则只抓了前几页，会把后面页的已见商品误标成无货。
-          if (didFullScan) {
-            const presentKeys = new Set(currentList.map(dedupeKey));
-            const updates = reconcileSeenStock(seenProducts, presentKeys);
-            if (updates.length > 0) {
-              stockUpdates = updates;
-              const gone = updates.filter(item => !item.inStock).length;
-              console.log(
-                `[Tab监控] 全量对账在售状态：标记无货 ${gone} 个，恢复有货 ${
-                  updates.length - gone
-                } 个，${
-                  source === 'coupon' ? `优惠券 ID: ${couponId}` : `Tab ID: ${tabId}`
-                }`
-              );
-            }
+          // 同步已见商品的在售状态：
+          // - 本轮只抓了前 scanPages 页（部分抓取）：只按本次条目的自身状态更新抓到的商品，
+          //   未出现在这几页的已见商品保持原状，避免把后面页的在售商品误标为无货；
+          // - 本轮确实翻页抓全且已确认到列表末尾：按条目状态更新出现的商品，
+          //   未出现的已见商品视为下架/无货（优惠券列表的售罄商品仍会出现，按条目状态标无货）。
+          const fullSnapshot = didFullScan && scanComplete;
+          const updates = reconcileSeenStock(seenProducts, currentList, { full: fullSnapshot });
+          if (updates.length > 0) {
+            stockUpdates = updates;
+            const gone = updates.filter(item => !item.inStock).length;
+            console.log(
+              `[Tab监控] ${fullSnapshot ? '全量对账' : '同步抓取'}在售状态：标记无货 ${gone} 个，恢复有货 ${
+                updates.length - gone
+              } 个，${
+                source === 'coupon' ? `优惠券 ID: ${couponId}` : `Tab ID: ${tabId}`
+              }`
+            );
           }
 
           if (newlySeen.length > 0) {
