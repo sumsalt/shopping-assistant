@@ -52,6 +52,36 @@ describe('tabDefinition.create 来源校验', () => {
   })
 })
 
+describe('每轮扫描页数配置', () => {
+  it('未传时默认落盘 5 页', async () => {
+    const state = await createdState({ tabId: '146453', tabName: '女装', config: {} })
+    expect(state.config.scanPages).toBe(5)
+  })
+
+  it('允许配置自定义页数并按范围归一', async () => {
+    const custom = await createdState({
+      tabId: '146453',
+      tabName: '女装',
+      config: { scanPages: 2 },
+    })
+    expect(custom.config.scanPages).toBe(2)
+
+    const over = await createdState({
+      tabId: '146453',
+      tabName: '女装',
+      config: { scanPages: 999 },
+    })
+    expect(over.config.scanPages).toBe(200)
+
+    const low = await createdState({
+      tabId: '146453',
+      tabName: '女装',
+      config: { scanPages: 0 },
+    })
+    expect(low.config.scanPages).toBe(1)
+  })
+})
+
 describe('每页条数归一', () => {
   it('存量任务的老默认 20 提升到 40', () => {
     expect(normalizePageSize(20)).toBe(40)

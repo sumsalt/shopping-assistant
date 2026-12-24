@@ -168,6 +168,8 @@ export interface TabTaskState {
     duration: number
     page?: number
     pageSize?: number
+    /** 每轮先抓取多少页进行对比，默认 5 页 */
+    scanPages?: number
     sort?: number
     minPrice?: number
     maxPrice?: number

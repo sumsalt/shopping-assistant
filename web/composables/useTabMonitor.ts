@@ -12,6 +12,8 @@ interface TabMonitorConfig {
   duration?: number
   page?: number
   pageSize?: number
+  /** 每轮先抓取多少页进行对比，默认 5 页 */
+  scanPages?: number
   sort?: number
   minPrice?: number
   maxPrice?: number
@@ -84,6 +86,7 @@ export const useTabMonitor = () => {
       page: config.page || 1,
       // 优惠券接口抓包每页 40 条，默认按 40；Tab 维持 20
       pageSize: config.pageSize || (isCoupon ? 40 : 20),
+      scanPages: config.scanPages || 5,
       sort: config.sort ?? (isCoupon ? 0 : 1),
       minPrice: config.minPrice || 0,
       maxPrice: config.maxPrice || 0,

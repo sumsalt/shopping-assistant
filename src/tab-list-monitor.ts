@@ -50,6 +50,14 @@ export interface TabMonitorConfig {
   page?: number;
   /** 每页数量，默认为20 */
   pageSize?: number;
+  /**
+   * 每轮先抓取多少页进行对比（默认 5 页）
+   *
+   * 每轮先扫这 N 页：其中没有新商品就结束本轮、不继续翻页；
+   * 出现新商品时再翻页抓取全部（最多 MAX_TAB_FULL_SCAN_PAGE_COUNT 页）。
+   * 值会被归一化到 1 ~ MAX_TAB_FULL_SCAN_PAGE_COUNT。
+   */
+  scanPages?: number;
   /** 排序方式，默认为1 */
   sort?: number;
   /** 最低价格，默认为0 */
@@ -186,6 +194,23 @@ export type TabMonitorMode = 'accumulate' | 'diff';
 
 /** 全量抓取时最多翻多少页（每页 40 条，200 页约 8000 个商品） */
 export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 200;
+
+/** 每轮先扫描多少页进行对比的默认值 */
+export const DEFAULT_TAB_SCAN_PAGE_COUNT = 5;
+
+/**
+ * 每轮扫描页数归一：未配置 / 非法按默认 5 页；低于 1 抬到 1，高于上限截到上限
+ */
+export const normalizeTabScanPages = (value: unknown): number => {
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return DEFAULT_TAB_SCAN_PAGE_COUNT;
+  }
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_TAB_SCAN_PAGE_COUNT;
+  }
+  return Math.min(MAX_TAB_FULL_SCAN_PAGE_COUNT, Math.max(1, Math.floor(parsed)));
+};
 
 /** 任务内最多记录多少个商品详情（去重仍按全部 ID 进行，超出后只记 ID 不再记详情） */
 export const MAX_TAB_SEEN_PRODUCTS = 10000;
@@ -515,6 +540,7 @@ export const createCancellableTabMonitor = (
       tabId,
       page = 1,
       pageSize = 40,
+      scanPages: rawScanPages,
       sort = 1,
       minPrice = 0,
       maxPrice = 0,
@@ -551,6 +577,9 @@ export const createCancellableTabMonitor = (
 
     // 监控模式：老任务没有该字段，按累计模式处理（与线上已有行为一致）
     const mode: TabMonitorMode = config.mode === 'diff' ? 'diff' : 'accumulate';
+
+    // 每轮先扫描的页数：未配置按默认 5 页，避免老任务落盘字段缺失时退回只抓 1 页
+    const scanPages = normalizeTabScanPages(rawScanPages);
 
     // 每日重建时刻统一换算成「当天的分钟数」（0~1439），支持 HH:mm 分钟粒度。
     // 优先级：dailyResetTimes（新，分钟级）> dailyResetHour（旧，单整点）
@@ -1162,44 +1191,51 @@ export const createCancellableTabMonitor = (
       let stockUpdates: TabSeenStockUpdate[] | undefined;
 
       try {
-        // 每轮先只抓第一页（一次请求）：
-        // - 首页没有新商品 → 本轮结束，不再翻页
-        // - 首页出现新商品 → 立刻翻页抓全部商品，避免漏掉排在后面的新商品
-        const firstPage = await fetchPages(1);
-        let pagesFetched = firstPage.pagesFetched;
-        currentList = firstPage.list;
+        // 每轮先抓前 scanPages 页（默认 5 页）：
+        // - 这几页里没有新商品 → 本轮结束，不继续翻页
+        // - 这几页里出现新商品 → 继续翻页抓取剩余商品，避免漏掉排在后面的新商品
+        const scanned = await fetchPages(scanPages);
+        let pagesFetched = scanned.pagesFetched;
+        currentList = scanned.list;
 
         const previousKeys = new Set(previousList.map(entry => dedupeKey(entry)));
-        const firstPageHasNew = firstPage.list.some(entry =>
+        const scannedHasNew = scanned.list.some(entry =>
           mode === 'accumulate'
             ? !seenKeys.has(dedupeKey(entry))
             : !previousKeys.has(dedupeKey(entry))
         );
-        const didFullScan = firstPageHasNew;
+        const didFullScan = scannedHasNew;
 
         if (didFullScan) {
-          const rest = await fetchPages(
-            MAX_TAB_FULL_SCAN_PAGE_COUNT - 1,
-            page + 1
-          );
-          pagesFetched += rest.pagesFetched;
-          currentList = mergeProducts(firstPage.list, rest.list);
+          // 前 scanPages 页已提前遇到空页时说明列表到底了，不用再补抓；
+          // 否则从下一页继续翻到空页或全量上限
+          if (
+            pagesFetched >= scanPages &&
+            scanPages < MAX_TAB_FULL_SCAN_PAGE_COUNT
+          ) {
+            const rest = await fetchPages(
+              MAX_TAB_FULL_SCAN_PAGE_COUNT - scanPages,
+              page + scanPages
+            );
+            pagesFetched += rest.pagesFetched;
+            currentList = mergeProducts(scanned.list, rest.list);
+          }
 
           console.log(
-            `[Tab监控] 首页发现新商品，执行全量抓取：翻页 ${pagesFetched} 页，抓取 ${currentList.length} 个商品，Tab ID: ${tabId}`
+            `[Tab监控] 前 ${scanPages} 页发现新商品，执行全量抓取：翻页 ${pagesFetched} 页，抓取 ${currentList.length} 个商品，Tab ID: ${tabId}`
           );
         }
 
         checkCount++;
 
         // 观测首页排序：新商品插到第几位、老商品怎么被挤走
-        observeFirstPageOrder(firstPage.list, checkCount);
+        observeFirstPageOrder(scanned.list.slice(0, pageSize), checkCount);
 
         if (mode === 'diff') {
           if (!didFullScan) {
-            // 首页没有新商品：不翻页，也不做对比（下架等变化留到下次全量时再算）
+            // 前 scanPages 页没有新商品：不翻页，也不做对比（下架等变化留到下次全量时再算）
             console.log(
-              `[Tab监控] 首页无新商品，跳过本轮对比，Tab ID: ${tabId}, 当前商品数: ${currentList.length}`
+              `[Tab监控] 前 ${scanPages} 页无新商品，跳过本轮对比，Tab ID: ${tabId}, 当前商品数: ${currentList.length}`
             );
 
             if (resultCallback) {
@@ -1263,7 +1299,7 @@ export const createCancellableTabMonitor = (
 
           // 全量抓取后对账在售状态：列表接口只返回有货商品，单条看恒为有货，
           // 只有「本次全量 vs 历史已见」才能判定下架。仅在本轮确实翻页抓全时执行，
-          // 否则只抓了第一页，会把后面页的已见商品误标成无货。
+          // 否则只抓了前几页，会把后面页的已见商品误标成无货。
           if (didFullScan) {
             const presentKeys = new Set(currentList.map(dedupeKey));
             const updates = reconcileSeenStock(seenProducts, presentKeys);
@@ -1288,8 +1324,8 @@ export const createCancellableTabMonitor = (
               `[Tab监控] 本轮发现 ${newlySeen.length} 个新商品，累计待提醒 ${pendingNewProducts.length}/${minChangeCount}，Tab ID: ${tabId}`
             );
 
-            // 新商品在本轮列表中的位置：首页无新商品时不会翻页，只有 20 个；
-            // 出现 >20 的位置，说明是首页有新商品触发全量后、在靠后页码里发现的
+            // 新商品在本轮列表中的位置：这几页无新商品时不会继续翻页，只覆盖前 scanPages 页；
+            // 出现 >scanPages*pageSize 的位置，说明是前几页有新商品触发全量后、在靠后页码里发现的
             const newPositions = newlySeen.map(entry => {
               const index = currentList.findIndex(
                 item => item.productId === entry.productId

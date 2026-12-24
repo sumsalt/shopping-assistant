@@ -307,6 +307,7 @@ const configChips = computed(() => {
   const chips: string[] = []
   if (config.interval) chips.push(`每 ${config.interval} 秒`)
   if (config.duration) chips.push(`最多 ${formatDuration(config.duration)}`)
+  if (config.scanPages) chips.push(`每轮查 ${config.scanPages} 页`)
   return chips
 })
 </script>

@@ -7,6 +7,7 @@
 
 import {
   createCancellableTabMonitor,
+  normalizeTabScanPages,
   tabDedupeKey,
   MAX_TAB_SEEN_PRODUCTS,
   type TabMonitorConfig,
@@ -110,6 +111,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
           ...(body?.config?.pageSize !== undefined ? { pageSize: normalizePageSize(body.config.pageSize) } : {}),
+          scanPages: normalizeTabScanPages(body?.config?.scanPages),
           ...(body?.config?.sort !== undefined ? { sort: num(body.config.sort, 1) } : {}),
           ...(body?.config?.minPrice !== undefined ? { minPrice: num(body.config.minPrice, 0) } : {}),
           ...(body?.config?.maxPrice !== undefined ? { maxPrice: num(body.config.maxPrice, 0) } : {}),
@@ -177,6 +179,12 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     const interval = normalizeInterval(state.config.interval)
     if (state.config.interval !== interval) {
       state.config.interval = interval
+    }
+
+    // 每轮扫描页数同样归一：老任务没有该字段，按默认 5 页写回
+    const scanPages = normalizeTabScanPages(state.config.scanPages)
+    if (state.config.scanPages !== scanPages) {
+      state.config.scanPages = scanPages
     }
 
     const config: TabMonitorConfig = {
@@ -367,6 +375,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         interval: state.config.interval,
         duration: state.config.duration,
         mode: state.config.mode,
+        scanPages: state.config.scanPages,
         ...(state.config.source === 'coupon' && state.config.couponId
           ? { couponId: state.config.couponId }
           : {}),
