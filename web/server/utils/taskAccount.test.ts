@@ -130,11 +130,27 @@ describe('resolveTaskEgress（任务出口展示）', () => {
     expect(resolveTaskEgress({ secret: { uid: 'u1', token: 't1' } as never })).toEqual({})
   })
 
-  it('收藏夹通道没有 secret，按绑定账号当前出口判断', () => {
-    store.accounts = [account({ id: 'acc_1', egressKey: 'proxy-1' })]
-    expect(resolveTaskEgress({ accountId: 'acc_1' })).toEqual({ egressKey: 'proxy-1' })
-    store.accounts = [account({ id: 'acc_1', localAddress: '10.0.0.12' })]
-    expect(resolveTaskEgress({ accountId: 'acc_1' })).toEqual({ localAddress: '10.0.0.12' })
+  it('收藏夹通道没有 secret，优先按任务固化的收藏夹账号当前出口判断', () => {
+    store.accounts = [
+      account({ id: 'collection_acc', egressKey: 'proxy-1' }),
+      account({ id: 'order_acc', egressKey: 'proxy-2' }),
+    ]
+    // 监控扫描由收藏夹账号执行，出口与下单账号不同时以收藏夹账号为准
+    expect(
+      resolveTaskEgress({
+        accountId: 'order_acc',
+        state: { collection: { accountId: 'collection_acc' } },
+      })
+    ).toEqual({ egressKey: 'proxy-1' })
+    // 没有收藏夹账号（历史任务）时退回下单账号
+    expect(resolveTaskEgress({ accountId: 'order_acc' })).toEqual({ egressKey: 'proxy-2' })
+    store.accounts = [account({ id: 'collection_acc', localAddress: '10.0.0.12' })]
+    expect(
+      resolveTaskEgress({
+        accountId: 'order_acc',
+        state: { collection: { accountId: 'collection_acc' } },
+      })
+    ).toEqual({ localAddress: '10.0.0.12' })
     expect(resolveTaskEgress({ accountId: 'missing' })).toEqual({})
   })
 })
