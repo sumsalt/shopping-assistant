@@ -173,14 +173,17 @@ const statusFilterModel = computed({
   set: (value: string | number) => emit('update:modelValue', value as TaskStatusFilter),
 })
 
-/** 账号下拉：前置"全部账号"，其余选项把数量拼进文案 */
-const accountFilterOptions = computed(() => [
-  { value: 'all' as TaskAccountFilter, label: `全部账号（${props.total}）` },
-  ...props.accountOptions.map(option => ({
-    value: option.value,
-    label: `${option.label}（${option.count}）`,
-  })),
-])
+/** 账号下拉：前置"全部账号"，数量按当前其他筛选条件（出口/状态/搜索）统计 */
+const accountFilterOptions = computed(() => {
+  const scopedTotal = props.accountOptions.reduce((sum, option) => sum + option.count, 0)
+  return [
+    { value: 'all' as TaskAccountFilter, label: `全部账号（${scopedTotal}）` },
+    ...props.accountOptions.map(option => ({
+      value: option.value,
+      label: `${option.label}（${option.count}）`,
+    })),
+  ]
+})
 
 const accountFilterModel = computed({
   get: () => props.accountFilter,

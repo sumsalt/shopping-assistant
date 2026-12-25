@@ -60,18 +60,42 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
   const egressFilterEnabled = computed(
     () => options.egressFilter === true && Boolean(currentEgressLabel.value)
   )
-  /** 账号选项基于全量任务，与状态筛选正交，切换状态时账号选项保持稳定 */
-  const accountOptions = computed(() => collectAccountOptions(tasks.value))
-  const filteredTasks = computed(() => {
-    const base = filterTasksByQuery(
-      filterTasksByAccount(filterTasksByStatus(tasks.value, statusFilter.value), accountFilter.value),
+  /** 出口筛选后的范围：后续状态、账号、搜索都在此范围上继续过滤 */
+  const egressScopedTasks = computed(() =>
+    onlyCurrentEgress.value && egressFilterEnabled.value
+      ? filterTasksByCurrentEgress(tasks.value, configStore.ingress)
+      : tasks.value
+  )
+  /**
+   * 账号选项：受出口、状态、搜索影响，但不受账号筛选自身影响
+   * （选中某账号后，下拉里仍能看到其他账号及各自条数，便于直接切换）
+   */
+  const accountOptions = computed(() =>
+    collectAccountOptions(
+      filterTasksByQuery(filterTasksByStatus(egressScopedTasks.value, statusFilter.value), searchQuery.value)
+    )
+  )
+  const filteredTasks = computed(() =>
+    filterTasksByQuery(
+      filterTasksByAccount(
+        filterTasksByStatus(egressScopedTasks.value, statusFilter.value),
+        accountFilter.value
+      ),
       searchQuery.value
     )
-    return onlyCurrentEgress.value && egressFilterEnabled.value
-      ? filterTasksByCurrentEgress(base, configStore.ingress)
-      : base
-  })
-  const statusCounts = computed<TaskStatusCounts>(() => countTasksByStatus(tasks.value))
+  )
+  /**
+   * 状态计数：受出口、账号、搜索影响，但不受状态筛选自身影响
+   * （与其他筛选项联动：选了账号/出口/关键词后，状态下拉只统计这批任务）
+   */
+  const statusCounts = computed<TaskStatusCounts>(() =>
+    countTasksByStatus(
+      filterTasksByQuery(
+        filterTasksByAccount(egressScopedTasks.value, accountFilter.value),
+        searchQuery.value
+      )
+    )
+  )
 
   /** 批量删除：只允许操作已结束（完成 / 停止）的任务，运行中的不参与勾选 */
   const selectionMode = ref(false)
