@@ -11,7 +11,14 @@
       :total="tasks.length"
       :counts="statusCounts"
       :account-options="accountOptions"
+      :visible-count="filteredTasks.length"
+      :running-count="runningInView.length"
+      :stopped-count="stoppedInView.length"
+      :deletable-count="terminalInView.length"
+      :batch-busy="isBulkStopping || isBulkRestarting || isBulkRestartingStopped"
       @refresh="fetchTasks()"
+      @stop-running="handleStopAll"
+      @restart-stopped="handleRestartStoppedAll"
     >
       <template #actions>
         <UiButton size="sm" @click="navigateTo('/stock/check')">
@@ -138,12 +145,16 @@ const {
   toggleSelectAllCompleted,
   exitSelection,
   removeSelected,
+  stopAllRunning,
+  restartAllStopped,
+  runningInView,
+  stoppedInView,
+  terminalInView,
+  isBulkStopping,
+  isBulkRestarting,
+  isBulkRestartingStopped,
+  resetFilters,
 } = useTaskList(taskEndpoint('timed-order'))
-
-const resetFilters = () => {
-  statusFilter.value = 'all'
-  accountFilter.value = 'all'
-}
 
 const confirmDialog = useConfirmDialog()
 
@@ -186,6 +197,32 @@ const handleBulkDelete = async () => {
     cancelText: '取消',
   })
   if (confirmed) await removeSelected()
+}
+
+/** 批量停止：只处理当前筛选结果里的运行中任务 */
+const handleStopAll = async () => {
+  const count = runningInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmDialog.confirm({
+    title: '停止运行中任务',
+    message: `确定停止当前筛选结果里的 ${count} 个运行中任务吗？任务会保留在列表中，可随时重新启动。`,
+    confirmText: '停止',
+    cancelText: '取消',
+  })
+  if (confirmed) await stopAllRunning()
+}
+
+/** 批量重新启动：只处理当前筛选结果里的已停止任务 */
+const handleRestartStoppedAll = async () => {
+  const count = stoppedInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmDialog.confirm({
+    title: '重新启动已停止任务',
+    message: `确定重新启动当前筛选结果里的 ${count} 个已停止任务吗？计划时间已过的会自动顺延到 5 分钟后。`,
+    confirmText: '重新启动',
+    cancelText: '取消',
+  })
+  if (confirmed) await restartAllStopped()
 }
 
 onMounted(fetchTasks)

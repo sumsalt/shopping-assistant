@@ -167,3 +167,26 @@ describe('TaskService.restartMany 批量重发运行中的任务', () => {
     expect(result.failed[0].taskId).toBe('stock_missing')
   })
 })
+
+describe('TaskService.restartStoppedMany 批次重启已停止任务', () => {
+  it('只重新启动 stopped 的任务，运行中与已完成跳过', async () => {
+    const registry = new TaskRegistry<FakeState>('stock')
+    const service = new TaskService(makeDefinition(true), registry)
+    const stopped = makeRecord('stock_s1', 'stopped')
+    const running = makeRecord('stock_r1', 'running')
+    const done = makeRecord('stock_c1', 'completed')
+    registry.add(stopped)
+    registry.add(running)
+    registry.add(done)
+
+    const result = await service.restartStoppedMany('u1', [stopped.id, running.id, done.id])
+
+    expect(result.restarted).toEqual([stopped.id])
+    expect(result.failed).toEqual([
+      { taskId: running.id, message: '任务未处于已停止状态，未重新发起' },
+      { taskId: done.id, message: '任务未处于已停止状态，未重新发起' },
+    ])
+    expect(registry.get(stopped.id)).toBeNull()
+    expect(registry.all().filter(item => item.status === 'running')).toHaveLength(2)
+  })
+})

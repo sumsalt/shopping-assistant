@@ -49,8 +49,10 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
   const accountFilter = ref<TaskAccountFilter>('all')
   /** 关键词搜索：商品名 / 货号 / 任务 ID / 账号 / 订单号，前端本地过滤，不发请求 */
   const searchQuery = ref('')
+  /** 价格/到货监控默认只看当前出口，仍可在工具栏手动关闭 */
+  const defaultOnlyCurrentEgress = options.egressFilter === true
   /** 只看当前出口：按任务实际出口（出口线路 key / 旧网卡地址）过滤 */
-  const onlyCurrentEgress = ref(false)
+  const onlyCurrentEgress = ref(defaultOnlyCurrentEgress)
   const currentEgressLabel = computed(
     () =>
       resolveCurrentEgressKey(configStore.ingress) ||
@@ -96,6 +98,14 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
       )
     )
   )
+
+  /** 清空全部筛选条件；出口筛选回到页面默认值（价格/到货默认只看当前出口） */
+  const resetFilters = (): void => {
+    statusFilter.value = 'all'
+    accountFilter.value = 'all'
+    searchQuery.value = ''
+    onlyCurrentEgress.value = defaultOnlyCurrentEgress
+  }
 
   /** 批量删除：只允许操作已结束（完成 / 停止）的任务，运行中的不参与勾选 */
   const selectionMode = ref(false)
@@ -233,50 +243,138 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
     }
   }
 
-  /** 当前筛选结果里运行中的任务：一键重发的作用范围就是用户看到的这一批 */
-  const runningInView = computed(() => filteredTasks.value.filter(task => task.status === 'running'))
+  /** 批量接口单次最多 200 个任务，前端按 100 个一批串行提交，避免超限 */
+  const BULK_CHUNK_SIZE = 100
+  const chunkIds = (ids: string[]): string[][] => {
+    const batches: string[][] = []
+    for (let index = 0; index < ids.length; index += BULK_CHUNK_SIZE) {
+      batches.push(ids.slice(index, index + BULK_CHUNK_SIZE))
+    }
+    return batches
+  }
+
+  type BulkFailure = { taskId: string; message: string }
+
+  /** 当前筛选结果里运行中的任务：批量停止 / 重发的作用范围 */
+  const runningInView = computed(() =>
+    filteredTasks.value.filter(task => task.status === 'running')
+  )
+  /** 当前筛选结果里已停止的任务：批量重新启动的作用范围 */
+  const stoppedInView = computed(() =>
+    filteredTasks.value.filter(task => task.status === 'stopped')
+  )
+  /** 当前筛选结果里可删除（非运行中）的任务：批量删除入口的启用条件 */
+  const terminalInView = computed(() =>
+    filteredTasks.value.filter(task => task.status !== 'running')
+  )
+
+  const isBulkStopping = ref(false)
   const isBulkRestarting = ref(false)
+  const isBulkRestartingStopped = ref(false)
 
   /**
-   * 一键重新发起当前列表里所有运行中的任务
+   * 批量重发公共实现
    *
-   * 与批量删除同一模式：一次请求交给服务端逐个重发，服务端复核所有权与状态；
-   * 未在运行的任务回传原因，前端刷新列表并提示「部分未重发」。
+   * 一次请求交给服务端逐个重发，服务端复核所有权与状态；分片提交避免单次超限。
+   * 重发会重建任务（新 id），完成后直接重拉列表而不是本地替换。
    */
+  const restartBulk = async (
+    path: 'restart-batch' | 'restart-stopped-batch',
+    ids: string[],
+    mode: 'running' | 'stopped'
+  ): Promise<boolean> => {
+    const action = mode === 'running' ? '重新发起' : '重新启动'
+    const successNoun = mode === 'running' ? '运行中任务' : '已停止任务'
+    try {
+      let restartedCount = 0
+      const failures: BulkFailure[] = []
+      for (const batch of chunkIds(ids)) {
+        const response = await $fetch<
+          ApiResponse<{ restarted: string[]; failed: BulkFailure[]; message: string }>
+        >(`${baseUrl}/${path}`, { method: 'POST', body: { taskIds: batch } })
+        if (!response.success || !response.data) {
+          toast.error(response.error?.message || `批量${action}失败`)
+          await fetchTasks()
+          return false
+        }
+        restartedCount += response.data.restarted.length
+        failures.push(...(response.data.failed ?? []))
+      }
+      await fetchTasks()
+      if (failures.length > 0) {
+        toast.warning(
+          `已${action} ${restartedCount} 个任务，${failures.length} 个未${action}：${failures[0].message}`
+        )
+      } else {
+        toast.success(`已${action} ${restartedCount} 个${successNoun}`)
+      }
+      return true
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '网络请求失败')
+      await fetchTasks()
+      return false
+    }
+  }
+
+  /** 批量重新发起当前筛选结果里运行中的任务 */
   const restartAllRunning = async (): Promise<boolean> => {
     const ids = runningInView.value.map(task => task.id)
     if (ids.length === 0) return false
     isBulkRestarting.value = true
     try {
-      const response = await $fetch<
-        ApiResponse<{
-          restarted: string[]
-          failed: Array<{ taskId: string; message: string }>
-          message: string
-        }>
-      >(`${baseUrl}/restart-batch`, { method: 'POST', body: { taskIds: ids } })
+      return await restartBulk('restart-batch', ids, 'running')
+    } finally {
+      isBulkRestarting.value = false
+    }
+  }
 
-      if (!response.success || !response.data) {
-        toast.error(response.error?.message || '批量重新发起失败')
-        return false
+  /** 批量重新启动当前筛选结果里已停止的任务 */
+  const restartAllStopped = async (): Promise<boolean> => {
+    const ids = stoppedInView.value.map(task => task.id)
+    if (ids.length === 0) return false
+    isBulkRestartingStopped.value = true
+    try {
+      return await restartBulk('restart-stopped-batch', ids, 'stopped')
+    } finally {
+      isBulkRestartingStopped.value = false
+    }
+  }
+
+  /** 批量停止当前筛选结果里运行中的任务 */
+  const stopAllRunning = async (): Promise<boolean> => {
+    const ids = runningInView.value.map(task => task.id)
+    if (ids.length === 0) return false
+    isBulkStopping.value = true
+    try {
+      let stoppedCount = 0
+      const failures: BulkFailure[] = []
+      for (const batch of chunkIds(ids)) {
+        const response = await $fetch<
+          ApiResponse<{ stopped: string[]; failed: BulkFailure[]; message: string }>
+        >(`${baseUrl}/stop-batch`, { method: 'POST', body: { taskIds: batch } })
+        if (!response.success || !response.data) {
+          toast.error(response.error?.message || '批量停止失败')
+          await fetchTasks()
+          return false
+        }
+        stoppedCount += response.data.stopped.length
+        failures.push(...(response.data.failed ?? []))
       }
-
-      // 重发会重建任务（新 id），直接重拉列表而不是本地替换
       await fetchTasks()
-      const failed = response.data.failed ?? []
-      if (failed.length > 0) {
+      if (failures.length > 0) {
         toast.warning(
-          `已重新发起 ${response.data.restarted.length} 个任务，${failed.length} 个未重发：${failed[0].message}`
+          `已停止 ${stoppedCount} 个运行中任务，${failures.length} 个未停止：${failures[0].message}`
         )
       } else {
-        toast.success(`已重新发起 ${response.data.restarted.length} 个运行中任务`)
+        toast.success(`已停止 ${stoppedCount} 个运行中任务`)
       }
       return true
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '网络请求失败')
+      await fetchTasks()
       return false
     } finally {
-      isBulkRestarting.value = false
+      isBulkStopping.value = false
     }
   }
 
@@ -332,11 +430,18 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
     fetchTasks,
     remove,
     removeSelected,
+    stopAllRunning,
     restartAllRunning,
+    restartAllStopped,
     runningInView,
+    stoppedInView,
+    terminalInView,
+    isBulkStopping,
     isBulkRestarting,
+    isBulkRestartingStopped,
     stop,
     restart,
+    resetFilters,
     statusFilter,
     accountFilter,
     searchQuery,

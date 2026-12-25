@@ -132,6 +132,78 @@ export const restartTaskHandler = <S>(service: TaskService<S>) =>
     return createSuccessResponse(payload)
   })
 
+/** 批量接口的 taskId 入参清洗：去空、去重，保持请求顺序 */
+const normalizeBatchTaskIds = (body: any): string[] => {
+  const raw: unknown[] = Array.isArray(body?.taskIds) ? body.taskIds : []
+  return [
+    ...new Set(
+      raw
+        .filter((id): id is string => typeof id === 'string' && id.trim() !== '')
+        .map(id => id.trim())
+    ),
+  ]
+}
+
+/**
+ * 批量停止运行中的任务
+ *
+ * 只停 status=running 的任务：已结束的任务跳过并回传原因；
+ * 逐个停止，单个失败不影响其余任务。
+ */
+export const stopTasksHandler = <S>(service: TaskService<S>) =>
+  safeHandler(`批量停止${service.definition.label}任务`, async event => {
+    const user = requireUser(event)
+    if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
+
+    const taskIds = normalizeBatchTaskIds(await readBody(event))
+    if (taskIds.length === 0) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '请选择要停止的任务')
+    if (taskIds.length > 200) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '一次最多停止 200 个任务')
+    }
+
+    const { stopped, failed } = service.stopMany(user.username, taskIds)
+    return createSuccessResponse({
+      stopped,
+      failed,
+      message:
+        failed.length > 0
+          ? `已停止 ${stopped.length} 个任务，${failed.length} 个未停止`
+          : `已停止 ${stopped.length} 个任务`,
+    })
+  })
+
+/**
+ * 批量重新启动已停止的任务
+ *
+ * 只处理 status=stopped 的任务：运行中 / 已完成的任务跳过并回传原因。
+ * 逐个重发，单个失败（唯一性冲突、凭证失效等）不影响其余任务。
+ */
+export const restartStoppedTasksHandler = <S>(service: TaskService<S>) =>
+  safeHandler(`批量重新启动${service.definition.label}任务`, async event => {
+    const user = requireUser(event)
+    if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
+
+    const taskIds = normalizeBatchTaskIds(await readBody(event))
+    if (taskIds.length === 0) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '请选择要重新启动的任务')
+    }
+    if (taskIds.length > 200) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '一次最多重新启动 200 个任务')
+    }
+
+    const { ingress } = await requestIngress(event)
+    const { restarted, failed } = await service.restartStoppedMany(user.username, taskIds, ingress)
+
+    return createSuccessResponse({
+      restarted,
+      failed,
+      message:
+        failed.length > 0
+          ? `已重新启动 ${restarted.length} 个任务，${failed.length} 个未重新启动`
+          : `已重新启动 ${restarted.length} 个任务`,
+    })
+  })
+
 /**
  * 批量删除已结束的任务
  *

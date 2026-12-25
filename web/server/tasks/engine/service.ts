@@ -245,14 +245,51 @@ export class TaskService<S> {
     taskIds: string[],
     ingress?: { publicIp: string; localAddress: string }
   ): Promise<{ restarted: string[]; failed: Array<{ taskId: string; message: string }> }> {
+    return this.restartManyWithFilter(
+      username,
+      taskIds,
+      ingress,
+      status => status === 'running',
+      '任务未在运行，未重新发起'
+    )
+  }
+
+  /**
+   * 批量重新启动已停止的任务
+   *
+   * 只处理 status=stopped 的记录：运行中 / 已完成的任务跳过并回传原因。
+   * 与重发运行中同一套逐个重发逻辑，单个失败不影响其余任务。
+   */
+  async restartStoppedMany(
+    username: string,
+    taskIds: string[],
+    ingress?: { publicIp: string; localAddress: string }
+  ): Promise<{ restarted: string[]; failed: Array<{ taskId: string; message: string }> }> {
+    return this.restartManyWithFilter(
+      username,
+      taskIds,
+      ingress,
+      status => status === 'stopped',
+      '任务未处于已停止状态，未重新发起'
+    )
+  }
+
+  /** 批量重发的公共实现：按状态白名单筛选，逐个重发并收集失败原因 */
+  private async restartManyWithFilter(
+    username: string,
+    taskIds: string[],
+    ingress: { publicIp: string; localAddress: string } | undefined,
+    eligible: (status: TaskRecordBase<S>['status']) => boolean,
+    ineligibleMessage: string
+  ): Promise<{ restarted: string[]; failed: Array<{ taskId: string; message: string }> }> {
     const restarted: string[] = []
     const failed: Array<{ taskId: string; message: string }> = []
 
     for (const taskId of taskIds) {
       try {
         const record = this.requireOwned(username, taskId, '重新发起')
-        if (record.status !== 'running') {
-          failed.push({ taskId, message: '任务未在运行，未重新发起' })
+        if (!eligible(record.status)) {
+          failed.push({ taskId, message: ineligibleMessage })
           continue
         }
         await this.restart(username, taskId, ingress)
@@ -266,6 +303,39 @@ export class TaskService<S> {
     }
 
     return { restarted, failed }
+  }
+
+  /**
+   * 批量停止运行中的任务
+   *
+   * 只处理 status=running 的记录：已停止 / 已完成的任务跳过并回传原因。
+   * 逐个停止，单个失败不影响其余任务。
+   */
+  stopMany(
+    username: string,
+    taskIds: string[]
+  ): { stopped: string[]; failed: Array<{ taskId: string; message: string }> } {
+    const stopped: string[] = []
+    const failed: Array<{ taskId: string; message: string }> = []
+
+    for (const taskId of taskIds) {
+      try {
+        const record = this.requireOwned(username, taskId, '停止')
+        if (record.status !== 'running') {
+          failed.push({ taskId, message: '任务未在运行，无法停止' })
+          continue
+        }
+        this.stop(username, taskId)
+        stopped.push(taskId)
+      } catch (error) {
+        failed.push({
+          taskId,
+          message: error instanceof Error ? error.message : '停止失败',
+        })
+      }
+    }
+
+    return { stopped, failed }
   }
 
   /**

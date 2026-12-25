@@ -11,7 +11,14 @@
       :total="tasks.length"
       :counts="statusCounts"
       :account-options="accountOptions"
+      :visible-count="filteredTasks.length"
+      :running-count="runningInView.length"
+      :stopped-count="stoppedInView.length"
+      :deletable-count="terminalInView.length"
+      :batch-busy="isBulkStopping || isBulkRestarting || isBulkRestartingStopped"
       @refresh="fetchTasks()"
+      @stop-running="handleStopAll"
+      @restart-stopped="handleRestartStoppedAll"
     >
       <template #actions>
         <UiButton size="sm" @click="showAddDialog = true">新增监控</UiButton>
@@ -440,13 +447,12 @@ definePageMeta({ title: 'Tab 监控任务', keepalive: true })
 const router = useRouter()
 const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
   selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
-  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected } =
+  isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected,
+  stopAllRunning, restartAllStopped,
+  runningInView, stoppedInView, terminalInView,
+  isBulkStopping, isBulkRestarting, isBulkRestartingStopped,
+  resetFilters } =
   useTaskList(taskEndpoint('tab'))
-
-const resetFilters = () => {
-  statusFilter.value = 'all'
-  accountFilter.value = 'all'
-}
 const { fetchSeenProducts } = useTabSeen()
 const { isMobileViewport, openYishouProduct } = useYishouApp()
 const { danger: confirmDelete, warning: confirmRestart, confirm } = useConfirmDialog()
@@ -1114,6 +1120,28 @@ const formatSeenClock = (iso: string): string => {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return '-'
   return `${pad2(date.getHours())}:${pad2(date.getMinutes())}`
+}
+
+/** 批量停止：只处理当前筛选结果里的运行中任务 */
+const handleStopAll = async () => {
+  const count = runningInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmRestart(
+    `确定停止当前筛选结果里的 ${count} 个运行中任务吗？任务会保留在列表中，可随时重新启动。`,
+    '停止运行中任务'
+  )
+  if (confirmed) await stopAllRunning()
+}
+
+/** 批量重新启动：只处理当前筛选结果里的已停止任务 */
+const handleRestartStoppedAll = async () => {
+  const count = stoppedInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmRestart(
+    `确定重新启动当前筛选结果里的 ${count} 个已停止任务吗？任务会按当前激活账号重新开始，监控进度与记录会重置。`,
+    '重新启动已停止任务'
+  )
+  if (confirmed) await restartAllStopped()
 }
 
 onMounted(async () => {

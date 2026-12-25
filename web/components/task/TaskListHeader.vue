@@ -1,50 +1,13 @@
 <template>
   <LayoutPageHeader :title="title" :description="description">
     <template #actions>
-      <!-- 搜索：前端本地过滤，匹配商品名 / 货号 / 任务 ID / 账号 / 订单号 -->
-      <div v-if="total > 0" class="w-44 sm:w-56">
-        <UiInput
-          :model-value="searchQuery"
-          type="search"
-          size="sm"
-          placeholder="搜索商品 / 货号 / 订单号"
-          clearable
-          aria-label="搜索任务"
-          @update:model-value="emit('update:searchQuery', $event)"
-        />
-      </div>
-      <!-- 状态筛选：下拉形式，与刷新等操作按钮同一行 -->
-      <UiSelect
-        v-if="total > 0"
-        v-model="statusFilterModel"
-        :options="filterOptions"
-        size="sm"
-        :block="false"
-        max-width="9rem"
-        aria-label="按状态筛选任务"
-      />
-      <!-- 账号筛选：按任务绑定的账号过滤，选项由列表数据聚合 -->
-      <UiSelect
-        v-if="total > 0"
-        v-model="accountFilterModel"
-        :options="accountFilterOptions"
-        size="sm"
-        :block="false"
-        max-width="9rem"
-        aria-label="按账号筛选任务"
-      />
-      <!-- 只看当前出口：按任务实际出口（出口线路 key / 旧网卡地址）过滤 -->
       <UiButton
-        v-if="showEgressFilter && total > 0 && currentEgressLabel"
         class="shrink-0"
-        :variant="onlyCurrentEgress ? 'primary' : 'outline'"
+        variant="outline"
         size="sm"
-        :title="`只看当前出口（${currentEgressLabel}）的任务`"
-        @click="emit('update:onlyCurrentEgress', !onlyCurrentEgress)"
+        :disabled="isLoading"
+        @click="emit('refresh')"
       >
-        只看当前出口
-      </UiButton>
-      <UiButton class="shrink-0" variant="outline" size="sm" :disabled="isLoading" @click="emit('refresh')">
         <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path
             stroke-linecap="round"
@@ -55,46 +18,106 @@
         </svg>
         刷新
       </UiButton>
-      <!-- 一键重发：把当前列表里运行中的任务全部重新发起，服务端逐个复核状态 -->
-      <UiButton
-        v-if="total > 0 && allowRestartRunning"
-        class="shrink-0"
-        variant="outline"
-        size="sm"
-        :disabled="isLoading || !restartableCount"
-        :loading="restarting"
-        :title="
-          !restartableCount
-            ? '当前列表没有运行中的任务'
-            : `重新发起当前列表 ${restartableCount} 个运行中的任务`
-        "
-        @click="emit('restartRunning')"
-      >
-        重发运行中<template v-if="restartableCount">（{{ restartableCount }}）</template>
-      </UiButton>
-      <!-- 批量删除入口：只在有任务时出现，进入后可勾选已结束的任务 -->
-      <UiButton
-        v-if="total > 0"
-        class="shrink-0"
-        :variant="bulkMode ? 'primary' : 'outline'"
-        size="sm"
-        :disabled="isLoading || counts.completed + counts.stopped === 0"
-        :title="counts.completed + counts.stopped === 0 ? '没有可删除的已结束任务' : '批量删除已结束的任务'"
-        @click="emit('update:bulkMode', !bulkMode)"
-      >
-        {{ bulkMode ? '退出批量' : '批量删除' }}
-      </UiButton>
       <slot name="actions" />
     </template>
   </LayoutPageHeader>
+
+  <!-- 筛选 + 批量操作工具栏：标题区只保留刷新与页面主操作，避免按钮堆叠 -->
+  <div
+    v-if="total > 0"
+    class="mb-4 flex flex-wrap items-center gap-2 rounded-xl border border-gray-200 bg-white px-3 py-2.5 shadow-sm"
+  >
+    <!-- 搜索：前端本地过滤，匹配商品名 / 货号 / 任务 ID / 账号 / 订单号 -->
+    <div class="min-w-[9rem] flex-1 sm:max-w-60">
+      <UiInput
+        :model-value="searchQuery"
+        type="search"
+        size="sm"
+        placeholder="搜索商品 / 货号 / 订单号"
+        clearable
+        aria-label="搜索任务"
+        @update:model-value="emit('update:searchQuery', $event)"
+      />
+    </div>
+
+    <!-- 状态筛选：数量按其他筛选条件联动统计 -->
+    <UiSelect
+      v-model="statusFilterModel"
+      :options="filterOptions"
+      size="sm"
+      :block="false"
+      max-width="9rem"
+      aria-label="按状态筛选任务"
+    />
+
+    <!-- 账号筛选：按任务绑定的账号过滤，选项由列表数据聚合 -->
+    <UiSelect
+      v-model="accountFilterModel"
+      :options="accountFilterOptions"
+      size="sm"
+      :block="false"
+      max-width="9rem"
+      aria-label="按账号筛选任务"
+    />
+
+    <!-- 只看当前出口：价格/到货监控默认开启，可按需关闭 -->
+    <button
+      v-if="showEgressFilter && currentEgressLabel"
+      type="button"
+      class="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors"
+      :class="
+        onlyCurrentEgress
+          ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+          : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'
+      "
+      :aria-pressed="onlyCurrentEgress"
+      :title="`只看当前出口（${currentEgressLabel}）的任务`"
+      @click="emit('update:onlyCurrentEgress', !onlyCurrentEgress)"
+    >
+      <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+        <path
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
+        />
+      </svg>
+      只看当前出口
+      <span
+        class="max-w-[6rem] truncate rounded px-1 font-mono text-[11px]"
+        :class="onlyCurrentEgress ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-500'"
+      >
+        {{ currentEgressLabel }}
+      </span>
+    </button>
+
+    <div class="ml-auto flex shrink-0 items-center gap-2">
+      <span class="hidden text-xs text-gray-400 tabular-nums md:inline">
+        当前 {{ visibleCount }} 个
+      </span>
+      <TaskBatchMenu
+        :running-count="runningCount"
+        :stopped-count="stoppedCount"
+        :deletable-count="deletableCount"
+        :allow-restart-running="allowRestartRunning"
+        :bulk-mode="bulkMode"
+        :busy="batchBusy"
+        @stop-running="emit('stopRunning')"
+        @restart-stopped="emit('restartStopped')"
+        @restart-running="emit('restartRunning')"
+        @toggle-bulk="emit('update:bulkMode', !bulkMode)"
+      />
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 任务列表页统一头部：标题 + 状态筛选下拉 + 统一刷新按钮
+ * 任务列表页统一头部
  *
- * 五个任务列表页（到货 / 价格 / Tab / 续期 / 定时下单）共用，保证按钮样式与筛选交互一致。
- * 各页特有的操作按钮（新增监控 / 新建任务）通过 actions 插槽追加。
+ * 五个任务列表页（到货 / 价格 / Tab / 续期 / 定时下单）共用：
+ * - 标题区：标题 + 说明，右侧只放刷新与各页主操作（actions 插槽）
+ * - 工具栏：搜索 / 状态 / 账号 / 出口筛选，以及收进菜单的批量操作
+ * 批量动作只作用于当前筛选结果，具体范围由页面的筛选后列表决定。
  */
 import {
   TASK_STATUS_VALUES,
@@ -106,32 +129,50 @@ import {
 import { getStatusText } from '@/utils/taskFormat'
 import { useConfigStore } from '@/stores/config'
 
-const props = defineProps<{
-  title: string
-  description?: string
-  isLoading: boolean
-  /** 任务总数（未筛选） */
-  total: number
-  counts: TaskStatusCounts
-  modelValue: TaskStatusFilter
-  /** 账号筛选项（由列表数据聚合） */
-  accountOptions: TaskAccountOption[]
-  accountFilter: TaskAccountFilter
-  /** 关键词搜索（前端本地过滤） */
-  searchQuery: string
-  /** 是否处于批量删除模式 */
-  bulkMode: boolean
-  /** 是否支持「一键重发运行中」（仅原地重建语义的任务类型开启） */
-  allowRestartRunning?: boolean
-  /** 当前筛选结果里运行中的任务数 */
-  restartableCount?: number
-  /** 批量重发进行中 */
-  restarting?: boolean
-  /** 是否显示「只看当前出口」筛选（价格监控 / 到货监控开启） */
-  showEgressFilter?: boolean
-  /** 是否只看当前出口 */
-  onlyCurrentEgress?: boolean
-}>()
+const props = withDefaults(
+  defineProps<{
+    title: string
+    description?: string
+    isLoading: boolean
+    /** 任务总数（未筛选） */
+    total: number
+    /** 当前筛选结果任务数 */
+    visibleCount?: number
+    counts: TaskStatusCounts
+    modelValue: TaskStatusFilter
+    /** 账号筛选项（由列表数据聚合） */
+    accountOptions: TaskAccountOption[]
+    accountFilter: TaskAccountFilter
+    /** 关键词搜索（前端本地过滤） */
+    searchQuery: string
+    /** 是否处于批量删除模式 */
+    bulkMode: boolean
+    /** 是否支持「重发运行中」（仅原地重建语义的任务类型开启） */
+    allowRestartRunning?: boolean
+    /** 当前筛选结果里运行中的任务数（批量停止/重发范围） */
+    runningCount?: number
+    /** 当前筛选结果里已停止的任务数（批量重新启动范围） */
+    stoppedCount?: number
+    /** 当前筛选结果里可删除（非运行中）的任务数 */
+    deletableCount?: number
+    /** 批量请求进行中 */
+    batchBusy?: boolean
+    /** 是否显示「只看当前出口」筛选（价格监控 / 到货监控开启） */
+    showEgressFilter?: boolean
+    /** 是否只看当前出口 */
+    onlyCurrentEgress?: boolean
+  }>(),
+  {
+    visibleCount: 0,
+    allowRestartRunning: false,
+    runningCount: 0,
+    stoppedCount: 0,
+    deletableCount: 0,
+    batchBusy: false,
+    showEgressFilter: false,
+    onlyCurrentEgress: false,
+  }
+)
 
 const emit = defineEmits<{
   'update:modelValue': [value: TaskStatusFilter]
@@ -140,6 +181,8 @@ const emit = defineEmits<{
   'update:bulkMode': [value: boolean]
   'update:onlyCurrentEgress': [value: boolean]
   refresh: []
+  stopRunning: []
+  restartStopped: []
   restartRunning: []
 }>()
 

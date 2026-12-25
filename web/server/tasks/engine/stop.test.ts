@@ -115,3 +115,28 @@ describe('TaskService.stop', () => {
     expect(() => service.stop('u1', record.id)).toThrow()
   })
 })
+
+describe('TaskService.stopMany 批量停止', () => {
+  it('只停止运行中的任务，其余跳过并回传原因', () => {
+    const registry = new TaskRegistry<FakeState>('renew')
+    const { definition } = makeDefinition()
+    const service = new TaskService(definition, registry)
+
+    const running = makeRecord()
+    const done = makeRecord()
+    done.id = 'renew_test_2'
+    done.status = 'completed'
+    registry.add(running)
+    registry.add(done)
+
+    const result = service.stopMany('u1', [running.id, done.id, 'missing'])
+
+    expect(result.stopped).toEqual([running.id])
+    expect(result.failed).toEqual([
+      { taskId: done.id, message: '任务未在运行，无法停止' },
+      { taskId: 'missing', message: '任务不存在' },
+    ])
+    expect(running.status).toBe('stopped')
+    expect(done.status).toBe('completed')
+  })
+})

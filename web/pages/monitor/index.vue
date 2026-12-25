@@ -14,9 +14,14 @@
       :counts="statusCounts"
       :account-options="accountOptions"
       :allow-restart-running="true"
-      :restartable-count="runningInView.length"
-      :restarting="isBulkRestarting"
+      :visible-count="filteredTasks.length"
+      :running-count="runningInView.length"
+      :stopped-count="stoppedInView.length"
+      :deletable-count="terminalInView.length"
+      :batch-busy="isBulkStopping || isBulkRestarting || isBulkRestartingStopped"
       @refresh="fetchTasks()"
+      @stop-running="handleStopAll"
+      @restart-stopped="handleRestartStoppedAll"
       @restart-running="handleRestartAll"
     />
 
@@ -106,15 +111,11 @@ definePageMeta({ title: '监控任务', keepalive: true })
 const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
   selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
   isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected,
-  restartAllRunning, runningInView, isBulkRestarting,
-  onlyCurrentEgress, egressFilterEnabled } =
+  stopAllRunning, restartAllRunning, restartAllStopped,
+  runningInView, stoppedInView, terminalInView,
+  isBulkStopping, isBulkRestarting, isBulkRestartingStopped,
+  onlyCurrentEgress, egressFilterEnabled, resetFilters } =
   useTaskList(taskEndpoint('stock'), { egressFilter: true })
-
-const resetFilters = () => {
-  statusFilter.value = 'all'
-  accountFilter.value = 'all'
-  onlyCurrentEgress.value = false
-}
 
 const { danger: confirmDelete, warning: confirmRestart } = useConfirmDialog()
 
@@ -151,6 +152,28 @@ const handleRestartAll = async () => {
     '重发运行中任务'
   )
   if (confirmed) await restartAllRunning()
+}
+
+/** 批量停止：只处理当前筛选结果里的运行中任务 */
+const handleStopAll = async () => {
+  const count = runningInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmRestart(
+    `确定停止当前筛选结果里的 ${count} 个运行中任务吗？任务会保留在列表中，可随时重新启动。`,
+    '停止运行中任务'
+  )
+  if (confirmed) await stopAllRunning()
+}
+
+/** 批量重新启动：只处理当前筛选结果里的已停止任务 */
+const handleRestartStoppedAll = async () => {
+  const count = stoppedInView.value.length
+  if (count === 0) return
+  const confirmed = await confirmRestart(
+    `确定重新启动当前筛选结果里的 ${count} 个已停止任务吗？任务会按当前激活账号重新开始，监控进度与记录会重置。`,
+    '重新启动已停止任务'
+  )
+  if (confirmed) await restartAllStopped()
 }
 
 onMounted(fetchTasks)
