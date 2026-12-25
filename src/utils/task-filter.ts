@@ -135,7 +135,8 @@ export const resolveCurrentLocalAddress = (ingress?: TaskEgressIngress | null): 
  * 按「当前入口的出口」过滤任务
  *
  * - 当前入口带 egress 参数：只保留出口线路 key 相同的任务；
- * - 旧入口（无 egress 参数、有网卡地址）：只保留未绑定出口线路、且网卡地址相同的任务；
+ * - 主服务器直连入口（无 egress 参数、有网卡地址）：匹配未走出口线路的任务，
+ *   包括旧网卡出口任务（网卡地址相同）和默认直连任务（无 egressKey、无 localAddress）；
  * - 入口信息无法识别：不做过滤，返回原数组。
  */
 export const filterTasksByCurrentEgress = (
@@ -146,7 +147,9 @@ export const filterTasksByCurrentEgress = (
   if (egressKey) return tasks.filter(task => task.egressKey === egressKey)
   const localAddress = resolveCurrentLocalAddress(ingress)
   if (localAddress) {
-    return tasks.filter(task => !task.egressKey && task.localAddress === localAddress)
+    return tasks.filter(
+      task => !task.egressKey && (!task.localAddress || task.localAddress === localAddress)
+    )
   }
   return tasks
 }

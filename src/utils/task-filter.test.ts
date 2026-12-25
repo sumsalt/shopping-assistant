@@ -194,6 +194,7 @@ describe('filterTasksByCurrentEgress', () => {
     makeSearchTask({ id: 'egress-1', egressKey: 'proxy-1' }),
     makeSearchTask({ id: 'egress-2', egressKey: 'proxy-2' }),
     makeSearchTask({ id: 'legacy-1', localAddress: '10.206.0.16' }),
+    makeSearchTask({ id: 'direct-1' }),
   ]
 
   it('按出口线路 key 过滤', () => {
@@ -203,11 +204,14 @@ describe('filterTasksByCurrentEgress', () => {
     expect(filterTasksByCurrentEgress(tasks, { egressKey: 'proxy-3' })).toEqual([])
   })
 
-  it('旧入口按网卡地址过滤，且不匹配出口线路任务', () => {
+  it('主服务器直连入口匹配无出口线路的任务（含默认直连与同网卡）', () => {
     expect(
       filterTasksByCurrentEgress(tasks, { localAddress: '10.206.0.16' }).map(t => t.id)
-    ).toEqual(['legacy-1'])
-    expect(filterTasksByCurrentEgress(tasks, { localAddress: '10.0.0.12' })).toEqual([])
+    ).toEqual(['legacy-1', 'direct-1'])
+    // 其他网卡入口只匹配默认直连，不匹配别的网卡任务
+    expect(
+      filterTasksByCurrentEgress(tasks, { localAddress: '10.0.0.12' }).map(t => t.id)
+    ).toEqual(['direct-1'])
   })
 
   it('入口没有出口信息时不过滤，返回原数组', () => {

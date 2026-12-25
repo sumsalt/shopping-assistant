@@ -46,7 +46,7 @@ npm run web:build           # 产物 web/.output
 
 ## 三、部署
 
-服务器：`ubuntu@43.143.118.204`，目录 `/var/www/shopping-assistant`，PM2 进程名 `shopping-assistant`，监听 3000。SSH 用密钥（见 `deploy.sh` 顶部配置），密码不在仓库里。
+服务器：`ubuntu@119.45.39.149`（主服务器，2026-12-26 起唯一应用入口），目录 `/var/www/shopping-assistant`，PM2 进程名 `shopping-assistant`，监听 3000。出口代理在 `43.143.118.204`、`1.13.23.184`（双 IP），`1.13.184.137` 已停用。SSH 用密码/密钥（见 `deploy.sh` 顶部配置），密码不在仓库里。
 
 ```bash
 bash deploy.sh deploy     # 构建 + 上传 + 重启（完整流程）

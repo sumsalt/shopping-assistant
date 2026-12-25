@@ -25,8 +25,8 @@
 ```bash
 npm run web:build
 cd web && sshpass -p '<服务器密码>' rsync -az --delete -e "ssh -o StrictHostKeyChecking=no" \
-  .output/ ubuntu@43.143.118.204:/var/www/shopping-assistant/.output.next/
-sshpass -p '<服务器密码>' ssh ubuntu@43.143.118.204 \
+  .output/ ubuntu@119.45.39.149:/var/www/shopping-assistant/.output.next/
+sshpass -p '<服务器密码>' ssh ubuntu@119.45.39.149 \
   'cd /var/www/shopping-assistant && rm -rf .output.prev && \
    if [ -d .output ]; then mv .output .output.prev; fi && mv .output.next .output && \
    pm2 restart shopping-assistant --update-env'
@@ -72,4 +72,6 @@ sshpass -p '<服务器密码>' ssh ubuntu@43.143.118.204 \
     - 恢复期：`restoreAllTasks` 用 `beginCollectionRestore/endCollectionRestore` 包住，所有任务订阅就绪后才统一拉起引擎。改收藏夹账号映射只影响新任务（老任务已固化账号），因此不再拦截保存。
     - 限制：收藏夹通道不能选 SKU、不支持券后价 / 折扣计算、价格只支持指定目标价（collection 时强制 triggerMode=price）。一商品只能有一个收藏夹监控。
 - 第三台服务器：`ubuntu@1.13.184.137`（密码同主线），应用目录同为 `/var/www/shopping-assistant`，PM2 名 `shopping-assistant`。初始化时同步了 `ecosystem.config.cjs` 与账号，任务库为空（故意不同步任务）。Nginx 反代 80 → 3000，本机 80 / 3000 均返回 302 → /login。
-- **部署必须覆盖三台**：`43.143.118.204`（主线）、`1.13.23.184`（实验机）、`1.13.184.137`（第三台）。三台都用 `.output.next → .output` 原子切换 + pm2 重载的同一套流程，不要只部署前两台。
+- **当前部署拓扑（2026-12-26 起）**：只有主服务器 `119.45.39.149`（`ubuntu`，目录 `/var/www/shopping-assistant`，PM2 `shopping-assistant`）跑应用；`43.143.118.204`、`1.13.23.184` 只跑出口代理（`egress-proxy-sh` / `egress-proxy-nj1` / `egress-proxy-nj2`，监听 10801），`1.13.184.137` 已停用（应用、nginx、代理均停）。
+  - 出口线路：`sh`（43.143.118.204，主服务器经 SSH 隧道 `egress-tunnel-sh.service` 127.0.0.1:10811 访问）、`nj-1`（1.13.23.184，内网 10.206.0.4:10801）、`nj-2`（119.45.202.128，内网 10.206.0.17:10801）；主服务器直连为 119.45.39.149（无 egress 参数）。
+  - 历史三台应用/实验机说明保留在下方仅作参考；旧任务库已合并到主服务器（2026-12-26），旧机数据库备份在各自 `/home/ubuntu/tasks-before-migration-20261226.db` 与主服 `/home/ubuntu/migration-backup/`。
