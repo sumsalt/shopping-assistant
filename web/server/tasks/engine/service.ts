@@ -7,7 +7,7 @@
 
 import { withEmailOrigin } from '@core'
 import type { TaskSummary } from '@core/contract'
-import { describeTaskAccount } from '../../utils/taskAccount'
+import { describeTaskAccount, resolveTaskEgress } from '../../utils/taskAccount'
 import { ErrorCode } from '../../utils/response'
 import { generateTaskId, TaskRegistry } from './registry'
 import { listRunningTasks } from './store'
@@ -124,7 +124,13 @@ export class TaskService<S> {
   project(record: TaskRecordBase<S>, options: TaskProjectOptions = {}): TaskSummary {
     const view = this.definition.project(record, options)
     const account = describeTaskAccount(record.userId, record.accountId, options.activeAccountId)
-    return account ? { ...view, account } : view
+    const egress = resolveTaskEgress(record)
+    return {
+      ...view,
+      ...(account ? { account } : {}),
+      ...(egress.egressKey ? { egressKey: egress.egressKey } : {}),
+      ...(egress.localAddress ? { localAddress: egress.localAddress } : {}),
+    }
   }
 
   /** 列表：只返回当前 schema 版本的任务，避免未迁移数据把页面打崩 */

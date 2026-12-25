@@ -84,3 +84,28 @@ export const resolveCurrentTaskAccount = (
     hasCredential: base.hasCredential,
   }
 }
+
+/**
+ * 解析任务当前请求出口（出口线路 key / 旧网卡地址）
+ *
+ * - 普通通道：任务创建或重发时把凭证与出口快照进 secret，按快照判断，之后账号换绑不会影响运行中的任务；
+ * - 收藏夹通道：不落 secret，按任务绑定账号当前的出口配置判断。
+ */
+export const resolveTaskEgress = (record: {
+  accountId?: string
+  secret?: AdapterConfig
+}): { egressKey?: string; localAddress?: string } => {
+  if (record.secret) {
+    const egressKey = String(record.secret.egressKey || '').trim()
+    if (egressKey) return { egressKey }
+    const localAddress = String(record.secret.localAddress || '').trim()
+    if (localAddress) return { localAddress }
+    return {}
+  }
+  const account = record.accountId ? getAccount(record.accountId) : null
+  const egressKey = String(account?.egressKey || '').trim()
+  if (egressKey) return { egressKey }
+  const localAddress = String(account?.localAddress || '').trim()
+  if (localAddress) return { localAddress }
+  return {}
+}

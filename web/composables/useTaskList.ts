@@ -18,14 +18,24 @@ import {
   collectAccountOptions,
   filterTasksByAccount,
   filterTasksByQuery,
+  filterTasksByCurrentEgress,
+  resolveCurrentEgressKey,
+  resolveCurrentLocalAddress,
   type TaskStatusFilter,
   type TaskStatusCounts,
   type TaskAccountFilter,
 } from '@core/utils/task-filter'
+import { useConfigStore } from '@/stores/config'
 import { useToast } from '@/composables/useToast'
 
-export const useTaskList = (baseUrl: string) => {
+export interface TaskListOptions {
+  /** 是否启用「只看当前出口」筛选（价格监控 / 到货监控使用） */
+  egressFilter?: boolean
+}
+
+export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
   const toast = useToast()
+  const configStore = useConfigStore()
 
   const tasks = ref<TaskSummary[]>([])
   const isLoading = ref(false)
@@ -39,14 +49,28 @@ export const useTaskList = (baseUrl: string) => {
   const accountFilter = ref<TaskAccountFilter>('all')
   /** 关键词搜索：商品名 / 货号 / 任务 ID / 账号 / 订单号，前端本地过滤，不发请求 */
   const searchQuery = ref('')
+  /** 只看当前出口：按任务实际出口（出口线路 key / 旧网卡地址）过滤 */
+  const onlyCurrentEgress = ref(false)
+  const currentEgressLabel = computed(
+    () =>
+      resolveCurrentEgressKey(configStore.ingress) ||
+      resolveCurrentLocalAddress(configStore.ingress)
+  )
+  /** 当前入口识别不到出口时，筛选按钮不显示 */
+  const egressFilterEnabled = computed(
+    () => options.egressFilter === true && Boolean(currentEgressLabel.value)
+  )
   /** 账号选项基于全量任务，与状态筛选正交，切换状态时账号选项保持稳定 */
   const accountOptions = computed(() => collectAccountOptions(tasks.value))
-  const filteredTasks = computed(() =>
-    filterTasksByQuery(
+  const filteredTasks = computed(() => {
+    const base = filterTasksByQuery(
       filterTasksByAccount(filterTasksByStatus(tasks.value, statusFilter.value), accountFilter.value),
       searchQuery.value
     )
-  )
+    return onlyCurrentEgress.value && egressFilterEnabled.value
+      ? filterTasksByCurrentEgress(base, configStore.ingress)
+      : base
+  })
   const statusCounts = computed<TaskStatusCounts>(() => countTasksByStatus(tasks.value))
 
   /** 批量删除：只允许操作已结束（完成 / 停止）的任务，运行中的不参与勾选 */
@@ -292,6 +316,9 @@ export const useTaskList = (baseUrl: string) => {
     statusFilter,
     accountFilter,
     searchQuery,
+    onlyCurrentEgress,
+    egressFilterEnabled,
+    currentEgressLabel,
     accountOptions,
     filteredTasks,
     statusCounts,

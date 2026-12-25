@@ -4,7 +4,9 @@
       v-model="statusFilter"
       v-model:account-filter="accountFilter"
       v-model:search-query="searchQuery"
+      v-model:only-current-egress="onlyCurrentEgress"
       v-model:bulk-mode="selectionMode"
+      :show-egress-filter="egressFilterEnabled"
       title="价格监控"
       description="监控登录态下的商品拿货价，价格与优惠券变化时发送邮件提醒；任务在商品详情页创建"
       :is-loading="isLoading"
@@ -114,12 +116,14 @@ definePageMeta({ title: '价格监控', keepalive: true })
 const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
   selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
   isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected,
-  restartAllRunning, runningInView, isBulkRestarting } =
-  useTaskList(taskEndpoint('price'))
+  restartAllRunning, runningInView, isBulkRestarting,
+  onlyCurrentEgress, egressFilterEnabled } =
+  useTaskList(taskEndpoint('price'), { egressFilter: true })
 
 const resetFilters = () => {
   statusFilter.value = 'all'
   accountFilter.value = 'all'
+  onlyCurrentEgress.value = false
 }
 
 const { danger: confirmDelete, warning: confirmWarning } = useConfirmDialog()

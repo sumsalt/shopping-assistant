@@ -4,7 +4,9 @@
       v-model="statusFilter"
       v-model:account-filter="accountFilter"
       v-model:search-query="searchQuery"
+      v-model:only-current-egress="onlyCurrentEgress"
       v-model:bulk-mode="selectionMode"
+      :show-egress-filter="egressFilterEnabled"
       title="监控任务"
       description="管理商品到货监控任务"
       :is-loading="isLoading"
@@ -104,12 +106,14 @@ definePageMeta({ title: '监控任务', keepalive: true })
 const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuery, accountOptions, filteredTasks, statusCounts, fetchTasks, remove, stop, restart,
   selectionMode, selectedCount, completedInView, allCompletedSelected, isBulkRemoving,
   isSelected, toggleSelect, toggleSelectAllCompleted, exitSelection, removeSelected,
-  restartAllRunning, runningInView, isBulkRestarting } =
-  useTaskList(taskEndpoint('stock'))
+  restartAllRunning, runningInView, isBulkRestarting,
+  onlyCurrentEgress, egressFilterEnabled } =
+  useTaskList(taskEndpoint('stock'), { egressFilter: true })
 
 const resetFilters = () => {
   statusFilter.value = 'all'
   accountFilter.value = 'all'
+  onlyCurrentEgress.value = false
 }
 
 const { danger: confirmDelete, warning: confirmRestart } = useConfirmDialog()

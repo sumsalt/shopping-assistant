@@ -6,6 +6,7 @@ import {
   collectAccountOptions,
   filterTasksByAccount,
   filterTasksByQuery,
+  filterTasksByCurrentEgress,
   NO_ACCOUNT_FILTER,
   TASK_STATUS_VALUES,
   type TaskStatusFilter,
@@ -185,5 +186,32 @@ describe('filterTasksByQuery', () => {
 
   it('没有命中时返回空数组', () => {
     expect(filterTasksByQuery(tasks, '连衣裙')).toEqual([])
+  })
+})
+
+describe('filterTasksByCurrentEgress', () => {
+  const tasks = [
+    makeSearchTask({ id: 'egress-1', egressKey: 'proxy-1' }),
+    makeSearchTask({ id: 'egress-2', egressKey: 'proxy-2' }),
+    makeSearchTask({ id: 'legacy-1', localAddress: '10.206.0.16' }),
+  ]
+
+  it('按出口线路 key 过滤', () => {
+    expect(filterTasksByCurrentEgress(tasks, { egressKey: 'proxy-1' }).map(t => t.id)).toEqual([
+      'egress-1',
+    ])
+    expect(filterTasksByCurrentEgress(tasks, { egressKey: 'proxy-3' })).toEqual([])
+  })
+
+  it('旧入口按网卡地址过滤，且不匹配出口线路任务', () => {
+    expect(
+      filterTasksByCurrentEgress(tasks, { localAddress: '10.206.0.16' }).map(t => t.id)
+    ).toEqual(['legacy-1'])
+    expect(filterTasksByCurrentEgress(tasks, { localAddress: '10.0.0.12' })).toEqual([])
+  })
+
+  it('入口没有出口信息时不过滤，返回原数组', () => {
+    expect(filterTasksByCurrentEgress(tasks, {})).toBe(tasks)
+    expect(filterTasksByCurrentEgress(tasks, null)).toBe(tasks)
   })
 })

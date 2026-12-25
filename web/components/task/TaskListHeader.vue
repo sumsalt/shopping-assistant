@@ -33,6 +33,17 @@
         max-width="9rem"
         aria-label="按账号筛选任务"
       />
+      <!-- 只看当前出口：按任务实际出口（出口线路 key / 旧网卡地址）过滤 -->
+      <UiButton
+        v-if="showEgressFilter && total > 0 && currentEgressLabel"
+        class="shrink-0"
+        :variant="onlyCurrentEgress ? 'primary' : 'outline'"
+        size="sm"
+        :title="`只看当前出口（${currentEgressLabel}）的任务`"
+        @click="emit('update:onlyCurrentEgress', !onlyCurrentEgress)"
+      >
+        只看当前出口
+      </UiButton>
       <UiButton class="shrink-0" variant="outline" size="sm" :disabled="isLoading" @click="emit('refresh')">
         <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
           <path
@@ -93,6 +104,7 @@ import {
   type TaskAccountOption,
 } from '@core/utils/task-filter'
 import { getStatusText } from '@/utils/taskFormat'
+import { useConfigStore } from '@/stores/config'
 
 const props = defineProps<{
   title: string
@@ -115,6 +127,10 @@ const props = defineProps<{
   restartableCount?: number
   /** 批量重发进行中 */
   restarting?: boolean
+  /** 是否显示「只看当前出口」筛选（价格监控 / 到货监控开启） */
+  showEgressFilter?: boolean
+  /** 是否只看当前出口 */
+  onlyCurrentEgress?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -122,9 +138,18 @@ const emit = defineEmits<{
   'update:accountFilter': [value: TaskAccountFilter]
   'update:searchQuery': [value: string]
   'update:bulkMode': [value: boolean]
+  'update:onlyCurrentEgress': [value: boolean]
   refresh: []
   restartRunning: []
 }>()
+
+const configStore = useConfigStore()
+/** 当前入口的出口标识：出口线路 key 优先，其次旧网卡地址 */
+const currentEgressLabel = computed(
+  () =>
+    String(configStore.ingress?.egressKey || '').trim() ||
+    String(configStore.ingress?.localAddress || '').trim()
+)
 
 const options = computed(() => [
   { value: 'all' as TaskStatusFilter, label: '全部', count: props.counts.all },

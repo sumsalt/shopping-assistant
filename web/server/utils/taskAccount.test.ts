@@ -20,7 +20,7 @@ vi.mock('./adapterConfig', () => ({
   }),
 }))
 
-const { describeTaskAccount, resolveCurrentTaskAccount } = await import('./taskAccount')
+const { describeTaskAccount, resolveCurrentTaskAccount, resolveTaskEgress } = await import('./taskAccount')
 
 const account = (overrides: Partial<AccountRecord> = {}): AccountRecord => ({
   id: 'acc_1',
@@ -110,5 +110,31 @@ describe('resolveCurrentTaskAccount（重发切号）', () => {
   it('当前账号无登录态时如实返回 hasCredential=false', () => {
     adapter.hasCredential = false
     expect(resolveCurrentTaskAccount('u1').hasCredential).toBe(false)
+  })
+})
+
+describe('resolveTaskEgress（任务出口展示）', () => {
+  it('普通通道以创建/重发时快照的 secret 为准', () => {
+    // 账号后来换绑到 proxy-2，也不影响已创建任务固化的 proxy-1
+    store.accounts = [account({ id: 'acc_1', egressKey: 'proxy-2' })]
+    expect(
+      resolveTaskEgress({
+        accountId: 'acc_1',
+        secret: { uid: 'u1', token: 't1', egressKey: 'proxy-1' } as never,
+      })
+    ).toEqual({ egressKey: 'proxy-1' })
+    expect(
+      resolveTaskEgress({ secret: { uid: 'u1', token: 't1', localAddress: '10.206.0.16' } as never })
+    ).toEqual({ localAddress: '10.206.0.16' })
+    // 既无出口线路也无网卡：走默认路由
+    expect(resolveTaskEgress({ secret: { uid: 'u1', token: 't1' } as never })).toEqual({})
+  })
+
+  it('收藏夹通道没有 secret，按绑定账号当前出口判断', () => {
+    store.accounts = [account({ id: 'acc_1', egressKey: 'proxy-1' })]
+    expect(resolveTaskEgress({ accountId: 'acc_1' })).toEqual({ egressKey: 'proxy-1' })
+    store.accounts = [account({ id: 'acc_1', localAddress: '10.0.0.12' })]
+    expect(resolveTaskEgress({ accountId: 'acc_1' })).toEqual({ localAddress: '10.0.0.12' })
+    expect(resolveTaskEgress({ accountId: 'missing' })).toEqual({})
   })
 })

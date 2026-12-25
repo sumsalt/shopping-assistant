@@ -191,6 +191,10 @@ export interface TaskSummary {
   scan?: TaskScanView
   /** 绑定的请求账号；未选账号（匿名）或无凭证时为 undefined */
   account?: TaskAccountBrief
+  /** 任务请求出口线路 key（绑定出口线路时为线路 key，否则为空） */
+  egressKey?: string
+  /** 任务请求出口网卡地址（旧的 localAddress 出口模式） */
+  localAddress?: string
 }
 
 /** 列表接口响应体 */

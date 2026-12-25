@@ -114,3 +114,39 @@ export const filterTasksByQuery = (tasks: TaskSummary[], query: string): TaskSum
     return keywords.every(keyword => text.includes(keyword))
   })
 }
+
+/** 当前入口的出口信息（来自前端 configStore.ingress） */
+export interface TaskEgressIngress {
+  /** 出口线路 key（URL ?egress=key 时存在） */
+  egressKey?: string
+  /** 旧入口模式下对应的本机网卡地址 */
+  localAddress?: string
+}
+
+/** 当前入口的出口线路 key（没有时为空串） */
+export const resolveCurrentEgressKey = (ingress?: TaskEgressIngress | null): string =>
+  String(ingress?.egressKey || '').trim()
+
+/** 当前入口的网卡出口地址（没有时为空串） */
+export const resolveCurrentLocalAddress = (ingress?: TaskEgressIngress | null): string =>
+  String(ingress?.localAddress || '').trim()
+
+/**
+ * 按「当前入口的出口」过滤任务
+ *
+ * - 当前入口带 egress 参数：只保留出口线路 key 相同的任务；
+ * - 旧入口（无 egress 参数、有网卡地址）：只保留未绑定出口线路、且网卡地址相同的任务；
+ * - 入口信息无法识别：不做过滤，返回原数组。
+ */
+export const filterTasksByCurrentEgress = (
+  tasks: TaskSummary[],
+  ingress?: TaskEgressIngress | null
+): TaskSummary[] => {
+  const egressKey = resolveCurrentEgressKey(ingress)
+  if (egressKey) return tasks.filter(task => task.egressKey === egressKey)
+  const localAddress = resolveCurrentLocalAddress(ingress)
+  if (localAddress) {
+    return tasks.filter(task => !task.egressKey && task.localAddress === localAddress)
+  }
+  return tasks
+}
