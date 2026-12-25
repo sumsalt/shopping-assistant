@@ -94,7 +94,8 @@ export const httpRequest = async <T>(
   // 出口网卡绑定：localAddress 必须是本机某块网卡上真实存在的 IP，
   // 否则 Node 会抛 EADDRNOTAVAIL。未配置时不设置 agent，走系统默认路由。
   // 注意：走 HTTP/HTTPS 代理时 localAddress 绑的是到代理的这条连接，需按实际网络拓扑评估。
-  if (gate?.localAddress) {
+  // 走出口线路（代理）时不再绑定本机网卡：连接先到代理服务器，源地址由代理侧决定。
+  if (gate?.localAddress && !gate.egressKey) {
     const urlObj = new URL(url);
     if (urlObj.protocol === 'https:') {
       axiosConfig.httpsAgent = new https.Agent({ localAddress: gate.localAddress });

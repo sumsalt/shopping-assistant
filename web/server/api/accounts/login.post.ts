@@ -18,6 +18,7 @@ import {
 } from '../../utils/accountStore'
 import { toAccountView } from '../../utils/accountMask'
 import { getRuntimeSettings } from '../../utils/settingsStore'
+import { resolveAdapterConfigForAccount } from '../../utils/adapterConfig'
 import { defineApiHandler } from '../../utils/apiHandler'
 
 export default defineApiHandler('账号密码登录', async (event, user) => {
@@ -49,12 +50,20 @@ export default defineApiHandler('账号密码登录', async (event, user) => {
   const device = extractYishouDevice(existing?.requestProfile?.params ?? null) ?? undefined
 
   const settings = getRuntimeSettings()
+  // 已有账号绑定出口线路时用其线路代理，新账号沿用全局代理
+  let proxyUrl = settings.proxyUrl
+  let proxyEnabled: '1' | '0' = settings.proxyEnabled ? '1' : '0'
+  if (existing) {
+    const { config } = resolveAdapterConfigForAccount(existing)
+    proxyUrl = config.proxyUrl || ''
+    proxyEnabled = config.proxyEnabled ?? '0'
+  }
   const result = await loginYishouByPassword({
     phone,
     password,
     device,
-    proxyUrl: settings.proxyUrl,
-    proxyEnabled: settings.proxyEnabled ? '1' : '0',
+    proxyUrl,
+    proxyEnabled,
   })
 
   if (!result.ok) {

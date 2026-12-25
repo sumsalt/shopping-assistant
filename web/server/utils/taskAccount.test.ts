@@ -32,6 +32,7 @@ const account = (overrides: Partial<AccountRecord> = {}): AccountRecord => ({
   token: 'token',
   remark: '',
   localAddress: '',
+  egressKey: '',
   isVerified: false,
   isNewUser: false,
   isAbnormal: false,

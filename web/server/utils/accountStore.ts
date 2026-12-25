@@ -38,6 +38,8 @@ export interface AccountRecord {
   remark: string
   /** 出口网卡绑定的本机 IP（多公网 IP 场景，按账号手动分配） */
   localAddress: string
+  /** 绑定的出口线路 key（走代理出口） */
+  egressKey: string
   /** 标签：是否认证 */
   isVerified: boolean
   /** 标签：是否是新用户 */
@@ -64,6 +66,8 @@ export interface AccountInput {
   remark?: string
   /** 出口网卡绑定的本机 IP；空表示走系统默认路由 */
   localAddress?: string
+  /** 出口线路 key；空表示不绑定出口线路 */
+  egressKey?: string
   /** 三个标签：更新时未传表示保持原值 */
   isVerified?: boolean
   isNewUser?: boolean
@@ -90,6 +94,7 @@ interface AccountRow {
   token: string
   remark: string
   local_address: string
+  egress_key: string
   is_verified: number
   is_new_user: number
   has_ordered: number
@@ -141,6 +146,7 @@ const toRecord = (row: AccountRow): AccountRecord => ({
   token: row.token ?? '',
   remark: row.remark ?? '',
   localAddress: row.local_address ?? '',
+  egressKey: row.egress_key ?? '',
   isVerified: Boolean(row.is_verified),
   isNewUser: Boolean(row.is_new_user),
   hasOrdered: Boolean(row.has_ordered),
@@ -248,6 +254,7 @@ export const createAccount = (userId: string, input: AccountInput): AccountRecor
   const token = input.token ?? ''
   const remark = input.remark ?? ''
   const localAddress = input.localAddress ?? ''
+  const egressKey = input.egressKey ?? ''
   const isVerified = Boolean(input.isVerified)
   const isNewUser = Boolean(input.isNewUser)
   const hasOrdered = Boolean(input.hasOrdered)
@@ -257,12 +264,12 @@ export const createAccount = (userId: string, input: AccountInput): AccountRecor
   try {
     db.prepare(`
       INSERT INTO accounts (
-        id, user_id, phone, title, password, uin, token, remark, local_address,
+        id, user_id, phone, title, password, uin, token, remark, local_address, egress_key,
         is_verified, is_new_user, has_ordered, is_abnormal, request_profile, created_at, updated_at
       )
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
-      id, userId, input.phone, title, password, uin, token, remark, localAddress,
+      id, userId, input.phone, title, password, uin, token, remark, localAddress, egressKey,
       isVerified ? 1 : 0, isNewUser ? 1 : 0, hasOrdered ? 1 : 0, isAbnormal ? 1 : 0,
       encodeRequestProfile(requestProfile), now, now
     )
@@ -277,6 +284,7 @@ export const createAccount = (userId: string, input: AccountInput): AccountRecor
       token,
       remark,
       localAddress,
+      egressKey,
       isVerified,
       isNewUser,
       hasOrdered,
@@ -314,6 +322,7 @@ export const updateAccount = (id: string, input: AccountInput): AccountRecord | 
   const uin = input.uin !== undefined ? input.uin : existing.uin
   const remark = input.remark !== undefined ? input.remark : existing.remark
   const localAddress = input.localAddress !== undefined ? input.localAddress : existing.localAddress
+  const egressKey = input.egressKey !== undefined ? input.egressKey : existing.egressKey
   // 标签是显式布尔：不传保持原值，传 false 就真的取消勾选
   const isVerified = input.isVerified !== undefined ? input.isVerified : existing.isVerified
   const isNewUser = input.isNewUser !== undefined ? input.isNewUser : existing.isNewUser
@@ -329,13 +338,13 @@ export const updateAccount = (id: string, input: AccountInput): AccountRecord | 
     const result = db
       .prepare(`
         UPDATE accounts
-        SET phone = ?, title = ?, password = ?, uin = ?, token = ?, remark = ?, local_address = ?,
+        SET phone = ?, title = ?, password = ?, uin = ?, token = ?, remark = ?, local_address = ?, egress_key = ?,
             is_verified = ?, is_new_user = ?, has_ordered = ?, is_abnormal = ?,
             request_profile = ?, updated_at = ?
         WHERE id = ?
       `)
       .run(
-        input.phone, title, password, uin, token, remark, localAddress,
+        input.phone, title, password, uin, token, remark, localAddress, egressKey,
         isVerified ? 1 : 0, isNewUser ? 1 : 0, hasOrdered ? 1 : 0, isAbnormal ? 1 : 0,
         encodeRequestProfile(requestProfile), Date.now(), id
       ) as { changes?: number }
@@ -414,6 +423,43 @@ export const setAccountLocalAddress = (id: string, localAddress: string): boolea
   } catch (error) {
     console.error(`[AccountStore] 更新账号 ${id} 出口地址失败:`, error)
     return false
+  }
+}
+
+/**
+ * 只更新账号绑定的出口线路 key
+ *
+ * 在某个出口入口下设置当前账号 / 收藏夹账号时同步绑定（与旧的出口网卡逻辑类似）。
+ * 传空字符串表示解除出口线路绑定，回到旧的本机网卡/默认路由逻辑。
+ */
+export const setAccountEgressKey = (id: string, egressKey: string): boolean => {
+  const db = getDb()
+  if (!db) {
+    return false
+  }
+
+  try {
+    const result = db
+      .prepare('UPDATE accounts SET egress_key = ?, updated_at = ? WHERE id = ?')
+      .run(egressKey, Date.now(), id) as { changes?: number }
+    return typeof result?.changes !== 'number' || result.changes > 0
+  } catch (error) {
+    console.error(`[AccountStore] 更新账号 ${id} 出口线路失败:`, error)
+    return false
+  }
+}
+
+/** 统计绑定到某条出口线路的账号数量（删除线路前校验） */
+export const countAccountsByEgressKey = (egressKey: string): number => {
+  const db = getDb()
+  if (!db) return 0
+  try {
+    const row = db
+      .prepare('SELECT COUNT(*) AS count FROM accounts WHERE egress_key = ?')
+      .get(egressKey) as { count?: number } | undefined
+    return Number(row?.count ?? 0)
+  } catch {
+    return 0
   }
 }
 

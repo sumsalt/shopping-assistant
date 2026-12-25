@@ -52,7 +52,7 @@ export const useConfigStore = defineStore('config', () => {
   const proxyUrl = ref('')
   const proxyEnabled = ref(false)
   const collectionAccountId = ref('')
-  const ingress = ref<{ publicIp: string; localAddress: string }>({ publicIp: '', localAddress: '' })
+  const ingress = ref<Ingress>({ publicIp: '', localAddress: '' })
   const effectiveCollectionAccountId = ref('')
   const gateIpIntervalMs = ref(2000)
   const gateUidIntervalMs = ref(2000)

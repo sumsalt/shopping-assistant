@@ -133,6 +133,7 @@
               <span class="rounded bg-gray-100 px-2 py-0.5 font-mono">
                 {{ configStore.ingress.publicIp || '未识别（本地环境）' }}
               </span>
+              <span v-if="configStore.ingress.egressKey" class="text-blue-600">出口线路</span>
               <span v-if="configStore.ingress.localAddress" class="text-gray-400">
                 网卡 {{ configStore.ingress.localAddress }}
               </span>
@@ -266,6 +267,114 @@
       </form>
     </UiCard>
 
+    <!-- 出口线路 -->
+    <UiCard class="mt-6">
+      <div>
+        <h3 class="text-lg font-medium text-gray-900 mb-1">出口线路</h3>
+        <p class="text-xs text-gray-500 mb-4">
+          每条线路对应一个出口 URL 参数：<code class="rounded bg-gray-100 px-1">?egress=key</code>。
+          不写 cookie，当前标签页的地址栏参数决定后续请求走哪条代理；同一浏览器不同标签页可以使用不同出口。
+          代理机只做中转，不保存任何数据。
+        </p>
+
+        <div v-if="egressRoutes.length" class="space-y-2 mb-4">
+          <div
+            v-for="route in egressRoutes"
+            :key="route.key"
+            class="rounded-lg border border-gray-200 p-3"
+            :class="route.enabled ? '' : 'opacity-60'"
+          >
+            <div class="flex items-start justify-between gap-3">
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-mono text-sm font-semibold text-gray-900">{{ route.key }}</span>
+                  <span v-if="route.name" class="text-xs text-gray-600">{{ route.name }}</span>
+                  <span
+                    v-if="!route.enabled"
+                    class="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] text-gray-500"
+                  >已停用</span>
+                </div>
+                <p class="mt-1 text-xs text-gray-500 break-all">
+                  代理：{{ route.proxyUrl || '直连（不使用代理）' }}
+                  <span v-if="route.expectedIp"> · 期望出口 {{ route.expectedIp }}</span>
+                </p>
+                <p v-if="egressCheckResults[route.key]" class="mt-1 text-xs text-gray-600">
+                  {{ egressCheckResults[route.key] }}
+                </p>
+              </div>
+              <div class="flex shrink-0 flex-wrap items-center gap-2">
+                <UiButton size="sm" variant="outline" :loading="egressChecking === route.key" @click="checkEgress(route.key)">
+                  检测
+                </UiButton>
+                <UiButton size="sm" variant="outline" @click="editEgress(route)">
+                  编辑
+                </UiButton>
+                <UiButton size="sm" variant="ghost" class="text-red-600 hover:text-red-700" @click="removeEgress(route.key)">
+                  删除
+                </UiButton>
+              </div>
+            </div>
+            <p class="mt-2 text-xs text-blue-600 break-all">
+              http://当前站点/?egress={{ route.key }}
+            </p>
+          </div>
+        </div>
+        <p v-else class="mb-4 text-xs text-gray-400">还没有配置出口线路；未指定 egress 参数时走默认入口与原有出口逻辑。</p>
+
+        <div class="rounded-lg border border-gray-200 p-3">
+          <div class="flex items-center justify-between mb-3">
+            <p class="text-sm font-medium text-gray-800">{{ editingEgressKey ? `编辑出口：${editingEgressKey}` : '新增出口线路' }}</p>
+            <UiButton v-if="editingEgressKey" size="sm" variant="ghost" @click="resetEgressForm">取消编辑</UiButton>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label class="block">
+              <span class="block text-xs text-gray-500 mb-1">出口标识 key（URL 参数值，创建后不可改）</span>
+              <input
+                v-model="egressForm.key"
+                :disabled="Boolean(editingEgressKey)"
+                placeholder="例如 proxy-1 / line-a"
+                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono disabled:bg-gray-100"
+              />
+            </label>
+            <label class="block">
+              <span class="block text-xs text-gray-500 mb-1">名称（仅展示）</span>
+              <input
+                v-model="egressForm.name"
+                placeholder="例如 线路一"
+                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm"
+              />
+            </label>
+            <label class="block sm:col-span-2">
+              <span class="block text-xs text-gray-500 mb-1">代理地址（留空表示直连）</span>
+              <input
+                v-model="egressForm.proxyUrl"
+                placeholder="http://user:password@1.13.184.137:10801"
+                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono"
+              />
+            </label>
+            <label class="block">
+              <span class="block text-xs text-gray-500 mb-1">期望出口公网 IP（用于检测）</span>
+              <input
+                v-model="egressForm.expectedIp"
+                placeholder="例如 1.13.184.137"
+                class="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm font-mono"
+              />
+            </label>
+            <div class="flex items-center gap-2 pt-5">
+              <UiSwitch v-model="egressForm.enabled" />
+              <span class="text-sm text-gray-700">启用</span>
+            </div>
+          </div>
+          <p v-if="egressError" class="mt-2 text-xs text-red-600">{{ egressError }}</p>
+          <div class="mt-3 flex justify-end">
+            <UiButton size="sm" :loading="egressSaving" @click="saveEgress">
+              {{ editingEgressKey ? '保存修改' : '新增出口' }}
+            </UiButton>
+          </div>
+        </div>
+      </div>
+    </UiCard>
+
     <!-- 使用说明 -->
     <div class="mt-6 p-4 bg-blue-50 rounded-lg">
       <h4 class="text-sm font-medium text-blue-800 mb-2">如何开始使用？</h4>
@@ -280,6 +389,7 @@
 
 <script setup lang="ts">
 import { accountDisplayName } from '@/utils/accountName'
+import type { ApiResponse, EgressRouteView } from '@core/contract'
 
 definePageMeta({
   title: '系统配置',
@@ -298,6 +408,130 @@ const {
 } = useConfig()
 
 const configStore = useConfigStore()
+const toast = useToast()
+
+/** 出口线路管理（独立于当前账号表单，单独保存） */
+const egressRoutes = ref<EgressRouteView[]>([])
+const egressLoading = ref(false)
+const egressSaving = ref(false)
+const egressChecking = ref('')
+const egressError = ref('')
+const editingEgressKey = ref('')
+const egressCheckResults = reactive<Record<string, string>>({})
+const emptyEgressForm = () => ({ key: '', name: '', proxyUrl: '', expectedIp: '', enabled: true })
+const egressForm = ref(emptyEgressForm())
+
+const fetchEgressRoutes = async (): Promise<void> => {
+  egressLoading.value = true
+  try {
+    const response = await $fetch<ApiResponse<{ routes: EgressRouteView[] }>>('/api/egress/list')
+    if (response.success && response.data) {
+      egressRoutes.value = response.data.routes
+    } else {
+      egressError.value = response.error?.message || '加载出口线路失败'
+    }
+  } catch (error) {
+    egressError.value = error instanceof Error ? error.message : '加载出口线路失败'
+  } finally {
+    egressLoading.value = false
+  }
+}
+
+const resetEgressForm = () => {
+  editingEgressKey.value = ''
+  egressError.value = ''
+  egressForm.value = emptyEgressForm()
+}
+
+const editEgress = (route: EgressRouteView) => {
+  editingEgressKey.value = route.key
+  egressError.value = ''
+  egressForm.value = {
+    key: route.key,
+    name: route.name,
+    proxyUrl: route.proxyUrl,
+    expectedIp: route.expectedIp,
+    enabled: route.enabled,
+  }
+}
+
+const saveEgress = async () => {
+  egressError.value = ''
+  const key = egressForm.value.key.trim()
+  if (!key) {
+    egressError.value = '请填写出口标识 key'
+    return
+  }
+  egressSaving.value = true
+  try {
+    const response = await $fetch<ApiResponse<{ route: EgressRouteView }>>('/api/egress/save', {
+      method: 'POST',
+      body: {
+        key,
+        name: egressForm.value.name.trim(),
+        proxyUrl: egressForm.value.proxyUrl.trim(),
+        expectedIp: egressForm.value.expectedIp.trim(),
+        enabled: egressForm.value.enabled,
+      },
+    })
+    if (!response.success) {
+      egressError.value = response.error?.message || '保存失败'
+      return
+    }
+    await fetchEgressRoutes()
+    resetEgressForm()
+    toast.success('出口线路已保存')
+  } catch (error) {
+    egressError.value = error instanceof Error ? error.message : '保存失败'
+  } finally {
+    egressSaving.value = false
+  }
+}
+
+const removeEgress = async (key: string) => {
+  if (!window.confirm(`确定删除出口线路 ${key}？`)) return
+  egressError.value = ''
+  try {
+    const response = await $fetch<ApiResponse<{ key: string }>>('/api/egress/delete', {
+      method: 'POST',
+      body: { key },
+    })
+    if (!response.success) {
+      egressError.value = response.error?.message || '删除失败'
+      return
+    }
+    await fetchEgressRoutes()
+    if (editingEgressKey.value === key) resetEgressForm()
+    toast.success('已删除出口线路')
+  } catch (error) {
+    egressError.value = error instanceof Error ? error.message : '删除失败'
+  }
+}
+
+const checkEgress = async (key: string) => {
+  egressChecking.value = key
+  delete egressCheckResults[key]
+  try {
+    const response = await $fetch<ApiResponse<{ key: string; actualIp: string; expectedIp: string; consistent: boolean }>>(
+      '/api/egress/check',
+      { method: 'POST', body: { key } }
+    )
+    if (!response.success || !response.data) {
+      egressCheckResults[key] = `检测失败：${response.error?.message || '未知错误'}`
+      return
+    }
+    const { actualIp, expectedIp, consistent } = response.data
+    egressCheckResults[key] = `实际出口 IP：${actualIp || '未知'}${expectedIp ? `（期望 ${expectedIp}，${consistent ? '一致' : '不一致'}）` : ''}`
+  } catch (error) {
+    egressCheckResults[key] = `检测失败：${error instanceof Error ? error.message : '未知错误'}`
+  } finally {
+    egressChecking.value = ''
+  }
+}
+
+onMounted(() => {
+  fetchEgressRoutes()
+})
 
 /** 账号被其他入口占用时禁止选择：一个账号只能服务一个入口 */
 const isBoundElsewhere = (item: { boundIngress?: string }): boolean =>

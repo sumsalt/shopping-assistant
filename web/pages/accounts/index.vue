@@ -149,11 +149,11 @@
               {{ item.requestChannel === 'app' ? 'App 抓包' : '小程序抓包' }}
             </span>
             <span
-              v-if="item.localAddress"
+              v-if="item.egressKey || item.localAddress"
               class="inline-flex items-center rounded-full bg-purple-50 px-2 py-0.5 text-[11px] font-medium text-purple-700 shrink-0"
-              :title="`该账号的出口网卡：${item.localAddress}，请求从这里出去`"
+              :title="item.egressKey ? `出口线路：${item.egressKey}` : `该账号的出口网卡：${item.localAddress}，请求从这里出去`"
             >
-              出口 {{ publicIpOf(item.localAddress) || item.localAddress }}
+              {{ item.egressKey ? `出口线路 ${item.egressKey}` : `出口 ${publicIpOf(item.localAddress) || item.localAddress}` }}
             </span>
           </div>
           <p v-if="item.title" class="mt-0.5 text-xs text-gray-400 font-mono">{{ item.phone }}</p>
@@ -379,15 +379,15 @@
         <UiInput v-model="form.uin" label="uin" placeholder="一手账号的 uid（粘贴抓包可自动填）" autocomplete="off" />
         <UiInput v-model="form.token" label="token" :placeholder="editingId ? '留空则不修改' : '一手 token（粘贴抓包可自动填）'" autocomplete="off" />
         <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1">出口网卡 IP</label>
+          <label class="block text-sm font-medium text-gray-700 mb-1">出口线路</label>
           <UiSelect
-            v-model="form.localAddress"
-            :options="localAddressOptions"
-            placeholder="默认路由（未指定）"
+            v-model="form.egressKey"
+            :options="egressKeyOptions"
+            placeholder="不绑定（沿用原有出口逻辑）"
           />
           <p class="mt-1 text-[11px] text-gray-400">
-            该账号的请求从这块网卡出去，闸门也按这个 IP 分桶。默认路由则与其他未指定账号共用出口。
-            从某个公网 IP 访问并把账号设为当前账号时，服务端会自动把这里改成该入口对应的网卡。
+            绑定后该账号的请求走对应代理出口，闸门按出口线路分桶；账号只能固定一条出口。
+            在 <code class="rounded bg-gray-100 px-1">?egress=key</code> 入口下把账号设为当前账号时，也会自动绑定该出口。
           </p>
         </div>
         <UiTextarea v-model="form.remark" label="备注" placeholder="例如：主号 / 备用 / 绑定哪个微信" :rows="2" :max-length="500" />
@@ -530,6 +530,8 @@ import type {
   AccountPayload,
   AccountVerifyResult,
   AccountView,
+  ApiResponse,
+  EgressRouteView,
   RevealField,
   RequestProfile,
 } from '@core/contract'
@@ -565,6 +567,27 @@ const {
 const configStore = useConfigStore()
 const { confirm: confirmDialog } = useConfirmDialog()
 const toast = useToast()
+
+/** 出口线路列表：账号表单里的出口下拉 */
+const egressRoutes = ref<EgressRouteView[]>([])
+const egressKeyOptions = computed(() => [
+  { value: '', label: '不绑定（沿用原有出口逻辑）', description: '未指定 egress 入口时兼容旧的网卡/默认路由' },
+  ...egressRoutes.value.map(route => ({
+    value: route.key,
+    label: `${route.key}${route.name ? ` · ${route.name}` : ''}${route.enabled ? '' : '（已停用）'}`,
+    description: route.expectedIp ? `出口 ${route.expectedIp}` : route.proxyUrl ? '代理出口' : '直连',
+  })),
+])
+const fetchEgressRoutes = async (): Promise<void> => {
+  try {
+    const response = await $fetch<ApiResponse<{ routes: EgressRouteView[] }>>('/api/egress/list')
+    if (response.success && response.data) {
+      egressRoutes.value = response.data.routes
+    }
+  } catch {
+    egressRoutes.value = []
+  }
+}
 
 // 当前账号来自服务端；mounted 守卫避免 SSR 首屏与水合结果不一致
 const mounted = ref(false)
@@ -653,7 +676,7 @@ const filterOptions: FilterOption[] = [
   { key: 'hasPassword', label: '有密码', negativeLabel: '无密码' },
   { key: 'hasToken', label: '有 token', negativeLabel: '无 token' },
   { key: 'hasRequestProfile', label: '有抓包', negativeLabel: '无抓包' },
-  { key: 'hasLocalAddress', label: '已设出口', negativeLabel: '默认路由', pick: item => Boolean(item.localAddress) },
+  { key: 'hasLocalAddress', label: '已设出口', negativeLabel: '默认路由', pick: item => Boolean(item.localAddress || item.egressKey) },
 ]
 
 const FILTER_CYCLE: FilterState[] = ['any', 'yes', 'no']
@@ -988,6 +1011,7 @@ interface AccountForm {
   token: string
   remark: string
   localAddress: string
+  egressKey: string
   isVerified: boolean
   isNewUser: boolean
   hasOrdered: boolean
@@ -1004,6 +1028,7 @@ const form = ref<AccountForm>({
   token: '',
   remark: '',
   localAddress: '',
+  egressKey: '',
   isVerified: false,
   isNewUser: false,
   hasOrdered: false,
@@ -1066,6 +1091,7 @@ const resetForm = () => {
     token: '',
     remark: '',
     localAddress: '',
+    egressKey: '',
     isVerified: false,
     isNewUser: false,
     hasOrdered: false,
@@ -1092,6 +1118,7 @@ const openEdit = (item: AccountView) => {
     token: '',
     remark: item.remark,
     localAddress: item.localAddress || '',
+    egressKey: item.egressKey || '',
     isVerified: item.isVerified,
     isNewUser: item.isNewUser,
     hasOrdered: item.hasOrdered,
@@ -1164,6 +1191,7 @@ const handleSubmit = async () => {
     token: form.value.token.trim(),
     remark: form.value.remark.trim(),
     localAddress: form.value.localAddress.trim(),
+    egressKey: form.value.egressKey.trim(),
     isVerified: form.value.isVerified,
     isNewUser: form.value.isNewUser,
     hasOrdered: form.value.hasOrdered,
@@ -1212,5 +1240,6 @@ const handleDelete = async (item: AccountView) => {
 onMounted(() => {
   fetchAccounts()
   fetchNetworkAddresses()
+  fetchEgressRoutes()
 })
 </script>

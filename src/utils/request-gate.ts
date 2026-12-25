@@ -56,6 +56,11 @@ export interface GateIdentity {
    * 决定进哪个 IP 桶；未指定进 `ip:default`。
    */
   localAddress?: string;
+  /**
+   * 出口线路 key（代理出口）。
+   * 非空时 IP 桶按 `ip:egress:<key>` 分桶，优先于 localAddress。
+   */
+  egressKey?: string;
 }
 
 /**
@@ -685,7 +690,9 @@ export const acquireRequestSlot = async (identity: GateIdentity): Promise<void> 
 
   // 第一层：出口 IP。所有请求都过；未指定 localAddress 时是 default，
   // 再由别名表把「同一公网出口的不同网卡 / default」合并进同一个桶。
-  const address = resolveEgressKey(identity.localAddress?.trim() || 'default');
+  const address = identity.egressKey?.trim()
+    ? `egress:${identity.egressKey.trim()}`
+    : resolveEgressKey(identity.localAddress?.trim() || 'default');
   await acquireBucket(getBucket(`ip:${address}`, 'ip'), identity, queueKey);
 
   // 第二层：账号闸门只约束「账号」。匿名请求没有账号身份，只过 IP 桶即可。

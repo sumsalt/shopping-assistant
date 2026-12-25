@@ -16,7 +16,8 @@
 
 import { readBody } from 'h3'
 import { createSuccessResponse, createErrorResponse, ErrorCode } from '../../utils/response'
-import { getAccount, setActiveAccount, setAccountLocalAddress } from '../../utils/accountStore'
+import { getAccount, setActiveAccount, setAccountEgressKey, setAccountLocalAddress } from '../../utils/accountStore'
+import { getEgressRoute } from '../../utils/egressStore'
 import { toAccountView, accountLabel } from '../../utils/accountMask'
 import { ingressKeyOf, resolveIngress } from '../../utils/networkAddresses'
 import { checkAccountBinding } from '../../utils/accountBindings'
@@ -32,6 +33,10 @@ export default defineApiHandler('设置当前账号', async (event, user) => {
 
   const ingress = await resolveIngress(event)
   const ingressKey = ingressKeyOf(ingress.publicIp)
+
+  if (ingress.egressKey && !getEgressRoute(ingress.egressKey)) {
+    return createErrorResponse(ErrorCode.INVALID_PARAMS, `出口线路 ${ingress.egressKey} 不存在，请先在「出口线路」中配置`)
+  }
 
   if (id) {
     const target = getAccount(id)
@@ -56,7 +61,11 @@ export default defineApiHandler('设置当前账号', async (event, user) => {
   // 出口跟随本次入口：账号之后的请求从同一个公网 IP 出去。
   // 识别不到入口（本地开发 / 端口映射未透传）时保持账号原有出口不变。
   let view = account
-  if (account && ingress.localAddress && account.localAddress !== ingress.localAddress) {
+  if (account && ingress.egressKey && account.egressKey !== ingress.egressKey) {
+    if (setAccountEgressKey(account.id, ingress.egressKey)) {
+      view = getAccount(account.id) ?? account
+    }
+  } else if (account && !ingress.egressKey && ingress.localAddress && account.localAddress !== ingress.localAddress) {
     if (setAccountLocalAddress(account.id, ingress.localAddress)) {
       view = getAccount(account.id) ?? account
     }

@@ -144,6 +144,20 @@ const createTables = (instance: SqliteDatabase): void => {
 
   // 账号管理：一手账号的手机号 / 密码 / uid / token 等凭据
   // 只对登录用户可见，列表接口默认返回掩码，明文需单独取
+  // 出口线路：URL 参数 egress 的值 → 代理地址 / 期望出口 IP。
+  // 代理机只做出站中转，配置与账号绑定都集中在主库。
+  instance.exec(`
+    CREATE TABLE IF NOT EXISTS egress_routes (
+      key TEXT PRIMARY KEY,
+      name TEXT NOT NULL DEFAULT '',
+      proxy_url TEXT NOT NULL DEFAULT '',
+      expected_ip TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    )
+  `)
+
   instance.exec(`
     CREATE TABLE IF NOT EXISTS accounts (
       id TEXT PRIMARY KEY,
@@ -178,6 +192,8 @@ const createTables = (instance: SqliteDatabase): void => {
     ['request_profile', "TEXT NOT NULL DEFAULT ''"],
     // 出口网卡绑定 IP（按账号手动分配，用于多公网 IP 场景的 localAddress）
     ['local_address', "TEXT NOT NULL DEFAULT ''"],
+    // 出口线路 key（账号绑定代理出口；空表示走旧的本机网卡/默认路由）
+    ['egress_key', "TEXT NOT NULL DEFAULT ''"],
   ]
   for (const [column, definition] of addedColumns) {
     if (!existing.has(column)) {

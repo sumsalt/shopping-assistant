@@ -131,7 +131,7 @@ export class YishouClient {
     // - accountKey → UID 桶（登录 uid / 匿名空串跳过）；
     // - localAddress → IP 桶（账号绑定的出口网卡 / 默认）。
     return httpPost<YishouEnvelope<T>>(url, body, headers, {
-      ...(this.options.useProxy !== false && this.profile.proxyUrl
+      ...((this.options.useProxy !== false || this.profile.egressKey) && this.profile.proxyUrl
         ? { proxyUrl: this.profile.proxyUrl }
         : {}),
       // 总是带上超时：漏传时退回默认值，避免请求无限挂起拖停整轮串行扫描
@@ -140,6 +140,7 @@ export class YishouClient {
         flow: flowOverride ?? this.options.flow ?? 'manual',
         accountKey: this.profile.hasAuth ? this.profile.uid : '',
         localAddress: this.profile.localAddress,
+        ...(this.profile.egressKey ? { egressKey: this.profile.egressKey } : {}),
       },
     });
   }
@@ -161,6 +162,7 @@ export class YishouClient {
             flow: flowOverride ?? this.options.flow ?? 'manual',
             accountKey: this.profile.hasAuth ? this.profile.uid : '',
             localAddress: this.profile.localAddress,
+            ...(this.profile.egressKey ? { egressKey: this.profile.egressKey } : {}),
           },
           url
         );

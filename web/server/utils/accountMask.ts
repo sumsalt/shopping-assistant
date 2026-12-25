@@ -79,6 +79,7 @@ export const toAccountView = (record: AccountRecord): AccountView => {
     uin: record.uin,
     remark: record.remark,
     localAddress: record.localAddress ?? '',
+    egressKey: record.egressKey ?? '',
     hasPassword: Boolean(record.password),
     hasToken: Boolean(record.token),
     passwordMask: maskPassword(record.password),

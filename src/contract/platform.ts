@@ -30,6 +30,8 @@ export interface AdapterConfig {
   proxyEnabled?: '1' | '0'
   /** 出口网卡绑定的本机 IP（localAddress），按账号手动分配；空则走系统默认路由 */
   localAddress?: string
+  /** 出口线路 key：走该线路配置的代理/出口；设置后优先生效 */
+  egressKey?: string
 }
 
 /** 商品引用：任务的目标，创建时落库，之后原样透传 */

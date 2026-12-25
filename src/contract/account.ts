@@ -34,6 +34,8 @@ export interface AccountView {
   remark: string
   /** 出口网卡绑定的本机 IP（多公网 IP 场景） */
   localAddress: string
+  /** 绑定的出口线路 key（代理出口）；空表示走默认路由/旧网卡逻辑 */
+  egressKey: string
   /** 是否已保存密码 */
   hasPassword: boolean
   /** 是否已保存 token */
@@ -85,6 +87,8 @@ export interface AccountPayload {
   remark?: string
   /** 出口网卡 IP；空字符串表示走系统默认路由 */
   localAddress?: string
+  /** 出口线路 key；空字符串表示不绑定出口线路 */
+  egressKey?: string
   isVerified?: boolean
   isNewUser?: boolean
   hasOrdered?: boolean

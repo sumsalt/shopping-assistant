@@ -10,7 +10,8 @@ import { hasProfileCredential, configureRequestGate } from '@core'
 import { ErrorCode } from './response'
 import { TaskApiError } from '../tasks/engine/types'
 import { getRuntimeSettings, saveRuntimeSettings, type StoredRuntimeSettings } from './settingsStore'
-import { getAccount, setAccountLocalAddress } from './accountStore'
+import { getAccount, setAccountEgressKey, setAccountLocalAddress } from './accountStore'
+import { getEgressRoute } from './egressStore'
 import { syncCollectionEngine } from '../tasks/collection-engine-service'
 import {
   activeAccountIdForIngress,
@@ -223,6 +224,10 @@ export const getSettingsView = (username: string, ingress: Ingress): SettingsPay
  */
 export const saveSettings = (username: string, rawBody: unknown, ingress: Ingress): SettingsPayload => {
   const ingressKey = ingressKeyOf(ingress.publicIp)
+  // 指定了出口线路时，必须先在设置页配置好该线路，避免把账号绑到不存在的出口上
+  if (ingress.egressKey && !getEgressRoute(ingress.egressKey)) {
+    throw new TaskApiError(ErrorCode.INVALID_PARAMS, `出口线路 ${ingress.egressKey} 不存在，请先在「出口线路」中配置`)
+  }
   const { input, activeAccountToBind, collectionAccountToBind, gateChanged } = parseSettingsInput(
     username,
     rawBody,
@@ -231,8 +236,12 @@ export const saveSettings = (username: string, rawBody: unknown, ingress: Ingres
 
   const saved = saveRuntimeSettings(input)
 
-  // 出口网卡跟随入口 IP：当前账号 / 收藏夹账号之后的请求都从对应公网 IP 出去
-  if (ingress.localAddress) {
+  // 出口跟随入口：指定 URL egress 参数时绑定出口线路（走对应代理）；
+  // 旧的公网 IP 入口继续按网卡绑定 localAddress。
+  if (ingress.egressKey) {
+    if (activeAccountToBind) setAccountEgressKey(activeAccountToBind, ingress.egressKey)
+    if (collectionAccountToBind) setAccountEgressKey(collectionAccountToBind, ingress.egressKey)
+  } else if (ingress.localAddress) {
     if (activeAccountToBind) setAccountLocalAddress(activeAccountToBind, ingress.localAddress)
     if (collectionAccountToBind) setAccountLocalAddress(collectionAccountToBind, ingress.localAddress)
   }

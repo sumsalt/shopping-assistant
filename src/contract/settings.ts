@@ -5,10 +5,25 @@
  * 前端设置页与 Pinia store 共用这些类型。
  */
 
-/** 本次请求的入口（公网 IP / 对应网卡） */
+/** 本次请求的入口（公网 IP / 对应网卡；指定 egress 参数时 publicIp 为出口线路 key） */
 export interface Ingress {
   publicIp: string
   localAddress: string
+  /** 出口线路 key（URL egress 参数 / Referer / 请求头传入） */
+  egressKey?: string
+}
+
+/** 出口线路：URL 参数 egress 的值 → 代理出口 */
+export interface EgressRouteView {
+  key: string
+  name: string
+  /** 代理地址（含认证）；空表示直连 */
+  proxyUrl: string
+  /** 期望的公网出口 IP（可选，用于自检） */
+  expectedIp: string
+  enabled: boolean
+  createdAt: string
+  updatedAt: string
 }
 
 /** 分时段闸门窗口（单位毫秒） */

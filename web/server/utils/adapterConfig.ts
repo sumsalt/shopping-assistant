@@ -17,6 +17,7 @@ import type { AdapterConfig } from '@core'
 import { buildAdapterConfigFromProfile, hasProfileCredential } from '@core'
 import { getActiveAccount, type AccountRecord } from './accountStore'
 import { getRuntimeSettings } from './settingsStore'
+import { getEgressRoute } from './egressStore'
 import { ingressKeyOf, resolveIngress } from './networkAddresses'
 
 /** 当前账号 + 全局代理 → 最终配置 */
@@ -28,18 +29,38 @@ export interface ResolvedAdapterConfig {
   hasCredential: boolean
 }
 
-/** 账号记录 → 适配器配置：叠加全局代理并判断登录态 */
+/** 账号记录 → 适配器配置：叠加出口线路/全局代理并判断登录态 */
 const resolveFromAccount = (account: AccountRecord | null): ResolvedAdapterConfig => {
   const config = buildAdapterConfigFromProfile(account?.requestProfile)
 
-  // 出口网卡绑定 IP：账号手动分配，透传到 HTTP 出口的 localAddress（进 IP 限流桶）
-  config.localAddress = account?.localAddress || undefined
+  // 出口线路优先：账号绑定某条线路时，请求从该线路配置的代理出去，
+  // IP 闸门按线路 key 分桶（不再绑定本机网卡，也不再受全局代理影响）。
+  if (account?.egressKey) {
+    // 绑定出口线路的账号必须走该线路；线路不存在/已停用直接报错，
+    // 不能静默退回主服务器直连（否则出口 IP 与闸门分桶都会失真）。
+    const egress = getEgressRoute(account.egressKey)
+    if (!egress || !egress.enabled) {
+      throw new Error(`出口线路 ${account.egressKey} 未配置或已停用，请到「系统配置 → 出口线路」检查`)
+    }
+    config.egressKey = egress.key
+    config.localAddress = undefined
+    if (egress.proxyUrl) {
+      config.proxyUrl = egress.proxyUrl
+      config.proxyEnabled = '1'
+    } else {
+      config.proxyUrl = undefined
+      config.proxyEnabled = '0'
+    }
+  } else {
+    // 旧的出口网卡模式：透传到 HTTP 出口的 localAddress（进 IP 限流桶）
+    config.localAddress = account?.localAddress || undefined
 
-  const settings = getRuntimeSettings()
-  if (settings.proxyUrl) {
-    config.proxyUrl = settings.proxyUrl
+    const settings = getRuntimeSettings()
+    if (settings.proxyUrl) {
+      config.proxyUrl = settings.proxyUrl
+    }
+    config.proxyEnabled = settings.proxyEnabled ? '1' : '0'
   }
-  config.proxyEnabled = settings.proxyEnabled ? '1' : '0'
 
   // 判断「能否登录」以账号的原始快照为准
   const hasCredential = account?.requestProfile

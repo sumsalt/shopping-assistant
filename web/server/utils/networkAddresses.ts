@@ -12,7 +12,7 @@
 import { createSocket } from 'node:dgram'
 import { networkInterfaces } from 'node:os'
 import { isIP } from 'node:net'
-import { getHeader, type H3Event } from 'h3'
+import { getHeader, getQuery, type H3Event } from 'h3'
 
 /** 腾讯云 metadata：网卡 MAC → 公网 IP 的查询前缀 */
 const METADATA_MAC_BASE = 'http://metadata.tencentyun.com/latest/meta-data/network/interfaces/macs'
@@ -38,10 +38,12 @@ export interface NetworkAddress {
 
 /** 请求入口信息 */
 export interface IngressAddress {
-  /** 用户访问服务器用的公网 IP；无法识别时为空 */
+  /** 用户访问服务器用的公网 IP；指定出口线路时为出口 key，无法识别时为空 */
   publicIp: string
   /** 该公网 IP 对应的本机网卡地址；无法识别时为空 */
   localAddress: string
+  /** 出口线路 key（URL 参数 egress / 请求头 / Referer 传入） */
+  egressKey?: string
 }
 
 /** 归一化 MAC：os 返回 xx:xx:...，metadata 可能带斜杠、大小写不同 */
@@ -157,6 +159,33 @@ const matchIngress = (addresses: NetworkAddress[], candidate: string): IngressAd
 }
 
 /**
+ * 从请求中解析出口线路参数（不写 cookie，按标签页 URL 参数走）
+ *
+ * 优先级：显式请求头 X-Egress > 请求 query.egress > Referer 页面 URL 上的 egress。
+ * 前端站内跳转时会把 egress 参数保留在地址栏，浏览器同源请求自动携带 Referer，
+ * 因此接口请求无需逐个改调用点即可沿用当前标签页指定的出口。
+ */
+export const resolveRequestEgressKey = (event: H3Event): string => {
+  const header = String(getHeader(event, 'x-egress') || '').trim()
+  if (header) return header.slice(0, 64)
+
+  const query = getQuery(event)
+  const direct = typeof query.egress === 'string' ? query.egress.trim() : ''
+  if (direct) return direct.slice(0, 64)
+
+  const referer = String(getHeader(event, 'referer') || '').trim()
+  if (referer) {
+    try {
+      const value = new URL(referer).searchParams.get('egress') || ''
+      if (value.trim()) return value.trim().slice(0, 64)
+    } catch {
+      // Referer 非法，忽略
+    }
+  }
+  return ''
+}
+
+/**
  * 解析请求的入口公网 IP / 本机网卡
  *
  * 直连 Node 时优先用 socket.localAddress（真实入口网卡）；
@@ -164,6 +193,13 @@ const matchIngress = (addresses: NetworkAddress[], candidate: string): IngressAd
  * 两者都没有再用 Host 里的 IP 兜底。
  */
 export const resolveIngress = async (event: H3Event): Promise<IngressAddress> => {
+  // 显式指定出口线路时，入口 key 直接使用该线路 key（不再依赖请求落在哪块公网 IP 网卡上），
+  // 当前账号、收藏夹账号、任务创建的入口绑定全部沿用同一套 activeAccounts 机制。
+  const egressKey = resolveRequestEgressKey(event)
+  if (egressKey) {
+    return { publicIp: egressKey, localAddress: '', egressKey }
+  }
+
   const addresses = await listNetworkAddresses()
 
   // 直连 Node 时 socket.localAddress 就是真实入口网卡，优先级最高：

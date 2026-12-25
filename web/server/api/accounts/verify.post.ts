@@ -10,10 +10,10 @@
  */
 
 import { readBody } from 'h3'
-import { buildAdapterConfigFromProfile, checkYishouAuth } from '@core'
+import { checkYishouAuth } from '@core'
 import { createSuccessResponse, createErrorResponse } from '../../utils/response'
 import { getAccount } from '../../utils/accountStore'
-import { getRuntimeSettings } from '../../utils/settingsStore'
+import { resolveAdapterConfigForAccount } from '../../utils/adapterConfig'
 import { defineApiHandler } from '../../utils/apiHandler'
 
 export default defineApiHandler('校验账号登录态', async (event, user) => {
@@ -31,13 +31,8 @@ export default defineApiHandler('校验账号登录态', async (event, user) => 
     return createErrorResponse('FORBIDDEN', '无权操作此账号')
   }
 
-  // 代理是服务端全局设置，不再由前端传入
-  const settings = getRuntimeSettings()
-  const config = buildAdapterConfigFromProfile(account.requestProfile)
-  if (settings.proxyUrl) {
-    config.proxyUrl = settings.proxyUrl
-  }
-  config.proxyEnabled = settings.proxyEnabled ? '1' : '0'
+  // 与账号正常请求保持一致：绑定出口线路时走该线路的代理，否则走全局代理
+  const { config } = resolveAdapterConfigForAccount(account)
 
   const result = await checkYishouAuth(config)
   return createSuccessResponse(result)

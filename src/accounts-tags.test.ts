@@ -97,6 +97,7 @@ describe('toAccountView - 标签与掩码', () => {
     token: 'a878dabfb1eaf3d4acf19fa3f81f9cef',
     remark: '主号',
     localAddress: '',
+    egressKey: '',
     isVerified: true,
     isNewUser: false,
     hasOrdered: true,

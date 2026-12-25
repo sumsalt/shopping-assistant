@@ -53,6 +53,8 @@ export interface RequestProfile {
   proxyUrl?: string;
   /** 出口网卡绑定的本机 IP（localAddress），按账号手动分配 */
   localAddress?: string;
+  /** 出口线路 key（走代理出口时使用，IP 闸门按它分桶） */
+  egressKey?: string;
   /** 登录凭证（匿名时为空字符串） */
   uid: string;
   token: string;
@@ -244,6 +246,7 @@ export const resolveRequestProfile = (config: AdapterConfig = {}): RequestProfil
     headers,
     proxyUrl: config.proxyEnabled === '1' && config.proxyUrl ? config.proxyUrl : undefined,
     localAddress: config.localAddress || undefined,
+    egressKey: config.egressKey || undefined,
     uid,
     token,
     hasAuth: Boolean(uid && token),

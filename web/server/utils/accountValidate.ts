@@ -17,6 +17,8 @@ const UIN_MAX = 64
 const TOKEN_MAX = 256
 const REMARK_MAX = 500
 const LOCAL_ADDRESS_MAX = 64
+/** 出口线路 key：小写字母/数字开头，允许小写字母、数字、下划线、连字符 */
+const EGRESS_KEY_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/
 /** 出口 IP 简单校验：IPv4 / IPv6 字面量，或网卡名（留空表示默认路由） */
 const LOCAL_ADDRESS_RE = /^([0-9]{1,3}\.){3}[0-9]{1,3}$|^[0-9a-fA-F:]+$|^[a-zA-Z][a-zA-Z0-9_-]*$/
 /** 抓包快照上限：防止塞入超大对象 */
@@ -168,6 +170,14 @@ export const parseAccountInput = (body: unknown): ParseAccountResult => {
       return { ok: false, error: '出口 IP 格式不正确（填本机网卡 IP，留空用默认路由）' }
     }
     value.localAddress = localAddress
+  }
+  // 出口线路 key：不传保持原值，传空字符串表示解除绑定
+  if ('egressKey' in raw) {
+    const egressKey = readField(raw, 'egressKey')
+    if (egressKey && !EGRESS_KEY_RE.test(egressKey)) {
+      return { ok: false, error: '出口线路格式不正确（小写字母/数字/下划线/连字符，最长 32 位）' }
+    }
+    value.egressKey = egressKey
   }
   const isVerified = readOptionalBoolean(raw, 'isVerified')
   const isNewUser = readOptionalBoolean(raw, 'isNewUser')
