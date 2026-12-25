@@ -11,10 +11,20 @@
           v-if="waitPayCount >= 2"
           variant="outline"
           size="sm"
-          :disabled="isLoading || selectedSns.length < 2"
+          :disabled="isLoading || selectedSns.length < 2 || priceMonitorOpen"
           @click="openMerge"
         >
           合并订单<span v-if="selectedSns.length >= 2">（{{ selectedSns.length }}）</span>
+        </UiButton>
+        <UiButton
+          v-if="waitPayCount >= 1"
+          variant="outline"
+          size="sm"
+          :disabled="isLoading || selectedSns.length < 1 || mergeOpen || priceMonitorOpen"
+          title="按勾选的待付款订单商品创建价格监控：价格小于等于订单单价时自动下单"
+          @click="openPriceMonitor"
+        >
+          创建价格监控<span v-if="selectedSns.length >= 1">（{{ selectedSns.length }}）</span>
         </UiButton>
         <UiButton
           size="sm"
@@ -120,13 +130,13 @@
           <label
             v-if="isWaitPay(order)"
             class="flex items-center shrink-0 cursor-pointer"
-            :title="`选择订单 ${order.orderSn} 用于合并`"
+            :title="`选择订单 ${order.orderSn} 用于合并或创建价格监控`"
           >
             <input
               type="checkbox"
               class="w-5 h-5 rounded border-gray-300 text-blue-600 focus:ring-blue-500 cursor-pointer"
               :checked="selectedSns.includes(order.orderSn)"
-              :disabled="mergeOpen"
+              :disabled="mergeOpen || priceMonitorOpen"
               @change="toggleSelect(order.orderSn, ($event.target as HTMLInputElement).checked)"
             >
           </label>
@@ -244,6 +254,14 @@
       :orders="selectedOrders"
       @merged="onMerged"
     />
+
+    <!-- 按待付款订单商品批量创建价格监控任务 -->
+    <OrderPriceMonitorDialog
+      v-model:open="priceMonitorOpen"
+      :orders="selectedOrders"
+      :viewing-account-id="accountId"
+      @created="onPriceMonitorCreated"
+    />
   </div>
 </template>
 
@@ -279,6 +297,8 @@ const { orders, isLoading, error, hasMore, account, refresh, loadMore } = useOrd
 const selectedSns = ref<string[]>([])
 /** 合并弹窗开关 */
 const mergeOpen = ref(false)
+/** 批量创建价格监控弹窗开关 */
+const priceMonitorOpen = ref(false)
 
 /** 当前页待付款订单数（≥2 才显示合并入口） */
 const waitPayCount = computed(() => orders.value.filter(isWaitPay).length)
@@ -307,6 +327,17 @@ const openMerge = () => {
 const onMerged = () => {
   selectedSns.value = []
   refresh()
+}
+
+/** 打开批量创建价格监控弹窗（至少勾选 1 笔待付款订单） */
+const openPriceMonitor = () => {
+  if (selectedSns.value.length < 1) return
+  priceMonitorOpen.value = true
+}
+
+/** 全部任务创建成功后清空勾选 */
+const onPriceMonitorCreated = () => {
+  selectedSns.value = []
 }
 
 /** 本次查询实际使用的账号（查询成功后由服务端返回） */
