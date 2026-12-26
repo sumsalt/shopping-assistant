@@ -1,5 +1,5 @@
 import { h, render, type Component } from 'vue'
-import type { ApiResponse, EgressRouteView } from '@core/contract'
+import type { ApiResponse, EgressRouteView, NetworkAddress } from '@core/contract'
 import EgressCreateDialog from '@/components/ui/EgressCreateDialog.vue'
 
 /**
@@ -28,6 +28,10 @@ export interface MonitorEgressConfirmOptions {
 
 interface EgressListPayload {
   routes: EgressRouteView[]
+}
+
+interface NetworkAddressesPayload {
+  addresses: NetworkAddress[]
 }
 
 /** 程序化挂载出口确认弹窗，返回用户选择：取消 null / 当前出口 {} / 主服务器出口 { egressKey } */
@@ -81,6 +85,19 @@ export const useEgressConfirm = () => {
     }
   }
 
+  /** 本机公网地址：用于在未配置「直连出口线路」时识别主服务器默认入口 key */
+  const loadPublicIps = async (): Promise<string[]> => {
+    try {
+      const response = await $fetch<ApiResponse<NetworkAddressesPayload>>('/api/network/addresses')
+      const addresses = response.success ? response.data?.addresses ?? [] : []
+      return addresses
+        .map(item => String(item.publicIp || '').trim())
+        .filter((value, index, list) => Boolean(value) && list.indexOf(value) === index)
+    } catch {
+      return []
+    }
+  }
+
   /**
    * 创建监控任务前调用
    *
@@ -108,14 +125,23 @@ export const useEgressConfirm = () => {
 
     const ingressRoute = ingressKey ? routes.find(route => route.key === ingressKey) : undefined
     const ingressIsProxy = Boolean(ingressKey) && !(ingressRoute && !ingressRoute.proxyUrl)
-    const mainRoute = routes.find(route => route.enabled && !route.proxyUrl && route.key !== targetKey)
+
+    // 主服务器出口 key：优先用显式配置的直连出口线路；
+    // 没有直连线路时用本机公网 IP（就是不带 ?egress 参数时的默认入口 key）
+    let mainKey = routes.find(route => route.enabled && !route.proxyUrl && route.key !== targetKey)?.key
+    if (!mainKey) {
+      const proxyKeys = new Set(routes.map(route => route.key))
+      const proxyIps = new Set(routes.map(route => String(route.expectedIp || '').trim()))
+      const publicIps = await loadPublicIps()
+      mainKey = publicIps.find(ip => !proxyKeys.has(ip) && !proxyIps.has(ip))
+    }
 
     return await showDialog({
       taskLabel: options.taskLabel,
       proxyLabel: targetRoute?.name?.trim() || targetKey,
-      mainAvailable: Boolean(mainRoute) && ingressIsProxy,
+      mainAvailable: Boolean(mainKey) && mainKey !== targetKey && ingressIsProxy,
       preferMain: Boolean(options.preferMain),
-      ...(mainRoute ? { mainKey: mainRoute.key } : {}),
+      ...(mainKey ? { mainKey } : {}),
     })
   }
 
