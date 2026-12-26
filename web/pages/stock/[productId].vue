@@ -259,47 +259,64 @@
         </div>
 
         <!-- 档口信息（店铺评分 / 拉黑是低频操作，放在详情页；评 1 星即拉黑） -->
-        <div v-if="skuResult.provider" class="flex items-center gap-3">
-          <img
-            v-if="skuResult.provider.image"
-            :src="skuResult.provider.image"
-            alt="档口"
-            class="w-12 h-12 rounded-lg object-cover border border-gray-200 flex-shrink-0"
-          />
-          <div class="min-w-0 flex-1">
-            <p class="text-sm font-medium text-gray-900">
-              {{ skuResult.provider.name || '档口' }}
-              <span v-if="skuResult.provider.market" class="ml-1 text-xs font-normal text-gray-500">
-                · {{ skuResult.provider.market }}
-              </span>
-            </p>
-            <p v-if="skuResult.provider.address" class="text-xs text-gray-500">
-              地址：{{ skuResult.provider.address }}
-            </p>
+        <div v-if="skuResult.provider" class="space-y-2">
+          <div class="flex items-center gap-3">
+            <img
+              v-if="skuResult.provider.image"
+              :src="skuResult.provider.image"
+              alt="档口"
+              class="w-12 h-12 rounded-lg object-cover border border-gray-200 flex-shrink-0"
+            />
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+                <p class="text-sm font-medium text-gray-900">
+                  {{ skuResult.provider.name || '档口' }}
+                </p>
+                <span
+                  v-if="shopRatingCategory"
+                  class="inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700"
+                >{{ shopRatingCategory }}</span>
+                <span v-if="skuResult.provider.market" class="text-xs text-gray-500">
+                  · {{ skuResult.provider.market }}
+                </span>
+              </div>
+              <p v-if="skuResult.provider.address" class="mt-0.5 text-xs text-gray-500">
+                地址：{{ skuResult.provider.address }}
+              </p>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <button
+                v-if="skuResult.provider.supplyId"
+                type="button"
+                class="rounded-md border px-2 py-1 text-xs transition-colors focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:opacity-40 cursor-pointer"
+                :class="shopRating > 0
+                  ? (shopRating === 1
+                    ? 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100 focus:ring-red-400'
+                    : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-400')
+                  : 'border-gray-200 text-gray-500 hover:border-amber-200 hover:bg-amber-50 hover:text-amber-600 focus:ring-amber-400'"
+                :title="shopRating === 1 ? '该店铺已拉黑，点击可修改评分' : '给店铺评分，评 1 星即拉黑'"
+                @click="openShopRating"
+              >
+                {{ shopRating > 0 ? `${shopRating} 星${shopRating === 1 ? ' · 已拉黑' : ''}` : '评分' }}
+              </button>
+              <NuxtLink
+                v-if="skuResult.provider.supplyId"
+                :to="`/shops/${skuResult.provider.supplyId}`"
+                class="rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-500 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1"
+                title="查看店铺详情与在售商品"
+              >
+                店铺详情
+              </NuxtLink>
+            </div>
           </div>
-          <div class="flex shrink-0 items-center gap-1.5">
-            <button
-              v-if="skuResult.provider.supplyId"
-              type="button"
-              class="rounded-md border px-2 py-1 text-xs transition-colors focus:outline-none focus:ring-2 focus:ring-offset-1 disabled:opacity-40 cursor-pointer"
-              :class="shopRating > 0
-                ? (shopRating === 1
-                  ? 'border-red-200 bg-red-50 text-red-600 hover:bg-red-100 focus:ring-red-400'
-                  : 'border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 focus:ring-amber-400')
-                : 'border-gray-200 text-gray-500 hover:border-amber-200 hover:bg-amber-50 hover:text-amber-600 focus:ring-amber-400'"
-              :title="shopRating === 1 ? '该店铺已拉黑，点击可修改评分' : '给店铺评分，评 1 星即拉黑'"
-              @click="openShopRating"
-            >
-              {{ shopRating > 0 ? `${shopRating} 星${shopRating === 1 ? ' · 已拉黑' : ''}` : '评分' }}
-            </button>
-            <NuxtLink
-              v-if="skuResult.provider.supplyId"
-              :to="`/shops/${skuResult.provider.supplyId}`"
-              class="rounded-md border border-gray-200 px-2 py-1 text-xs text-gray-500 transition-colors hover:border-blue-200 hover:bg-blue-50 hover:text-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-400 focus:ring-offset-1"
-              title="查看店铺详情与在售商品"
-            >
-              店铺详情
-            </NuxtLink>
+
+          <!-- 店铺表格里记录的备注（与店铺评分共用一份） -->
+          <div
+            v-if="shopRatingNote"
+            class="rounded-lg bg-gray-50 px-3 py-2 text-xs leading-relaxed text-gray-600"
+          >
+            <span class="font-medium text-gray-500">店铺备注：</span>
+            <span class="whitespace-pre-line break-words">{{ shopRatingNote }}</span>
           </div>
         </div>
 

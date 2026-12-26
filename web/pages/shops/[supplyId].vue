@@ -157,6 +157,14 @@
           </div>
         </div>
 
+        <!-- 本地记录：备注（与店铺评分列表共用一份） -->
+        <div v-if="note" class="mt-4 rounded-lg bg-gray-50 px-3 py-2.5">
+          <p class="text-xs text-gray-500">我的备注</p>
+          <p class="mt-1 text-sm leading-relaxed text-gray-700 whitespace-pre-line break-words">
+            {{ note }}
+          </p>
+        </div>
+
         <!-- 简介 -->
         <p v-if="detail.remark" class="mt-3 text-sm leading-relaxed text-gray-600 whitespace-pre-line">
           {{ detail.remark }}
