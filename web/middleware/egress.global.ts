@@ -16,8 +16,8 @@ export default defineNuxtRouteMiddleware((to, from) => {
   // 登录页 redirect 已带完整目标地址，不再额外附加
   if (to.path === '/login') return
 
-  return navigateTo(
-    { path: to.path, query: { ...to.query, egress: inherited }, hash: to.hash },
-    { replace: true }
-  )
+  // 注意不能用 replace：中间件在路由提交前执行，replace 会直接把「当前页面」这条
+  // 历史记录盖成目标页（历史里没有上一页，返回就落到空白页）。这里按正常 push
+  // 语义追加一条带 egress 的目标记录，返回时才能回到来时的页面。
+  return navigateTo({ path: to.path, query: { ...to.query, egress: inherited }, hash: to.hash })
 })
