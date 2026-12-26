@@ -86,6 +86,7 @@ export const usePriceMonitor = () => {
   const { user, checkAuth } = useAuth()
   const toast = useToast()
   const { isLoading, error, submit } = useTaskSubmit()
+  const { confirmMonitorEgress } = useEgressConfirm()
 
   /**
    * 价格监控必须有登录态（服务端也会兜底）
@@ -122,15 +123,24 @@ export const usePriceMonitor = () => {
       return null
     }
 
-    if (!(await checkConfig())) {
-      return null
-    }
-
     // 确保用户已登录，邮箱用于接收通知
     await checkAuth()
 
     if (!user.value || !user.value.email) {
       toast.warning('请先登录并配置邮箱地址')
+      return null
+    }
+
+    // 代理出口入口创建时二次确认；选择主服务器出口时不校验代理入口的账号，由服务端按主入口账号校验
+    const egressChoice = await confirmMonitorEgress({
+      taskLabel: '价格监控',
+      channel: options.channel || 'normal',
+    })
+    if (!egressChoice) {
+      return null
+    }
+
+    if (!egressChoice.egressKey && !(await checkConfig())) {
       return null
     }
 
@@ -157,7 +167,11 @@ export const usePriceMonitor = () => {
           channel: options.channel || 'normal',
         },
       },
-      { successMessage: '已创建价格监控任务', failureMessage: '创建价格监控失败' }
+      {
+        successMessage: `已创建价格监控任务${egressChoice.egressKey ? '（主服务器出口）' : ''}`,
+        failureMessage: '创建价格监控失败',
+        ...(egressChoice.egressKey ? { headers: { 'x-egress': egressChoice.egressKey } } : {}),
+      }
     )
 
     return data?.taskId ?? null

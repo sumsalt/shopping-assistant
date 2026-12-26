@@ -65,6 +65,7 @@ export const useMonitor = () => {
   const { user, checkAuth } = useAuth()
   const toast = useToast()
   const { isLoading, error, submit, fetchStatus } = useTaskSubmit()
+  const { confirmMonitorEgress } = useEgressConfirm()
 
   /**
    * 创建监控任务（一个任务只监控一个商品）
@@ -78,6 +79,15 @@ export const useMonitor = () => {
 
     if (!user.value || !user.value.email) {
       toast.warning('请先登录并配置邮箱地址')
+      return null
+    }
+
+    // 代理出口入口创建时二次确认，可选择改到主服务器出口创建
+    const egressChoice = await confirmMonitorEgress({
+      taskLabel: '到货监控',
+      channel: config?.channel || 'normal',
+    })
+    if (!egressChoice) {
       return null
     }
 
@@ -95,10 +105,13 @@ export const useMonitor = () => {
       '/api/monitor/create',
       { product, config: monitorConfig },
       {
-        successMessage: config?.autoOrder?.enabled
-          ? '已创建到货监控任务（有货自动下单）'
-          : '已创建到货监控任务（仅邮件提醒）',
+        successMessage: `${
+          config?.autoOrder?.enabled
+            ? '已创建到货监控任务（有货自动下单）'
+            : '已创建到货监控任务（仅邮件提醒）'
+        }${egressChoice.egressKey ? '（主服务器出口）' : ''}`,
         failureMessage: '创建任务失败',
+        ...(egressChoice.egressKey ? { headers: { 'x-egress': egressChoice.egressKey } } : {}),
       }
     )
 

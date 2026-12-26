@@ -1262,7 +1262,7 @@ export const createCancellableTabMonitor = (
       let errorStr: string | undefined;
       let newlySeenProducts: TabSeenProduct[] | undefined;
       let stockUpdates: TabSeenStockUpdate[] | undefined;
-      let roundDidFullScan = false;
+      let roundPeriodicDue = false;
 
       try {
         // 每轮只抓首页（第 1 页）；常规轮次逐页回调（自动下单等），初始化和手动全量不会走到这里
@@ -1273,8 +1273,17 @@ export const createCancellableTabMonitor = (
         let scanComplete = scanned.exhausted;
 
         homeScanCount++;
-        const didFullScan = homeScanCount % fullScanEvery === 0;
-        roundDidFullScan = didFullScan;
+        // 周期全量：每累计 fullScanEvery 次首页一次
+        const periodicDue = homeScanCount % fullScanEvery === 0;
+        // 首页出现新商品时也立即补一次全量：累计模式保证靠后页的新品不漏，
+        // 逐轮对比模式保证第一时间拿到完整快照做对比
+        const previousKeys =
+          mode === 'diff' ? new Set(previousList.map(entry => dedupeKey(entry))) : null;
+        const scannedHasNew = scanned.list.some(entry =>
+          previousKeys ? !previousKeys.has(dedupeKey(entry)) : !seenKeys.has(dedupeKey(entry))
+        );
+        const didFullScan = periodicDue || scannedHasNew;
+        roundPeriodicDue = periodicDue;
 
         if (didFullScan) {
           // 全量轮次固定从第 2 页继续翻到空页或全量上限，拼成完整全量快照；
@@ -1291,7 +1300,11 @@ export const createCancellableTabMonitor = (
           }
 
           console.log(
-            `[Tab监控] 已抓取 ${homeScanCount} 次首页，执行全量抓取：翻页 ${pagesFetched} 页，抓取 ${currentList.length} 个商品，Tab ID: ${tabId}`
+            `[Tab监控] ${
+              periodicDue
+                ? `已抓取 ${homeScanCount} 次首页`
+                : '首页发现新商品'
+            }，执行全量抓取：翻页 ${pagesFetched} 页，抓取 ${currentList.length} 个商品，Tab ID: ${tabId}`
           );
         }
 
@@ -1464,8 +1477,9 @@ export const createCancellableTabMonitor = (
         }
       } catch (error) {
         errorCount++;
-        // 全量轮次翻页失败时回退计数，下一轮立即重试全量，而不是再等一整轮周期
-        if (roundDidFullScan) {
+        // 周期全量翻页失败时回退计数，下一轮立即重试，而不是再等 20 次首页；
+        // 首页新商品触发的全量失败不用回退计数，下一轮首页仍会判定有新商品并重试
+        if (roundPeriodicDue) {
           homeScanCount = Math.max(0, homeScanCount - 1);
         }
         errorStr = error instanceof Error ? error.message : String(error);

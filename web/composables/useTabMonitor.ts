@@ -62,6 +62,7 @@ export const useTabMonitor = () => {
   const { user, checkAuth } = useAuth()
   const toast = useToast()
   const { isLoading, error, submit, fetchStatus } = useTaskSubmit()
+  const { confirmMonitorEgress } = useEgressConfirm()
 
   /**
    * 创建 Tab 监控任务
@@ -74,6 +75,12 @@ export const useTabMonitor = () => {
 
     if (!user.value || !user.value.email) {
       toast.warning('请先登录并配置邮箱地址')
+      return null
+    }
+
+    // 代理出口入口创建时二次确认：Tab 监控高频抓取，优先引导创建到主服务器出口
+    const egressChoice = await confirmMonitorEgress({ taskLabel: 'Tab 监控', preferMain: true })
+    if (!egressChoice) {
       return null
     }
 
@@ -109,7 +116,13 @@ export const useTabMonitor = () => {
         config: monitorConfig,
         recipient: user.value.email,
       },
-      { successMessage: `已创建 Tab 监控任务: ${config.tabName}`, failureMessage: '创建任务失败' }
+      {
+        successMessage: `已创建 Tab 监控任务: ${config.tabName}${
+          egressChoice.egressKey ? '（主服务器出口）' : ''
+        }`,
+        failureMessage: '创建任务失败',
+        ...(egressChoice.egressKey ? { headers: { 'x-egress': egressChoice.egressKey } } : {}),
+      }
     )
 
     return data?.taskId ?? null

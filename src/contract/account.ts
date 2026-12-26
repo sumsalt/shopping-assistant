@@ -137,4 +137,6 @@ export interface ActiveAccountSummary {
   hasRequestProfile: boolean
   /** 抓包公共参数个数（仅展示） */
   requestParamCount: number
+  /** 绑定的出口线路 key（代理/直连线路）；空表示按入口默认 */
+  egressKey?: string
 }

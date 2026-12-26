@@ -45,6 +45,7 @@ const toSummary = (payload: AccountView | null): ActiveAccountSummary | null =>
         hasCredential: payload.hasCredential,
         hasRequestProfile: payload.hasRequestProfile,
         requestParamCount: payload.requestParamCount,
+        ...(payload.egressKey ? { egressKey: payload.egressKey } : {}),
       }
     : null
 

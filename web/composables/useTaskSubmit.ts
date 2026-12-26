@@ -13,6 +13,8 @@ export interface SubmitOptions {
   successMessage?: string
   /** 失败时的兜底文案 */
   failureMessage?: string
+  /** 额外请求头（如创建任务时用 X-Egress 指定主服务器出口） */
+  headers?: Record<string, string>
 }
 
 export const useTaskSubmit = () => {
@@ -30,7 +32,11 @@ export const useTaskSubmit = () => {
     error.value = null
 
     try {
-      const response = await $fetch<ApiResponse<T>>(url, { method: 'POST', body })
+      const response = await $fetch<ApiResponse<T>>(url, {
+        method: 'POST',
+        body,
+        ...(options.headers ? { headers: options.headers } : {}),
+      })
 
       if (response.success && response.data) {
         if (options.successMessage) {

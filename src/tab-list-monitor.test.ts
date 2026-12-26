@@ -279,10 +279,10 @@ describe('monitorTabList 每 N 次首页执行全量抓取', () => {
   })
 
   it('默认每 5 秒抓取首页；连续 19 次只抓首页，第 20 次首页后补抓剩余页做全量', async () => {
-    // 初始化全量：第 1 页有 1，第 2 页为空；之后的常规轮次首页有 1/4，其余页为空
+    // 初始化全量：第 1 页有 1，第 2 页为空；之后首页始终只有 1（无新商品），只靠周期触发全量
     queuePageRounds(
       [['1'], []],
-      ...Array.from({ length: 20 }, () => [['1', '4']])
+      ...Array.from({ length: 20 }, () => [['1']])
     )
 
     const { controller } = createCancellableTabMonitor(
@@ -310,11 +310,11 @@ describe('monitorTabList 每 N 次首页执行全量抓取', () => {
     controller.abort()
   })
 
-  it('首页出现新商品不会立即全量，等到第 N 次首页的全量轮次才翻页合并', async () => {
+  it('首页出现新商品时立即补抓全量，没新商品的轮次只抓首页', async () => {
     queuePageRounds(
       [['1', '2'], ['3'], []], // 初始化：第 1、2 页有商品，第 3 页为空
-      [['1', '4']], // 第 1 次首页出现 4：不够全量周期，只抓首页
-      [['1', '4'], ['5'], []] // 第 2 次首页（fullScanEvery=2）：全量翻页发现 5
+      [['1', '4'], ['5'], []], // 第 1 次首页出现新商品 4 → 立即全量，补抓第 2 页发现 5
+      [['1', '4']] // 第 2 次首页没有新商品、又没到周期 → 只抓首页
     )
 
     const progresses: TabMonitorProgress[] = []
@@ -325,7 +325,7 @@ describe('monitorTabList 每 N 次首页执行全量抓取', () => {
         interval: 60,
         minChangeCount: 10,
         fullInitialScan: true,
-        fullScanEvery: 2,
+        fullScanEvery: 20,
       },
       progress => progresses.push(progress)
     )
@@ -334,16 +334,16 @@ describe('monitorTabList 每 N 次首页执行全量抓取', () => {
     expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3])
     expect(progresses.at(-1)?.seenTotal).toBe(3)
 
-    // 第 1 次首页：只抓首页，4 记入已见
+    // 第 1 次首页：出现新商品 4，立即全量补抓第 2 页（发现 5，第 3 页为空）
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3, 1])
-    expect(progresses.at(-1)?.newlySeenProducts?.map(item => item.productId)).toEqual(['4'])
-
-    // 第 2 次首页：全量抓取，补抓第 2 页发现 5，本轮合并后 1/4/5
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3, 1, 1, 2, 3])
-    expect(progresses.at(-1)?.newlySeenProducts?.map(item => item.productId)).toEqual(['5'])
+    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3, 1, 2, 3])
+    expect(progresses.at(-1)?.newlySeenProducts?.map(item => item.productId)).toEqual(['4', '5'])
     expect(progresses.at(-1)?.currentTotal).toBe(3)
+
+    // 第 2 次首页：没有新商品、未到 20 次周期，只抓首页
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3, 1, 2, 3, 1])
+    expect(progresses.at(-1)?.currentTotal).toBe(2)
 
     controller.abort()
   })
