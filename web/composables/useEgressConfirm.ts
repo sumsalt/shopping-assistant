@@ -3,12 +3,12 @@ import type { ApiResponse, EgressRouteView, NetworkAddress } from '@core/contrac
 import EgressCreateDialog from '@/components/ui/EgressCreateDialog.vue'
 
 /**
- * 监控任务创建前的出口确认
+ * Tab 监控创建前的出口确认
  *
- * 在代理出口入口（?egress=sh 等）创建监控任务时，弹二次确认：
+ * 在代理出口入口（?egress=sh 等）创建 Tab 监控时，弹二次确认：
  * - 仍用代理出口创建：按当前入口/账号绑定的出口创建；
  * - 在主服务器出口创建：给本次创建请求带上 X-Egress 主服务器直连线路 key，
- *   服务端据此切到主服务器入口的当前账号与凭证（Tab 监控优先引导这个选项）。
+ *   服务端据此切到主服务器入口的当前账号与凭证。
  * 主服务器直连入口（无 egress 参数或指向直连线路）直接放行，不打扰。
  */
 
@@ -20,10 +20,8 @@ export interface MonitorEgressChoice {
 export interface MonitorEgressConfirmOptions {
   /** 任务类型名称，用于弹窗文案 */
   taskLabel: string
-  /** 是否强烈建议主服务器出口（Tab 监控） */
+  /** 是否强烈建议主服务器出口 */
   preferMain?: boolean
-  /** 检测通道：收藏夹通道按入口的收藏夹账号出口判断，不看当前下单账号 */
-  channel?: 'normal' | 'collection'
 }
 
 interface EgressListPayload {
@@ -99,7 +97,7 @@ export const useEgressConfirm = () => {
   }
 
   /**
-   * 创建监控任务前调用
+   * 创建 Tab 监控前调用
    *
    * @returns null 表示用户取消创建；对象表示继续创建（带 egressKey 时按主服务器出口创建）
    */
@@ -113,8 +111,8 @@ export const useEgressConfirm = () => {
     const ingressKey = String(configStore.ingress?.egressKey || '').trim()
     const accountEgressKey = String(configStore.activeAccount?.egressKey || '').trim()
 
-    // 收藏夹通道的执行出口由收藏夹账号决定，跟随入口；普通通道优先看当前账号绑定的出口线路
-    const targetKey = options.channel === 'collection' ? ingressKey : accountEgressKey || ingressKey
+    // 任务出口优先看当前账号绑定的出口线路，未绑定则跟随入口
+    const targetKey = accountEgressKey || ingressKey
     // 既没有 egress 入口参数、账号也没绑线路：走主服务器默认出口，直接放行
     if (!targetKey) return {}
 

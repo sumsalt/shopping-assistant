@@ -52,13 +52,13 @@ import UiButton from './Button.vue'
 
 interface Props {
   show: boolean
-  /** 任务类型名称，例如「Tab 监控」「价格监控」「到货监控」 */
+  /** 任务类型名称，例如「Tab 监控」 */
   taskLabel: string
   /** 当前代理出口展示名（线路名称，缺省为 key） */
   proxyLabel: string
   /** 是否存在可用的主服务器直连出口线路 */
   mainAvailable: boolean
-  /** 是否强烈建议主服务器出口（Tab 监控） */
+  /** 是否强烈建议主服务器出口 */
   preferMain?: boolean
 }
 

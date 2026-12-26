@@ -171,7 +171,6 @@ const emit = defineEmits<{
 
 const toast = useToast()
 const configStore = useConfigStore()
-const { confirmMonitorEgress } = useEgressConfirm()
 
 const draftResult = computed(() => buildOrderPriceMonitorDrafts(props.orders))
 const drafts = computed(() => draftResult.value.drafts)
@@ -189,8 +188,6 @@ const channelOptions = [
 const results = ref<Record<string, DraftResult>>({})
 const isSubmitting = ref(false)
 const progress = ref({ done: 0, total: 0 })
-/** 本次弹窗已确认的出口：undefined 未确认 / '' 当前出口 / key 主服务器出口 */
-const chosenEgressKey = ref<string | undefined>(undefined)
 
 /** 是否带登录态：只有当前激活账号才真正执行监控与下单 */
 const hasCredential = computed(() => Boolean(configStore.activeAccount?.hasCredential))
@@ -240,7 +237,6 @@ const createOne = async (draft: (typeof drafts.value)[number]): Promise<void> =>
   try {
     const response = await $fetch<ApiResponse<{ taskId: string }>>('/api/price-monitor/create', {
       method: 'POST',
-      ...(chosenEgressKey.value ? { headers: { 'x-egress': chosenEgressKey.value } } : {}),
       body: {
         product: {
           productId: draft.productId,
@@ -287,16 +283,6 @@ const submit = async () => {
   const pending = pendingDrafts.value
   if (pending.length === 0) return
 
-  // 首次提交前先做出口确认（代理出口入口二次确认），失败重试沿用第一次的选择
-  if (chosenEgressKey.value === undefined) {
-    const choice = await confirmMonitorEgress({
-      taskLabel: '价格监控',
-      channel: channel.value,
-    })
-    if (!choice) return
-    chosenEgressKey.value = choice.egressKey ?? ''
-  }
-
   isSubmitting.value = true
   progress.value = { done: 0, total: pending.length }
   try {
@@ -317,11 +303,7 @@ const submit = async () => {
     const failed = drafts.value.length - created
 
     if (failed === 0) {
-      toast.success(
-        `已创建 ${created} 个价格监控任务${
-          chosenEgressKey.value ? '（主服务器出口）' : ''
-        }，到目标价会自动下单`
-      )
+      toast.success(`已创建 ${created} 个价格监控任务，到目标价会自动下单`)
       isSubmitting.value = false
       emit('created', { created, failed: 0 })
       emit('update:open', false)
@@ -342,7 +324,6 @@ watch(
     payTool.value = '4'
     results.value = {}
     progress.value = { done: 0, total: 0 }
-    chosenEgressKey.value = undefined
 
     await configStore.load()
     channel.value =
