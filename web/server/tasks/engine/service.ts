@@ -7,8 +7,9 @@
 
 import { withEmailOrigin } from '@core'
 import type { TaskDuplicateCheckPayload, TaskSummary } from '@core/contract'
-import { describeTaskAccount, resolveTaskEgress } from '../../utils/taskAccount'
-import { entryKeyOfIngress, entryLabelOf } from '../../utils/taskEntry'
+import { describeTaskAccount, resolveCurrentTaskAccount, resolveTaskEgress } from '../../utils/taskAccount'
+import { ingressKeyOf } from '../../utils/networkAddresses'
+import { egressIpLabel, egressIpOfAccountId } from '../../utils/taskEgressIp'
 import { ErrorCode } from '../../utils/response'
 import { generateTaskId, TaskRegistry } from './registry'
 import { listRunningTasks } from './store'
@@ -86,8 +87,8 @@ export class TaskService<S> {
   /**
    * 创建前查重
    *
-   * 返回同入口 / 其他入口的重复运行中任务：同入口由前端直接拦截，
-   * 其他入口允许创建但需要二次确认。
+   * 按「当前账号的出口 IP + 商品」比对运行中任务：同出口由前端直接拦截，
+   * 其他出口允许创建但需要二次确认。
    */
   checkDuplicates(input: {
     body: any
@@ -98,12 +99,16 @@ export class TaskService<S> {
     if (!product?.productId && !product?.productNo) {
       throw new TaskApiError(ErrorCode.INVALID_PARAMS, '缺少商品信息')
     }
-    const entryKey = entryKeyOfIngress(input.ingress)
+    // 与创建时解析账号的口径一致：按当前入口找当前激活账号，再由账号算出口 IP
+    const ingressKey = ingressKeyOf(input.ingress?.publicIp)
+    const accountId = resolveCurrentTaskAccount(input.user.username, 'normal', ingressKey).accountId
+    const egressIp = egressIpOfAccountId(accountId)
     if (!this.definition.findDuplicates) {
       return {
-        currentEntry: { key: entryKey, label: entryLabelOf(entryKey) },
-        sameEntry: [],
-        otherEntry: [],
+        currentEgressIp: egressIp,
+        currentEgressLabel: egressIpLabel(egressIp),
+        sameEgress: [],
+        otherEgress: [],
       }
     }
     return this.definition.findDuplicates({
@@ -112,7 +117,7 @@ export class TaskService<S> {
         ...(product.productNo ? { productNo: String(product.productNo) } : {}),
       },
       userId: input.user.username,
-      entryKey,
+      egressIp,
       all: this.registry.all(),
     })
   }
@@ -223,9 +228,7 @@ export class TaskService<S> {
     ingress?: { publicIp: string; localAddress: string }
   ): Promise<TaskRecordBase<S>> {
     const original = this.requireOwned(username, taskId, '操作')
-    const { state } = this.definition.restart(original, {
-      ...(ingress ? { ingress } : {}),
-    })
+    const { state } = this.definition.restart(original)
 
     // 账号跟随：实现了 resolveRestartAccount 的任务（到货 / 价格 / Tab）重发时切到当前激活账号；
     // 未实现的（订单续期）沿用原账号——续期账号是"要续哪个账号的订单"，不能随当前账号漂移。

@@ -199,22 +199,23 @@ export interface TaskSummary {
 export interface TaskDuplicateBrief {
   id: string
   productName?: string
-  /** 任务所属入口 key（出口线路 key 或入口公网 IP） */
-  entryKey: string
-  /** 入口展示名（出口线路名称，缺省为 key） */
-  entryLabel: string
+  /** 任务账号的出口 IP（未绑定出口时为 default） */
+  egressIp: string
+  /** 出口展示名（默认出口 / IP） */
+  egressLabel: string
 }
 
 /**
  * 创建前查重响应（价格 / 到货监控）
  *
- * sameEntry 非空表示当前入口已有同商品运行中任务，会拒绝创建；
- * otherEntry 非空表示其他入口已有同商品运行中任务，允许创建但前端需二次确认。
+ * sameEgress 非空表示当前账号出口已有同商品运行中任务，会拒绝创建；
+ * otherEgress 非空表示其他出口已有同商品运行中任务，允许创建但前端需二次确认。
  */
 export interface TaskDuplicateCheckPayload {
-  currentEntry: { key: string; label: string }
-  sameEntry: TaskDuplicateBrief[]
-  otherEntry: TaskDuplicateBrief[]
+  currentEgressIp: string
+  currentEgressLabel: string
+  sameEgress: TaskDuplicateBrief[]
+  otherEgress: TaskDuplicateBrief[]
 }
 
 /** 列表接口响应体 */

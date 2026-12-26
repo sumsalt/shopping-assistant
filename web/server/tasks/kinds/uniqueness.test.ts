@@ -1,13 +1,25 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { priceDefinition } from './price'
 import { stockDefinition } from './stock'
 import { tabDefinition } from './tab'
 import type { TaskRecordBase } from '../engine/types'
 import type { TabTaskState } from './state'
 
-/** 隔离外部依赖，uniqueness 是纯校验不依赖这些 */
+/** 隔离外部依赖：查重只读账号与出口线路的出口 IP */
+const egressState = vi.hoisted(() => ({
+  accounts: {} as Record<string, any>,
+  routes: {} as Record<string, any>,
+}))
+
 vi.mock('../../utils/shopStore', () => ({ listBlacklistedSupplyIds: () => [] }))
-vi.mock('../../utils/egressStore', () => ({ listEgressRoutes: () => [] }))
+vi.mock('../../utils/accountStore', () => ({
+  getAccount: (id: string) => egressState.accounts[id] ?? null,
+  getActiveAccount: () => null,
+}))
+vi.mock('../../utils/egressStore', () => ({
+  listEgressRoutes: () => [],
+  getEgressRoute: (key: string) => egressState.routes[key] ?? null,
+}))
 
 const rec = (
   product: { productId: string; productNo?: string },
@@ -83,57 +95,84 @@ describe('创建查重按货号(productNo)去重', () => {
   })
 })
 
-describe('按入口隔离查重（价格 / 到货）', () => {
-  const recInEntry = (product: { productId: string; productNo?: string }, entryKey: string) =>
-    rec(product, { state: { product, entryKey, config: {} } })
-
-  it('价格监控：同入口同商品拒绝创建', () => {
-    const existing = recInEntry({ productId: 'OLD', productNo: 'PN1' }, 'sh')
-    const incoming = recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'sh')
-    expect(() => priceDefinition.uniqueness!(incoming, [existing])).toThrow(/当前入口/)
+describe('按出口 IP 隔离查重（价格 / 到货）', () => {
+  beforeEach(() => {
+    egressState.accounts = {
+      'acc-sh': { id: 'acc-sh', egressKey: 'sh' },
+      'acc-sh2': { id: 'acc-sh2', egressKey: 'sh' },
+      'acc-nj': { id: 'acc-nj', egressKey: 'nj-1' },
+      'acc-local': { id: 'acc-local', localAddress: '10.0.0.6' },
+      'acc-default': { id: 'acc-default' },
+    }
+    egressState.routes = {
+      sh: { key: 'sh', name: '上海', expectedIp: '43.143.118.204', enabled: true },
+      'nj-1': { key: 'nj-1', name: '南京', expectedIp: '1.13.23.184', enabled: true },
+    }
   })
 
-  it('价格监控：不同入口允许创建同一商品', () => {
-    const existing = recInEntry({ productId: 'OLD', productNo: 'PN1' }, 'sh')
-    const incoming = recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'nj-1')
+  const recOf = (product: { productId: string; productNo?: string }, accountId?: string) =>
+    rec(product, accountId ? ({ accountId } as Partial<TaskRecordBase<any>>) : {})
+
+  it('价格监控：同出口 IP 同商品拒绝创建', () => {
+    const existing = recOf({ productId: 'OLD', productNo: 'PN1' }, 'acc-sh')
+    const incoming = recOf({ productId: 'NEW', productNo: 'PN1' }, 'acc-sh')
+    expect(() => priceDefinition.uniqueness!(incoming, [existing])).toThrow(/当前出口（43\.143\.118\.204）/)
+  })
+
+  it('价格监控：不同账号绑定同一出口线路也视为同出口，拒绝创建', () => {
+    const existing = recOf({ productId: 'OLD', productNo: 'PN1' }, 'acc-sh')
+    const incoming = recOf({ productId: 'NEW', productNo: 'PN1' }, 'acc-sh2')
+    expect(() => priceDefinition.uniqueness!(incoming, [existing])).toThrow(/当前出口/)
+  })
+
+  it('价格监控：不同出口 IP 允许创建同一商品', () => {
+    const existing = recOf({ productId: 'OLD', productNo: 'PN1' }, 'acc-sh')
+    const incoming = recOf({ productId: 'NEW', productNo: 'PN1' }, 'acc-nj')
     expect(() => priceDefinition.uniqueness!(incoming, [existing])).not.toThrow()
   })
 
-  it('到货监控：同入口同商品拒绝，不同入口放行', () => {
-    const existing = recInEntry({ productId: 'OLD', productNo: 'PN1' }, 'sh')
+  it('价格监控：未绑定出口的账号统一按默认出口查重', () => {
+    const existing = recOf({ productId: 'OLD', productNo: 'PN1' }, 'acc-default')
+    const incoming = recOf({ productId: 'NEW', productNo: 'PN1' })
+    expect(() => priceDefinition.uniqueness!(incoming, [existing])).toThrow(/默认出口/)
+  })
+
+  it('价格监控：绑定网卡的账号按网卡地址区分出口', () => {
+    const existing = recOf({ productId: 'OLD', productNo: 'PN1' }, 'acc-local')
     expect(() =>
-      stockDefinition.uniqueness!(recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'sh'), [existing])
-    ).toThrow(/当前入口/)
+      priceDefinition.uniqueness!(recOf({ productId: 'NEW', productNo: 'PN1' }, 'acc-local'), [existing])
+    ).toThrow(/10\.0\.0\.6/)
     expect(() =>
-      stockDefinition.uniqueness!(recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'nj-1'), [existing])
+      priceDefinition.uniqueness!(recOf({ productId: 'NEW', productNo: 'PN1' }, 'acc-default'), [existing])
     ).not.toThrow()
   })
 
-  it('老任务没有 entryKey 时按 collection.entryIp 回退入口', () => {
-    const legacy = rec(
-      { productId: 'OLD', productNo: 'PN1' },
-      { state: { product: { productId: 'OLD', productNo: 'PN1' }, config: {}, collection: { entryIp: '1.13.23.184' } } }
-    )
-    expect(() => priceDefinition.uniqueness!(recInEntry({ productId: 'NEW', productNo: 'PN1' }, '1.13.23.184'), [legacy])).toThrow()
-    expect(() => priceDefinition.uniqueness!(recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'sh'), [legacy])).not.toThrow()
+  it('到货监控：同出口同商品拒绝，不同出口放行', () => {
+    const existing = recOf({ productId: 'OLD', productNo: 'PN1' }, 'acc-sh')
+    expect(() =>
+      stockDefinition.uniqueness!(recOf({ productId: 'NEW', productNo: 'PN1' }, 'acc-sh'), [existing])
+    ).toThrow(/当前出口/)
+    expect(() =>
+      stockDefinition.uniqueness!(recOf({ productId: 'NEW', productNo: 'PN1' }, 'acc-nj'), [existing])
+    ).not.toThrow()
   })
 
-  it('创建前查重区分同入口与其他入口', () => {
-    const existing = recInEntry({ productId: 'OLD', productNo: 'PN1' }, 'sh')
-    const other = recInEntry({ productId: 'OLD2', productNo: 'PN1' }, 'nj-1')
-    const incoming = recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'sh')
+  it('创建前查重区分同出口与其他出口', () => {
+    const existing = recOf({ productId: 'OLD', productNo: 'PN1' }, 'acc-sh')
+    const other = recOf({ productId: 'OLD2', productNo: 'PN1' }, 'acc-nj')
     const result = priceDefinition.findDuplicates!({
       product: { productId: 'NEW', productNo: 'PN1' },
       userId: 'u1',
-      entryKey: 'sh',
+      egressIp: '43.143.118.204',
       all: [existing, other],
     })
-    expect(result.sameEntry).toHaveLength(1)
-    expect(result.sameEntry[0].id).toBe(existing.id)
-    expect(result.otherEntry).toHaveLength(1)
-    expect(result.otherEntry[0].id).toBe(other.id)
-    expect(result.otherEntry[0].entryLabel).toBe('nj-1')
-    expect(result.currentEntry.key).toBe('sh')
+    expect(result.currentEgressIp).toBe('43.143.118.204')
+    expect(result.currentEgressLabel).toBe('43.143.118.204')
+    expect(result.sameEgress).toHaveLength(1)
+    expect(result.sameEgress[0].id).toBe(existing.id)
+    expect(result.otherEgress).toHaveLength(1)
+    expect(result.otherEgress[0].id).toBe(other.id)
+    expect(result.otherEgress[0].egressLabel).toBe('1.13.23.184')
   })
 })
 

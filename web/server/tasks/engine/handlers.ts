@@ -58,7 +58,7 @@ export const createTaskHandler = <S>(service: TaskService<S>) =>
     return createSuccessResponse(payload)
   })
 
-/** 创建前查重：同入口 / 其他入口是否有同商品运行中任务 */
+/** 创建前查重：同出口 / 其他出口是否有同商品运行中任务 */
 export const checkDuplicatesHandler = <S>(service: TaskService<S>) =>
   safeHandler(`检查${service.definition.label}重复任务`, async event => {
     const user = requireUser(event)

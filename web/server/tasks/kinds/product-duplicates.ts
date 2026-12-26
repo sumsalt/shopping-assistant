@@ -1,13 +1,13 @@
 /**
  * 价格 / 到货监控的商品查重
  *
- * 同入口同商品不允许重复创建；不同入口允许创建同一商品，
- * 由前端根据查重结果弹出二次确认。查重只统计运行中任务。
+ * 同出口 IP 同商品不允许重复创建；不同出口 IP 允许创建同一商品，
+ * 由前端根据查重结果弹出二次确认。出口 IP 由任务账号算出。查重只统计运行中任务。
  */
 
 import type { TaskDuplicateBrief, TaskDuplicateCheckPayload } from '@core/contract'
 import type { TaskRecordBase } from '../engine/types'
-import { entryKeyOfTask, entryLabelOf, type EntryLookup } from '../../utils/taskEntry'
+import { egressIpLabel, egressIpOfAccountId } from '../../utils/taskEgressIp'
 
 export interface ProductRefInput {
   productId?: unknown
@@ -29,21 +29,20 @@ export const productDedupeKey = (product?: ProductRefInput): string => {
 export interface FindProductDuplicatesInput<S> {
   product: ProductRefInput
   userId: string
-  /** 当前请求入口 key */
-  entryKey: string
+  /** 当前待创建账号的出口 IP */
+  egressIp: string
   all: TaskRecordBase<S>[]
 }
 
 export const findProductDuplicates = <S>({
   product,
   userId,
-  entryKey,
+  egressIp,
   all,
 }: FindProductDuplicatesInput<S>): TaskDuplicateCheckPayload => {
   const key = productDedupeKey(product)
-  const lookup: EntryLookup = {}
-  const sameEntry: TaskDuplicateBrief[] = []
-  const otherEntry: TaskDuplicateBrief[] = []
+  const sameEgress: TaskDuplicateBrief[] = []
+  const otherEgress: TaskDuplicateBrief[] = []
 
   for (const item of all) {
     if (item.userId !== userId || item.status !== 'running') continue
@@ -52,20 +51,21 @@ export const findProductDuplicates = <S>({
     }
     if (productDedupeKey(state.product) !== key) continue
 
-    const itemEntry = entryKeyOfTask(item, lookup)
+    const itemEgressIp = egressIpOfAccountId(item.accountId)
     const brief: TaskDuplicateBrief = {
       id: item.id,
       ...(state.product?.productName ? { productName: state.product.productName } : {}),
-      entryKey: itemEntry,
-      entryLabel: entryLabelOf(itemEntry, lookup),
+      egressIp: itemEgressIp,
+      egressLabel: egressIpLabel(itemEgressIp),
     }
-    if (itemEntry === entryKey) sameEntry.push(brief)
-    else otherEntry.push(brief)
+    if (itemEgressIp === egressIp) sameEgress.push(brief)
+    else otherEgress.push(brief)
   }
 
   return {
-    currentEntry: { key: entryKey, label: entryLabelOf(entryKey, lookup) },
-    sameEntry,
-    otherEntry,
+    currentEgressIp: egressIp,
+    currentEgressLabel: egressIpLabel(egressIp),
+    sameEgress,
+    otherEgress,
   }
 }

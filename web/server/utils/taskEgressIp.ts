@@ -1,0 +1,40 @@
+/**
+ * 任务出口 IP（价格 / 到货监控查重用）
+ *
+ * 出口只和账号关联：账号绑定出口线路时取线路期望 IP（未配置时用线路 key），
+ * 绑定本机网卡时取网卡地址，未绑定则统一视为默认出口。
+ * 创建任务时按账号算出出口 IP：同出口同商品不允许重复，不同出口允许并二次确认。
+ */
+
+import { getAccount } from './accountStore'
+import { getEgressRoute } from './egressStore'
+
+/** 未绑定出口线路 / 网卡时的默认出口标识 */
+export const DEFAULT_EGRESS_IP = 'default'
+
+/** 账号当前的出口 IP 标识 */
+export const egressIpOfAccountId = (accountId?: string): string => {
+  const id = String(accountId || '').trim()
+  if (!id) return DEFAULT_EGRESS_IP
+
+  const account = getAccount(id)
+  if (!account) return DEFAULT_EGRESS_IP
+
+  const egressKey = String(account.egressKey || '').trim()
+  if (egressKey) {
+    const expectedIp = String(getEgressRoute(egressKey)?.expectedIp || '').trim()
+    return expectedIp || egressKey
+  }
+
+  const localAddress = String(account.localAddress || '').trim()
+  if (localAddress) return localAddress
+
+  return DEFAULT_EGRESS_IP
+}
+
+/** 出口 IP 展示文案：默认出口单独展示，避免把 default 暴露给用户 */
+export const egressIpLabel = (ip?: string): string => {
+  const value = String(ip || '').trim()
+  if (!value || value === DEFAULT_EGRESS_IP) return '默认出口'
+  return value
+}
