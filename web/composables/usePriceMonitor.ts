@@ -5,6 +5,7 @@
  */
 
 import { useTaskSubmit } from './useTaskSubmit'
+import { useDuplicateConfirm } from './useDuplicateConfirm'
 
 /** 检测间隔硬下限（秒） */
 export const MIN_PRICE_MONITOR_INTERVAL = 60
@@ -86,6 +87,7 @@ export const usePriceMonitor = () => {
   const { user, checkAuth } = useAuth()
   const toast = useToast()
   const { isLoading, error, submit } = useTaskSubmit()
+  const { confirmDuplicateProduct } = useDuplicateConfirm()
 
   /**
    * 价格监控必须有登录态（服务端也会兜底）
@@ -131,6 +133,19 @@ export const usePriceMonitor = () => {
 
     if (!user.value || !user.value.email) {
       toast.warning('请先登录并配置邮箱地址')
+      return null
+    }
+
+    // 创建前查重：同入口直接提示，其他入口已有同商品任务时二次确认
+    const canCreate = await confirmDuplicateProduct({
+      url: '/api/price-monitor/duplicates',
+      product: {
+        productId: product.productId,
+        ...(product.productNo ? { productNo: product.productNo } : {}),
+      },
+      taskLabel: '价格监控',
+    })
+    if (!canCreate) {
       return null
     }
 

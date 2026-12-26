@@ -12,6 +12,7 @@
 
 import type {
   AdapterConfig,
+  TaskDuplicateCheckPayload,
   TaskEvent,
   TaskKind,
   TaskStatus,
@@ -45,6 +46,14 @@ export interface TaskIngress {
   publicIp: string
   /** 对应本机网卡地址 */
   localAddress: string
+}
+
+/** 创建前查重入参（按商品 + 入口比对运行中任务） */
+export interface TaskDuplicateCheckInput<S> {
+  product: { productId?: string; productNo?: string }
+  userId: string
+  entryKey: string
+  all: TaskRecordBase<S>[]
 }
 
 /** 创建输入 */
@@ -142,8 +151,8 @@ export interface TaskKindDefinition<S> {
   /** 唯一视图投影：列表与详情共用，纯函数 */
   project(record: TaskRecordBase<S>, options?: TaskProjectOptions): TaskSummary
 
-  /** 重新发起：以原任务为模板生成新状态 */
-  restart(record: TaskRecordBase<S>): { state: S }
+  /** 重新发起：以原任务为模板生成新状态（入口用于把任务归属到当前入口） */
+  restart(record: TaskRecordBase<S>, options?: { ingress?: TaskIngress }): { state: S }
 
   /**
    * 手动全量抓取（可选）
@@ -158,6 +167,14 @@ export interface TaskKindDefinition<S> {
 
   /** 创建前查重（抛 TaskApiError） */
   uniqueness?(record: TaskRecordBase<S>, all: TaskRecordBase<S>[]): void
+
+  /**
+   * 创建前重复检查（可选）
+   *
+   * 返回同入口 / 其他入口的运行中重复任务，前端据此决定拒绝还是二次确认。
+   * 只做查询不抛重复异常，真正的同入口拦截由 uniqueness 负责。
+   */
+  findDuplicates?(input: TaskDuplicateCheckInput<S>): TaskDuplicateCheckPayload
 
   /** 重启时是否删除原任务 */
   removeOriginalOnRestart?: boolean

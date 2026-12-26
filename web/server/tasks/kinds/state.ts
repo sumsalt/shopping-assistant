@@ -60,6 +60,8 @@ export interface CollectionCustody {
 /** 到货任务的落盘状态 */
 export interface StockTaskState {
   product: ProductRef
+  /** 创建（或重发）时的入口 key；用于同入口同商品查重，老任务缺省按历史字段回退 */
+  entryKey?: string
   config: {
     interval: number
     duration: number
@@ -97,6 +99,8 @@ export interface StockTaskState {
 /** 价格任务的落盘状态 */
 export interface PriceTaskState {
   product: ProductRef
+  /** 创建（或重发）时的入口 key；用于同入口同商品查重，老任务缺省按历史字段回退 */
+  entryKey?: string
   config: {
     interval: number
     duration?: number

@@ -6,8 +6,9 @@
  */
 
 import { withEmailOrigin } from '@core'
-import type { TaskSummary } from '@core/contract'
+import type { TaskDuplicateCheckPayload, TaskSummary } from '@core/contract'
 import { describeTaskAccount, resolveTaskEgress } from '../../utils/taskAccount'
+import { entryKeyOfIngress, entryLabelOf } from '../../utils/taskEntry'
 import { ErrorCode } from '../../utils/response'
 import { generateTaskId, TaskRegistry } from './registry'
 import { listRunningTasks } from './store'
@@ -80,6 +81,40 @@ export class TaskService<S> {
     this.registry.add(record)
     this.start(record)
     return record
+  }
+
+  /**
+   * 创建前查重
+   *
+   * 返回同入口 / 其他入口的重复运行中任务：同入口由前端直接拦截，
+   * 其他入口允许创建但需要二次确认。
+   */
+  checkDuplicates(input: {
+    body: any
+    user: { username: string }
+    ingress?: { publicIp: string; localAddress: string; egressKey?: string }
+  }): TaskDuplicateCheckPayload {
+    const product = input.body?.product
+    if (!product?.productId && !product?.productNo) {
+      throw new TaskApiError(ErrorCode.INVALID_PARAMS, '缺少商品信息')
+    }
+    const entryKey = entryKeyOfIngress(input.ingress)
+    if (!this.definition.findDuplicates) {
+      return {
+        currentEntry: { key: entryKey, label: entryLabelOf(entryKey) },
+        sameEntry: [],
+        otherEntry: [],
+      }
+    }
+    return this.definition.findDuplicates({
+      product: {
+        ...(product.productId ? { productId: String(product.productId) } : {}),
+        ...(product.productNo ? { productNo: String(product.productNo) } : {}),
+      },
+      userId: input.user.username,
+      entryKey,
+      all: this.registry.all(),
+    })
   }
 
   /** 启动（新任务 / 续跑共用） */
@@ -188,7 +223,9 @@ export class TaskService<S> {
     ingress?: { publicIp: string; localAddress: string }
   ): Promise<TaskRecordBase<S>> {
     const original = this.requireOwned(username, taskId, '操作')
-    const { state } = this.definition.restart(original)
+    const { state } = this.definition.restart(original, {
+      ...(ingress ? { ingress } : {}),
+    })
 
     // 账号跟随：实现了 resolveRestartAccount 的任务（到货 / 价格 / Tab）重发时切到当前激活账号；
     // 未实现的（订单续期）沿用原账号——续期账号是"要续哪个账号的订单"，不能随当前账号漂移。

@@ -29,6 +29,7 @@ import { ErrorCode } from '../../utils/response'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
 import { ingressKeyOf } from '../../utils/networkAddresses'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
+import { entryKeyOfIngress, entryKeyOfTask, type EntryLookup } from '../../utils/taskEntry'
 import { ensureAutoRenewFromOrder } from '../auto-renew'
 import { TaskApiError, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
@@ -43,6 +44,7 @@ import {
   unsubscribeCollection,
 } from './collection-support'
 import { num, pushEvent, readSkus } from './shared'
+import { findProductDuplicates, productDedupeKey } from './product-duplicates'
 
 const KIND: TaskKind = 'stock'
 const VERSION = 2
@@ -188,6 +190,7 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
 
     return {
       state: {
+        entryKey: entryKeyOfIngress(ingress),
         product: {
           productId: String(product.productId),
           ...(product.productName ? { productName: String(product.productName) } : {}),
@@ -347,10 +350,12 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
     } satisfies TaskSummary
   },
 
-  restart(record) {
+  restart(record, options) {
     const state = record.state
     return {
       state: {
+        // 重发时按当前请求入口归属，跟随该入口的账号与出口
+        entryKey: options?.ingress ? entryKeyOfIngress(options.ingress) : entryKeyOfTask(record),
         product: state.product,
         config: state.config,
         // 保留 productNo 供 run 订阅使用；collectId 仅诊断展示，由引擎扫到时回填
@@ -384,26 +389,28 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
   },
 
   uniqueness(record, all) {
-    // 一手重新上架会换 productId（goods_id）但货号 productNo（goods_no）不变；
-    // 按货号去重，避免同一商品重新上架后重复创建任务。无货号的历史记录退回 productId。
-    // 命名空间前缀防止某商品的货号恰好等于另一商品的 ID 时误合并。
-    const dedupeKey = (p: { productId?: string; productNo?: string } | undefined): string => {
-      const no = String(p?.productNo ?? '').trim()
-      return no ? `no:${no}` : `id:${String(p?.productId ?? '').trim()}`
-    }
-    const key = dedupeKey(record.state.product)
+    // 只在同入口内查重：不同入口允许监控同一商品（前端创建前会二次确认）。
+    // 商品键按货号去重（重新上架会换 productId 但货号不变），无货号退回 productId。
+    const key = productDedupeKey(record.state.product)
+    const lookup: EntryLookup = {}
+    const entryKey = entryKeyOfTask(record, lookup)
     const duplicate = all.find(
       item =>
         item.userId === record.userId &&
         item.status === 'running' &&
-        dedupeKey((item.state as StockTaskState).product) === key
+        productDedupeKey((item.state as StockTaskState).product) === key &&
+        entryKeyOfTask(item, lookup) === entryKey
     )
     if (duplicate) {
       throw new TaskApiError(
         ErrorCode.INVALID_PARAMS,
-        '该商品已有到货监控任务在运行，请先删除后再发起'
+        '该商品在当前入口已有到货监控任务在运行，请先删除后再发起'
       )
     }
+  },
+
+  findDuplicates({ product, userId, entryKey, all }) {
+    return findProductDuplicates({ product, userId, entryKey, all })
   },
 
   restore(record) {

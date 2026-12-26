@@ -58,6 +58,17 @@ export const createTaskHandler = <S>(service: TaskService<S>) =>
     return createSuccessResponse(payload)
   })
 
+/** 创建前查重：同入口 / 其他入口是否有同商品运行中任务 */
+export const checkDuplicatesHandler = <S>(service: TaskService<S>) =>
+  safeHandler(`检查${service.definition.label}重复任务`, async event => {
+    const user = requireUser(event)
+    if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
+
+    const body = await readBody(event)
+    const { ingress } = await requestIngress(event)
+    return createSuccessResponse(service.checkDuplicates({ body, user, ingress }))
+  })
+
 export const listTaskHandler = <S>(service: TaskService<S>) =>
   safeHandler(`查询${service.definition.label}任务列表`, async event => {
     const user = requireUser(event)

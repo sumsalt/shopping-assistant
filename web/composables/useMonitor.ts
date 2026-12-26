@@ -1,5 +1,6 @@
 import { DEFAULT_STOCK_MONITOR_DURATION } from '@/utils/stockMonitorConfig'
 import { useTaskSubmit } from './useTaskSubmit'
+import { useDuplicateConfirm } from './useDuplicateConfirm'
 
 /** 库存监控的最小检测间隔（秒），与后端 MIN_STOCK_MONITOR_INTERVAL 保持一致 */
 export const MIN_STOCK_MONITOR_INTERVAL = 2
@@ -65,6 +66,7 @@ export const useMonitor = () => {
   const { user, checkAuth } = useAuth()
   const toast = useToast()
   const { isLoading, error, submit, fetchStatus } = useTaskSubmit()
+  const { confirmDuplicateProduct } = useDuplicateConfirm()
 
   /**
    * 创建监控任务（一个任务只监控一个商品）
@@ -78,6 +80,19 @@ export const useMonitor = () => {
 
     if (!user.value || !user.value.email) {
       toast.warning('请先登录并配置邮箱地址')
+      return null
+    }
+
+    // 创建前查重：同入口直接提示，其他入口已有同商品任务时二次确认
+    const canCreate = await confirmDuplicateProduct({
+      url: '/api/monitor/duplicates',
+      product: {
+        productId: product.productId,
+        ...(product.productNo ? { productNo: product.productNo } : {}),
+      },
+      taskLabel: '到货监控',
+    })
+    if (!canCreate) {
       return null
     }
 

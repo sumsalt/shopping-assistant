@@ -7,6 +7,7 @@ import type { TabTaskState } from './state'
 
 /** 隔离外部依赖，uniqueness 是纯校验不依赖这些 */
 vi.mock('../../utils/shopStore', () => ({ listBlacklistedSupplyIds: () => [] }))
+vi.mock('../../utils/egressStore', () => ({ listEgressRoutes: () => [] }))
 
 const rec = (
   product: { productId: string; productNo?: string },
@@ -79,6 +80,60 @@ describe('创建查重按货号(productNo)去重', () => {
       expect(() => stockDefinition.uniqueness!(rec({ productId: 'ID1' }), [existing])).toThrow()
       expect(() => stockDefinition.uniqueness!(rec({ productId: 'ID2' }), [existing])).not.toThrow()
     })
+  })
+})
+
+describe('按入口隔离查重（价格 / 到货）', () => {
+  const recInEntry = (product: { productId: string; productNo?: string }, entryKey: string) =>
+    rec(product, { state: { product, entryKey, config: {} } })
+
+  it('价格监控：同入口同商品拒绝创建', () => {
+    const existing = recInEntry({ productId: 'OLD', productNo: 'PN1' }, 'sh')
+    const incoming = recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'sh')
+    expect(() => priceDefinition.uniqueness!(incoming, [existing])).toThrow(/当前入口/)
+  })
+
+  it('价格监控：不同入口允许创建同一商品', () => {
+    const existing = recInEntry({ productId: 'OLD', productNo: 'PN1' }, 'sh')
+    const incoming = recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'nj-1')
+    expect(() => priceDefinition.uniqueness!(incoming, [existing])).not.toThrow()
+  })
+
+  it('到货监控：同入口同商品拒绝，不同入口放行', () => {
+    const existing = recInEntry({ productId: 'OLD', productNo: 'PN1' }, 'sh')
+    expect(() =>
+      stockDefinition.uniqueness!(recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'sh'), [existing])
+    ).toThrow(/当前入口/)
+    expect(() =>
+      stockDefinition.uniqueness!(recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'nj-1'), [existing])
+    ).not.toThrow()
+  })
+
+  it('老任务没有 entryKey 时按 collection.entryIp 回退入口', () => {
+    const legacy = rec(
+      { productId: 'OLD', productNo: 'PN1' },
+      { state: { product: { productId: 'OLD', productNo: 'PN1' }, config: {}, collection: { entryIp: '1.13.23.184' } } }
+    )
+    expect(() => priceDefinition.uniqueness!(recInEntry({ productId: 'NEW', productNo: 'PN1' }, '1.13.23.184'), [legacy])).toThrow()
+    expect(() => priceDefinition.uniqueness!(recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'sh'), [legacy])).not.toThrow()
+  })
+
+  it('创建前查重区分同入口与其他入口', () => {
+    const existing = recInEntry({ productId: 'OLD', productNo: 'PN1' }, 'sh')
+    const other = recInEntry({ productId: 'OLD2', productNo: 'PN1' }, 'nj-1')
+    const incoming = recInEntry({ productId: 'NEW', productNo: 'PN1' }, 'sh')
+    const result = priceDefinition.findDuplicates!({
+      product: { productId: 'NEW', productNo: 'PN1' },
+      userId: 'u1',
+      entryKey: 'sh',
+      all: [existing, other],
+    })
+    expect(result.sameEntry).toHaveLength(1)
+    expect(result.sameEntry[0].id).toBe(existing.id)
+    expect(result.otherEntry).toHaveLength(1)
+    expect(result.otherEntry[0].id).toBe(other.id)
+    expect(result.otherEntry[0].entryLabel).toBe('nj-1')
+    expect(result.currentEntry.key).toBe('sh')
   })
 })
 
