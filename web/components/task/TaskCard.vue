@@ -12,7 +12,7 @@
     @click="handleCardClick"
     @keydown.enter="handleCardActivate"
   >
-    <div class="p-4 sm:p-6">
+    <div class="p-4 sm:p-5">
       <!-- 批量选择：只有非运行中的任务可以勾选 -->
       <label
         v-if="selectable"
@@ -32,50 +32,20 @@
         </span>
       </label>
 
-      <!-- 状态 + 目标 + 时间 -->
-      <div class="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
-        <div class="flex flex-wrap items-center gap-3 min-w-0">
+      <!-- 状态 + 类型 + 策略徽标；通道、创建时间、账号等次要信息收在「详情」里 -->
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-3">
+        <div class="flex flex-wrap items-center gap-2 min-w-0">
           <UiBadge :variant="statusVariant">
             {{ getStatusText(task.status) }}
           </UiBadge>
           <span class="text-xs text-gray-400">{{ kindLabel }}</span>
-          <span
-            v-if="channelLabel"
-            class="text-xs px-1.5 py-0.5 rounded border"
-            :class="task.config.channel === 'collection'
-              ? 'text-violet-600 bg-violet-50 border-violet-100'
-              : 'text-gray-500 bg-gray-50 border-gray-100'"
-            :title="task.config.channel === 'collection'
-              ? '收藏夹通道：由共享收藏夹引擎托管轮询，不依赖本任务的登录态'
-              : '普通通道：该任务使用自己的账号凭证独立轮询'"
-          >
-            {{ channelLabel }}
-          </span>
-          <span class="text-xs text-gray-400">·</span>
-          <span class="text-xs text-gray-500">{{ formatTime(task.createdAt) }}</span>
-          <template v-if="account">
-            <span class="text-xs text-gray-300">·</span>
-            <span
-              :class="[
-                'text-xs px-1.5 py-0.5 rounded border',
-                account.missing
-                  ? 'text-red-600 bg-red-50 border-red-100'
-                  : account.active
-                    ? 'text-gray-500 bg-gray-50 border-gray-100'
-                    : 'text-amber-600 bg-amber-50 border-amber-100',
-              ]"
-              :title="accountTitle"
-            >
-              {{ accountText }}
-            </span>
-          </template>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 text-xs">
+        <div v-if="task.badges.length" class="flex flex-wrap items-center gap-1.5 text-xs">
           <span
             v-for="badge in task.badges"
             :key="badge.text"
-            :class="['px-2.5 py-1 rounded-lg border', badgeClass(badge.tone)]"
+            :class="['px-2 py-0.5 rounded-md border', badgeClass(badge.tone)]"
           >
             {{ badge.text }}
           </span>
@@ -86,7 +56,7 @@
       <TaskTarget :target="task.target" />
 
       <!-- 指标 -->
-      <div class="flex flex-wrap items-center gap-2 mt-3 text-sm">
+      <div v-if="task.stats.length" class="flex flex-wrap items-center gap-2 mt-3 text-sm">
         <div
           v-for="stat in task.stats"
           :key="stat.key"
@@ -95,12 +65,32 @@
           <span class="font-medium">{{ stat.value }}</span>
           <span class="opacity-80">{{ stat.label }}</span>
         </div>
-        <div
-          v-for="chip in configChips"
-          :key="chip"
-          class="flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 rounded-lg border border-gray-100 text-gray-600"
-        >
-          {{ chip }}
+      </div>
+
+      <!-- 详情：通道、创建时间、账号与运行节奏默认收起 -->
+      <div
+        v-if="detailsOpen"
+        class="mt-3 rounded-lg border border-gray-100 bg-gray-50 px-3 py-2.5 text-xs text-gray-500"
+      >
+        <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+          <span>创建：{{ formatTime(task.createdAt) }}</span>
+          <span v-if="channelLabel" :title="channelTitle">通道：{{ channelLabel }}</span>
+          <span
+            v-if="account"
+            :class="account.missing ? 'text-red-600' : account.active ? '' : 'text-amber-600'"
+            :title="accountTitle"
+          >
+            账号：{{ accountText }}
+          </span>
+        </div>
+        <div v-if="configChips.length" class="mt-2 flex flex-wrap items-center gap-1.5">
+          <span
+            v-for="chip in configChips"
+            :key="chip"
+            class="rounded border border-gray-200 bg-white px-2 py-0.5 text-gray-600"
+          >
+            {{ chip }}
+          </span>
         </div>
       </div>
 
@@ -137,14 +127,25 @@
         </p>
       </div>
 
-      <!-- 最近事件 -->
-      <div v-if="task.events.length" class="mt-4 pt-4 border-t border-gray-100">
-        <p class="text-sm font-medium text-gray-700 mb-2">最近记录</p>
-        <TaskEventList :events="task.events" />
+      <!-- 最近事件：默认只显示最新一条，其余可展开 -->
+      <div v-if="task.events.length" class="mt-3 pt-3 border-t border-gray-100">
+        <div class="flex items-center justify-between gap-2 mb-1.5">
+          <p class="text-sm font-medium text-gray-700">最近记录</p>
+          <button
+            v-if="task.events.length > 1"
+            type="button"
+            class="text-xs text-blue-600 hover:text-blue-700 hover:underline"
+            :aria-expanded="eventsExpanded"
+            @click="eventsExpanded = !eventsExpanded"
+          >
+            {{ eventsExpanded ? '收起' : `展开全部 ${task.events.length} 条` }}
+          </button>
+        </div>
+        <TaskEventList :events="visibleEvents" />
       </div>
 
       <!-- 操作：按钮多时（如 Tab 监控的「累计商品」）自动换行，避免溢出卡片 -->
-      <div class="flex flex-wrap items-center gap-2 pt-4 mt-4 border-t border-gray-100 [&>*]:shrink-0">
+      <div class="flex flex-wrap items-center gap-2 pt-3 mt-3 border-t border-gray-100 [&>*]:shrink-0">
         <UiButton
           v-if="task.status === 'running'"
           variant="outline"
@@ -174,6 +175,26 @@
           删除
         </UiButton>
         <slot name="actions" :task="task" />
+        <UiButton
+          variant="outline"
+          size="sm"
+          class="ml-auto text-gray-500"
+          :aria-expanded="detailsOpen"
+          :title="detailsOpen ? '收起通道、账号与运行节奏' : '查看通道、账号与运行节奏'"
+          @click="detailsOpen = !detailsOpen"
+        >
+          {{ detailsOpen ? '收起详情' : '详情' }}
+          <svg
+            class="ml-1 h-3.5 w-3.5 transition-transform"
+            :class="detailsOpen ? 'rotate-180' : ''"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            aria-hidden="true"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+          </svg>
+        </UiButton>
       </div>
     </div>
   </div>
@@ -220,6 +241,21 @@ const channelLabel = computed(() => {
   if (props.task.kind !== 'stock' && props.task.kind !== 'price') return ''
   return props.task.config.channel === 'collection' ? '收藏夹' : '普通'
 })
+
+/** 通道标签的说明文案 */
+const channelTitle = computed(() =>
+  props.task.config.channel === 'collection'
+    ? '收藏夹通道：由共享收藏夹引擎托管轮询，不依赖本任务的登录态'
+    : '普通通道：该任务使用自己的账号凭证独立轮询'
+)
+
+/** 详情区（通道、创建时间、账号、运行节奏）默认收起，避免卡片过长 */
+const detailsOpen = ref(false)
+/** 最近记录默认只展示最新一条，点击后展开全部（列表接口最多返回 5 条） */
+const eventsExpanded = ref(false)
+const visibleEvents = computed(() =>
+  eventsExpanded.value ? props.task.events : props.task.events.slice(0, 1)
+)
 
 /** 任务创建时固化的请求账号（切换当前账号不会改变运行中的任务） */
 const account = computed(() => props.task.account ?? null)
