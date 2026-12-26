@@ -795,9 +795,14 @@ const formatSales = (sales: number): string => {
   return sales.toString()
 }
 
-// 返回上一页
+// 返回上一页：没有站内上一页（直接打开链接 / 新标签打开）时回到库存查询页，
+// 避免 history.back() 落到空白页
 const handleBack = () => {
-  router.back()
+  if (window.history.state?.back) {
+    router.back()
+  } else {
+    void navigateTo('/stock/check')
+  }
 }
 
 // 重试加载

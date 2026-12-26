@@ -352,8 +352,6 @@
               </span>
               <a
                 :href="seenDetailPath(item) || undefined"
-                :target="seenDetailPath(item) ? '_blank' : undefined"
-                rel="noopener noreferrer"
                 class="relative block aspect-[3/4] bg-gray-100"
                 :class="seenDetailPath(item) ? 'cursor-pointer' : 'cursor-default'"
                 :title="formatSeenTitle(item)"
@@ -951,7 +949,7 @@ const seenDiscount = (item: TabSeenProductItem): string => formatDiscount(item.p
 const formatSeenTitle = (item: TabSeenProductItem): string => {
   const base = `${item.productName || formatSeenName(item)} · 首次发现 ${formatSeenTime(item.firstSeenAt)}`
   if (!seenDetailPath(item)) return base
-  return `${base}（${isMobileViewport.value ? '点击查看本站库存详情，下方「App」图标用一手 App 打开' : '点击在新窗口查看库存详情'}）`
+  return `${base}（点击查看本站库存详情）`
 }
 
 // 系统内 SKU 详情页地址：一手外链已不可用，统一跳到本站详情页
@@ -999,7 +997,10 @@ const openSeenDetail = (event: MouseEvent, item: TabSeenProductItem) => {
     event.preventDefault()
     return
   }
-  if (!isMobileViewport.value) return
+  // 按住 Ctrl / Cmd / Shift 点击仍按浏览器默认在新标签打开；普通点击在当前页跳转，
+  // 这样详情页的「返回」能回到 Tab 监控页（keep-alive 同时保留弹窗与滚动位置）。
+  // 旧逻辑在新标签打开详情，新标签没有上一页，点返回会落到空白页。
+  if (event.metaKey || event.ctrlKey || event.shiftKey) return
 
   event.preventDefault()
   void router.push(path)
