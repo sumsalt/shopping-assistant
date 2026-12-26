@@ -12,8 +12,8 @@ interface TabMonitorConfig {
   duration?: number
   page?: number
   pageSize?: number
-  /** 每轮先抓取多少页进行对比，默认 5 页 */
-  scanPages?: number
+  /** 每抓取多少次首页后执行一次全量抓取，默认 20 次 */
+  fullScanEvery?: number
   sort?: number
   minPrice?: number
   maxPrice?: number
@@ -83,12 +83,12 @@ export const useTabMonitor = () => {
     const monitorConfig: TabMonitorConfig = {
       tabId: config.tabId,
       tabName: config.tabName,
-      interval: config.interval || 60, // 默认 1 分钟
+      interval: config.interval || 5, // 默认 5 秒抓一次首页
       duration: config.duration || 7 * 24 * 60 * 60, // 默认 7 天
       page: config.page || 1,
       // 优惠券接口抓包每页 40 条，默认按 40；Tab 维持 20
       pageSize: config.pageSize || (isCoupon ? 40 : 20),
-      scanPages: config.scanPages || 5,
+      fullScanEvery: config.fullScanEvery || 20,
       sort: config.sort ?? (isCoupon ? 0 : 1),
       minPrice: config.minPrice || 0,
       maxPrice: config.maxPrice || 0,

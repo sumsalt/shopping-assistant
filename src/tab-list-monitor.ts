@@ -30,7 +30,7 @@ if (tabEmailConfig) {
  * Tab监控配置
  */
 export interface TabMonitorConfig {
-  /** 循环间隔时间（秒），默认 60 秒（1分钟） */
+  /** 循环间隔时间（秒），默认 5 秒（每轮抓取首页） */
   interval?: number;
   /** 循环总时长（秒），不传则无限循环 */
   duration?: number;
@@ -51,13 +51,13 @@ export interface TabMonitorConfig {
   /** 每页数量，默认为20 */
   pageSize?: number;
   /**
-   * 每轮先抓取多少页进行对比（默认 5 页）
+   * 每抓取多少次首页后执行一次全量抓取（默认 20 次）
    *
-   * 每轮先扫这 N 页：其中没有新商品就结束本轮、不继续翻页；
-   * 出现新商品时再翻页抓取全部（最多 MAX_TAB_FULL_SCAN_PAGE_COUNT 页）。
-   * 值会被归一化到 1 ~ MAX_TAB_FULL_SCAN_PAGE_COUNT。
+   * 常规轮次只抓首页（第 1 页）；累计每抓满 N 次首页，下一轮补抓剩余页做一次
+   * 全量抓取（最多 MAX_TAB_FULL_SCAN_PAGE_COUNT 页），用于全量对比与在售状态对账。
+   * 值会被归一化到 >= 1。
    */
-  scanPages?: number;
+  fullScanEvery?: number;
   /** 排序方式，默认为1 */
   sort?: number;
   /** 最低价格，默认为0 */
@@ -203,21 +203,24 @@ export type TabMonitorMode = 'accumulate' | 'diff';
 /** 全量抓取时最多翻多少页（每页 40 条，200 页约 8000 个商品） */
 export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 200;
 
-/** 每轮先扫描多少页进行对比的默认值 */
-export const DEFAULT_TAB_SCAN_PAGE_COUNT = 5;
+/** 默认检测间隔（秒）：每轮抓取首页 */
+export const DEFAULT_TAB_INTERVAL_SECONDS = 5;
+
+/** 默认每抓取多少次首页后执行一次全量抓取 */
+export const DEFAULT_TAB_FULL_SCAN_EVERY = 20;
 
 /**
- * 每轮扫描页数归一：未配置 / 非法按默认 5 页；低于 1 抬到 1，高于上限截到上限
+ * 全量抓取周期归一：未配置 / 非法按默认 20 次；低于 1 抬到 1
  */
-export const normalizeTabScanPages = (value: unknown): number => {
+export const normalizeTabFullScanEvery = (value: unknown): number => {
   if (value === undefined || value === null || String(value).trim() === '') {
-    return DEFAULT_TAB_SCAN_PAGE_COUNT;
+    return DEFAULT_TAB_FULL_SCAN_EVERY;
   }
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) {
-    return DEFAULT_TAB_SCAN_PAGE_COUNT;
+    return DEFAULT_TAB_FULL_SCAN_EVERY;
   }
-  return Math.min(MAX_TAB_FULL_SCAN_PAGE_COUNT, Math.max(1, Math.floor(parsed)));
+  return Math.max(1, Math.floor(parsed));
 };
 
 /** 任务内最多记录多少个商品详情（去重仍按全部 ID 进行，超出后只记 ID 不再记详情） */
@@ -556,7 +559,7 @@ export const createCancellableTabMonitor = (
   // 闸门身份由每次 HTTP 请求自带的账号快照决定；检测走 monitor.tab flow（闸门限流）
   const promise = (async (): Promise<TabMonitorResult> => {
     const {
-      interval = 60,
+      interval = DEFAULT_TAB_INTERVAL_SECONDS,
       duration = 7 * 24 * 60 * 60,
       adapterConfig = {},
       source = 'tab',
@@ -564,7 +567,7 @@ export const createCancellableTabMonitor = (
       tabId,
       page = 1,
       pageSize = 40,
-      scanPages: rawScanPages,
+      fullScanEvery: rawFullScanEvery,
       sort = 1,
       minPrice = 0,
       maxPrice = 0,
@@ -602,8 +605,8 @@ export const createCancellableTabMonitor = (
     // 监控模式：老任务没有该字段，按累计模式处理（与线上已有行为一致）
     const mode: TabMonitorMode = config.mode === 'diff' ? 'diff' : 'accumulate';
 
-    // 每轮先扫描的页数：未配置按默认 5 页，避免老任务落盘字段缺失时退回只抓 1 页
-    const scanPages = normalizeTabScanPages(rawScanPages);
+    // 每抓取多少次首页后做一次全量抓取：未配置按默认 20 次
+    const fullScanEvery = normalizeTabFullScanEvery(rawFullScanEvery);
 
     // 每日重建时刻统一换算成「当天的分钟数」（0~1439），支持 HH:mm 分钟粒度。
     // 优先级：dailyResetTimes（新，分钟级）> dailyResetHour（旧，单整点）
@@ -642,6 +645,8 @@ export const createCancellableTabMonitor = (
     let previousList: CollectionStockResult[] = [];
     // 上一轮首页（第一页）的商品顺序，用于观测 Tab 默认排序和新品插入位置
     let previousFirstPageIds: string[] = [];
+    // 已成功抓取首页的次数：每累计 fullScanEvery 次执行一次全量抓取
+    let homeScanCount = 0;
     let checkCount = initialCheckCount;
     let detectedCount = initialDetectedCount;
     let errorCount = 0;
@@ -1230,6 +1235,8 @@ export const createCancellableTabMonitor = (
           const { records } = markSeen(list);
           previousList = list;
           lastBaselineResetAt = Date.now();
+          // 每日重建本身就是一次全量抓取，首页计数从头开始
+          homeScanCount = 0;
 
           // 重建后静默刷新首页基准，避免把「清空」误报成一片新进商品
           observeFirstPageOrder(list.slice(0, pageSize), checkCount, true);
@@ -1255,36 +1262,27 @@ export const createCancellableTabMonitor = (
       let errorStr: string | undefined;
       let newlySeenProducts: TabSeenProduct[] | undefined;
       let stockUpdates: TabSeenStockUpdate[] | undefined;
+      let roundDidFullScan = false;
 
       try {
-        // 每轮先抓前 scanPages 页（默认 5 页）：
-        // - 这几页里没有新商品 → 本轮结束，不继续翻页
-        // - 这几页里出现新商品 → 继续翻页抓取剩余商品，避免漏掉排在后面的新商品
-        // 常规轮次逐页回调（自动下单等），初始化和手动全量不会走到这里
-        const scanned = await fetchPages(scanPages, page, config.onPageScanned);
+        // 每轮只抓首页（第 1 页）；常规轮次逐页回调（自动下单等），初始化和手动全量不会走到这里
+        const scanned = await fetchPages(1, page, config.onPageScanned);
         let pagesFetched = scanned.pagesFetched;
         currentList = scanned.list;
         // 是否已确认抓到列表末尾：决定本轮能否把「未出现的已见商品」判为无货
         let scanComplete = scanned.exhausted;
 
-        const previousKeys = new Set(previousList.map(entry => dedupeKey(entry)));
-        const scannedHasNew = scanned.list.some(entry =>
-          mode === 'accumulate'
-            ? !seenKeys.has(dedupeKey(entry))
-            : !previousKeys.has(dedupeKey(entry))
-        );
-        const didFullScan = scannedHasNew;
+        homeScanCount++;
+        const didFullScan = homeScanCount % fullScanEvery === 0;
+        roundDidFullScan = didFullScan;
 
         if (didFullScan) {
-          // 前 scanPages 页已提前遇到空页时说明列表到底了，不用再补抓；
-          // 否则从下一页继续翻到空页或全量上限
-          if (
-            pagesFetched >= scanPages &&
-            scanPages < MAX_TAB_FULL_SCAN_PAGE_COUNT
-          ) {
+          // 全量轮次固定从第 2 页继续翻到空页或全量上限，拼成完整全量快照；
+          // 即使首页条数不足一页也补抓一次（与全量初始化口径一致）
+          if (MAX_TAB_FULL_SCAN_PAGE_COUNT > 1) {
             const rest = await fetchPages(
-              MAX_TAB_FULL_SCAN_PAGE_COUNT - scanPages,
-              page + scanPages,
+              MAX_TAB_FULL_SCAN_PAGE_COUNT - 1,
+              page + 1,
               config.onPageScanned
             );
             pagesFetched += rest.pagesFetched;
@@ -1293,7 +1291,7 @@ export const createCancellableTabMonitor = (
           }
 
           console.log(
-            `[Tab监控] 前 ${scanPages} 页发现新商品，执行全量抓取：翻页 ${pagesFetched} 页，抓取 ${currentList.length} 个商品，Tab ID: ${tabId}`
+            `[Tab监控] 已抓取 ${homeScanCount} 次首页，执行全量抓取：翻页 ${pagesFetched} 页，抓取 ${currentList.length} 个商品，Tab ID: ${tabId}`
           );
         }
 
@@ -1304,9 +1302,9 @@ export const createCancellableTabMonitor = (
 
         if (mode === 'diff') {
           if (!didFullScan) {
-            // 前 scanPages 页没有新商品：不翻页，也不做对比（下架等变化留到下次全量时再算）
+            // 非全量轮次只确认首页状态，不做对比（新增/下架等变化留到每 N 次首页的全量轮次再算）
             console.log(
-              `[Tab监控] 前 ${scanPages} 页无新商品，跳过本轮对比，Tab ID: ${tabId}, 当前商品数: ${currentList.length}`
+              `[Tab监控] 首页抓取（第 ${homeScanCount} 次，每 ${fullScanEvery} 次全量一次），跳过本轮对比，Tab ID: ${tabId}, 首页商品数: ${currentList.length}`
             );
 
             if (resultCallback) {
@@ -1369,9 +1367,9 @@ export const createCancellableTabMonitor = (
           const { items: newlySeen, records: newlySeenRecords } = markSeen(currentList);
 
           // 同步已见商品的在售状态：
-          // - 本轮只抓了前 scanPages 页（部分抓取）：只按本次条目的自身状态更新抓到的商品，
-          //   未出现在这几页的已见商品保持原状，避免把后面页的在售商品误标为无货；
-          // - 本轮确实翻页抓全且已确认到列表末尾：按条目状态更新出现的商品，
+          // - 常规轮次只抓首页（部分抓取）：只按本次条目的自身状态更新抓到的商品，
+          //   未出现在首页的已见商品保持原状，避免把后面页的在售商品误标为无货；
+          // - 每 N 次首页的全量轮次翻页抓全且已确认到列表末尾：按条目状态更新出现的商品，
           //   未出现的已见商品视为下架/无货（优惠券列表的售罄商品仍会出现，按条目状态标无货）。
           const fullSnapshot = didFullScan && scanComplete;
           const updates = reconcileSeenStock(seenProducts, currentList, { full: fullSnapshot });
@@ -1395,8 +1393,8 @@ export const createCancellableTabMonitor = (
               `[Tab监控] 本轮发现 ${newlySeen.length} 个新商品，累计待提醒 ${pendingNewProducts.length}/${minChangeCount}，Tab ID: ${tabId}`
             );
 
-            // 新商品在本轮列表中的位置：这几页无新商品时不会继续翻页，只覆盖前 scanPages 页；
-            // 出现 >scanPages*pageSize 的位置，说明是前几页有新商品触发全量后、在靠后页码里发现的
+            // 新商品在本轮列表中的位置：常规轮次只抓首页，全量轮次覆盖全部页；
+            // 出现 >pageSize 的位置，说明是在全量轮次的靠后页码里发现的
             const newPositions = newlySeen.map(entry => {
               const index = currentList.findIndex(
                 item => item.productId === entry.productId
@@ -1466,6 +1464,10 @@ export const createCancellableTabMonitor = (
         }
       } catch (error) {
         errorCount++;
+        // 全量轮次翻页失败时回退计数，下一轮立即重试全量，而不是再等一整轮周期
+        if (roundDidFullScan) {
+          homeScanCount = Math.max(0, homeScanCount - 1);
+        }
         errorStr = error instanceof Error ? error.message : String(error);
         console.error('[Tab监控] 检测失败:', error);
 

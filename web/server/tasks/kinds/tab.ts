@@ -7,7 +7,8 @@
 
 import {
   createCancellableTabMonitor,
-  normalizeTabScanPages,
+  normalizeTabFullScanEvery,
+  DEFAULT_TAB_INTERVAL_SECONDS,
   tabDedupeKey,
   getBatchOrderAdapter,
   placeBatchAutoOrder,
@@ -49,16 +50,17 @@ const LIST_EVENT_LIMIT = 5
 export const normalizePageSize = (value: unknown): number => Math.max(40, num(value, 40))
 
 /**
- * 检测间隔归一：最低 1 秒，未配置按 60 秒
+ * 检测间隔归一：最低 1 秒，未配置按 5 秒
  *
- * Tab 监控一轮只有几次翻页请求，间隔调小能更快发现上新；核心循环内部有
- * 请求闸门兜底，1 秒不会打出突发流量。存量任务的 interval 可能为 0 / 负数，
- * 统一抬到 1，避免 createCancellableMonitor 启动时校验失败。
+ * Tab 监控常规轮次只抓首页，默认 5 秒一次；核心循环内部有请求闸门兜底。
+ * 存量任务的 interval 可能为 0 / 负数，统一抬到 1，避免启动时校验失败。
  */
 export const normalizeInterval = (value: unknown): number => {
-  // 空串在 Number('') 里是 0，会被误抬成 1 秒；未填就是默认 60 秒
-  if (value === undefined || value === null || String(value).trim() === '') return 60
-  return Math.max(1, Math.round(num(value, 60)))
+  // 空串在 Number('') 里是 0，会被误抬成 1 秒；未填就是默认 5 秒
+  if (value === undefined || value === null || String(value).trim() === '') {
+    return DEFAULT_TAB_INTERVAL_SECONDS
+  }
+  return Math.max(1, Math.round(num(value, DEFAULT_TAB_INTERVAL_SECONDS)))
 }
 
 /**
@@ -145,7 +147,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
           ...(body?.config?.pageSize !== undefined ? { pageSize: normalizePageSize(body.config.pageSize) } : {}),
-          scanPages: normalizeTabScanPages(body?.config?.scanPages),
+          fullScanEvery: normalizeTabFullScanEvery(body?.config?.fullScanEvery),
           ...(body?.config?.sort !== undefined ? { sort: num(body.config.sort, 1) } : {}),
           ...(body?.config?.minPrice !== undefined ? { minPrice: num(body.config.minPrice, 0) } : {}),
           ...(body?.config?.maxPrice !== undefined ? { maxPrice: num(body.config.maxPrice, 0) } : {}),
@@ -211,16 +213,22 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       state.config.pageSize = pageSize
     }
 
+    // 老任务迁移：旧策略是「每轮扫多页 + 有新品触发全量」，
+    // 统一切到新节奏：5 秒抓首页，每 20 次首页全量一次
+    if (state.config.fullScanEvery === undefined) {
+      state.config.interval = DEFAULT_TAB_INTERVAL_SECONDS
+      delete (state.config as { scanPages?: number }).scanPages
+    }
+
     // 检测间隔同样归一：老任务可能落盘 0 / 负数，抬到 1 秒再交给核心循环
     const interval = normalizeInterval(state.config.interval)
     if (state.config.interval !== interval) {
       state.config.interval = interval
     }
 
-    // 每轮扫描页数同样归一：老任务没有该字段，按默认 5 页写回
-    const scanPages = normalizeTabScanPages(state.config.scanPages)
-    if (state.config.scanPages !== scanPages) {
-      state.config.scanPages = scanPages
+    const fullScanEvery = normalizeTabFullScanEvery(state.config.fullScanEvery)
+    if (state.config.fullScanEvery !== fullScanEvery) {
+      state.config.fullScanEvery = fullScanEvery
     }
 
     // 折扣自动下单：每翻一页，筛选折扣 ≤ 阈值且任务内没买过的商品合并成一单
@@ -534,7 +542,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         interval: state.config.interval,
         duration: state.config.duration,
         mode: state.config.mode,
-        scanPages: state.config.scanPages,
+        fullScanEvery: state.config.fullScanEvery,
         ...(state.config.source === 'coupon' && state.config.couponId
           ? { couponId: state.config.couponId }
           : {}),

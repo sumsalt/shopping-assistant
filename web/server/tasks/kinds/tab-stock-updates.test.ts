@@ -76,6 +76,9 @@ describe('Tab 全量对账落盘', () => {
     expect(byId.get('b')?.inStock).toBe(false) // no:B1 标无货
     expect(byId.get('c')?.inStock).toBe(true) // id:c 恢复有货
     expect(ctx.save).toHaveBeenCalled()
+    // 老任务（没有 fullScanEvery）启动时迁移到新节奏：5 秒首页 + 每 20 次全量
+    expect(record.state.config.interval).toBe(5)
+    expect(record.state.config.fullScanEvery).toBe(20)
   })
 
   it('无 stockUpdates 时不改动 seenProducts', () => {

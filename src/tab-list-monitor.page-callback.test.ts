@@ -77,7 +77,7 @@ describe('onPageScanned 逐页回调', () => {
         return page([item('a')])
       }
       if (called === 2) {
-        // 主循环第 1 页（scanPages=1）：出现新商品 d，b 属于黑名单店铺
+        // 主循环首页：出现新商品 d，b 属于黑名单店铺
         return page([item('a'), item('b', { supplyId: 's1' }), item('d')])
       }
       if (called === 3) {
@@ -98,7 +98,7 @@ describe('onPageScanned 逐页回调', () => {
       interval: 0.03,
       mode: 'accumulate',
       minChangeCount: 1,
-      scanPages: 1,
+      fullScanEvery: 1,
       fullInitialScan: false,
       getBlacklistedSuppliers: () => ['s1'],
       onPageScanned: items => {
@@ -137,7 +137,6 @@ describe('onPageScanned 逐页回调', () => {
         interval: 0.03,
         mode: 'accumulate',
         minChangeCount: 1,
-        scanPages: 1,
         fullInitialScan: true,
         onPageScanned,
       }
@@ -167,7 +166,6 @@ describe('onPageScanned 逐页回调', () => {
         interval: 0.03,
         mode: 'accumulate',
         minChangeCount: 1,
-        scanPages: 1,
         fullInitialScan: false,
         onPageScanned,
       }

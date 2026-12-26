@@ -180,8 +180,9 @@ export {
   reconcileSeenStock,
   MAX_TAB_FULL_SCAN_PAGE_COUNT,
   MAX_TAB_SEEN_PRODUCTS,
-  DEFAULT_TAB_SCAN_PAGE_COUNT,
-  normalizeTabScanPages,
+  DEFAULT_TAB_INTERVAL_SECONDS,
+  DEFAULT_TAB_FULL_SCAN_EVERY,
+  normalizeTabFullScanEvery,
 } from './tab-list-monitor';
 export type {
   TabMonitorConfig,

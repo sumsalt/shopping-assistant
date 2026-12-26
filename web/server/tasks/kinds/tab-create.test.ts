@@ -61,33 +61,33 @@ describe('tabDefinition.create 来源校验', () => {
   })
 })
 
-describe('每轮扫描页数配置', () => {
-  it('未传时默认落盘 5 页', async () => {
+describe('全量抓取周期配置', () => {
+  it('未传时默认落盘 20 次首页', async () => {
     const state = await createdState({ tabId: '146453', tabName: '女装', config: {} })
-    expect(state.config.scanPages).toBe(5)
+    expect(state.config.fullScanEvery).toBe(20)
   })
 
-  it('允许配置自定义页数并按范围归一', async () => {
+  it('允许配置自定义周期并按范围归一', async () => {
     const custom = await createdState({
       tabId: '146453',
       tabName: '女装',
-      config: { scanPages: 2 },
+      config: { fullScanEvery: 5 },
     })
-    expect(custom.config.scanPages).toBe(2)
-
-    const over = await createdState({
-      tabId: '146453',
-      tabName: '女装',
-      config: { scanPages: 999 },
-    })
-    expect(over.config.scanPages).toBe(200)
+    expect(custom.config.fullScanEvery).toBe(5)
 
     const low = await createdState({
       tabId: '146453',
       tabName: '女装',
-      config: { scanPages: 0 },
+      config: { fullScanEvery: 0 },
     })
-    expect(low.config.scanPages).toBe(1)
+    expect(low.config.fullScanEvery).toBe(1)
+
+    const bad = await createdState({
+      tabId: '146453',
+      tabName: '女装',
+      config: { fullScanEvery: 'abc' },
+    })
+    expect(bad.config.fullScanEvery).toBe(20)
   })
 })
 
@@ -119,10 +119,10 @@ describe('检测间隔归一', () => {
     expect(normalizeInterval(-5)).toBe(1)
   })
 
-  it('未配置按 60 秒', () => {
-    expect(normalizeInterval(undefined)).toBe(60)
-    expect(normalizeInterval('')).toBe(60)
-    expect(normalizeInterval('abc')).toBe(60)
+  it('未配置按 5 秒', () => {
+    expect(normalizeInterval(undefined)).toBe(5)
+    expect(normalizeInterval('')).toBe(5)
+    expect(normalizeInterval('abc')).toBe(5)
   })
 
   it('常规值原样保留', () => {

@@ -41,9 +41,10 @@ vi.mock('./email', () => ({
 
 import {
   createCancellableTabMonitor,
-  DEFAULT_TAB_SCAN_PAGE_COUNT,
+  DEFAULT_TAB_INTERVAL_SECONDS,
+  DEFAULT_TAB_FULL_SCAN_EVERY,
   MAX_TAB_FULL_SCAN_PAGE_COUNT,
-  normalizeTabScanPages,
+  normalizeTabFullScanEvery,
 } from './tab-list-monitor'
 import type { TabMonitorProgress } from './tab-list-monitor'
 import type { CollectionStockResult } from './types'
@@ -154,17 +155,17 @@ describe('monitorTabList 累积新商品', () => {
     controller.abort()
   })
 
-  it('逐轮对比模式：首页有新商品时全量对比，新增/下架合计达到阈值就提醒', async () => {
+  it('逐轮对比模式：全量轮次对比上一份全量，新增/下架合计达到阈值就提醒', async () => {
     queueLists(
       ['1', '2', '3'], // 初始化基线
-      ['1', '2', '3', '4', '5'], // 首页新增 2 个 → 全量对比，提醒
-      ['1', '2', '3'], // 首页没有新商品 → 不翻页、不对比
-      ['1', '2', '3', '7'] // 首页新增 7 → 全量对比：新增 7、下架 4/5，再次提醒
+      ['1', '2', '3', '4', '5'], // 全量轮次新增 2 个，提醒
+      ['1', '2', '3', '4', '5'], // 全量轮次无变化，不提醒
+      ['1', '2', '3', '7'] // 全量轮次新增 7、下架 4/5，再次提醒
     )
 
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, mode: 'diff', minChangeCount: 2 }
+      { tabId: '146453', interval: 60, mode: 'diff', minChangeCount: 2, fullScanEvery: 1 }
     )
 
     await vi.advanceTimersByTimeAsync(0) // 初始化
@@ -239,31 +240,31 @@ describe('monitorTabList 累积新商品', () => {
   })
 })
 
-describe('normalizeTabScanPages 每轮扫描页数归一', () => {
-  it('默认 5 页，空值 / 非法值也按 5 页', () => {
-    expect(DEFAULT_TAB_SCAN_PAGE_COUNT).toBe(5)
-    expect(normalizeTabScanPages(undefined)).toBe(5)
-    expect(normalizeTabScanPages(null)).toBe(5)
-    expect(normalizeTabScanPages('')).toBe(5)
-    expect(normalizeTabScanPages('abc')).toBe(5)
-    expect(normalizeTabScanPages(Number.NaN)).toBe(5)
+describe('normalizeTabFullScanEvery 全量抓取周期归一', () => {
+  it('默认 20 次，空值 / 非法值也按 20 次', () => {
+    expect(DEFAULT_TAB_FULL_SCAN_EVERY).toBe(20)
+    expect(DEFAULT_TAB_INTERVAL_SECONDS).toBe(5)
+    expect(normalizeTabFullScanEvery(undefined)).toBe(20)
+    expect(normalizeTabFullScanEvery(null)).toBe(20)
+    expect(normalizeTabFullScanEvery('')).toBe(20)
+    expect(normalizeTabFullScanEvery('abc')).toBe(20)
+    expect(normalizeTabFullScanEvery(Number.NaN)).toBe(20)
   })
 
-  it('低于 1 抬到 1，超过全量上限截到上限', () => {
-    expect(normalizeTabScanPages(0)).toBe(1)
-    expect(normalizeTabScanPages(-3)).toBe(1)
-    expect(normalizeTabScanPages(1)).toBe(1)
-    expect(normalizeTabScanPages(MAX_TAB_FULL_SCAN_PAGE_COUNT + 10)).toBe(MAX_TAB_FULL_SCAN_PAGE_COUNT)
+  it('低于 1 抬到 1', () => {
+    expect(normalizeTabFullScanEvery(0)).toBe(1)
+    expect(normalizeTabFullScanEvery(-3)).toBe(1)
+    expect(normalizeTabFullScanEvery(1)).toBe(1)
   })
 
   it('常规值向下取整保留', () => {
-    expect(normalizeTabScanPages(2)).toBe(2)
-    expect(normalizeTabScanPages('8')).toBe(8)
-    expect(normalizeTabScanPages(3.9)).toBe(3)
+    expect(normalizeTabFullScanEvery(2)).toBe(2)
+    expect(normalizeTabFullScanEvery('8')).toBe(8)
+    expect(normalizeTabFullScanEvery(3.9)).toBe(3)
   })
 })
 
-describe('monitorTabList 首页触发全量抓取', () => {
+describe('monitorTabList 每 N 次首页执行全量抓取', () => {
   beforeEach(() => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 10, 3, 10, 0, 0))
@@ -277,111 +278,108 @@ describe('monitorTabList 首页触发全量抓取', () => {
     vi.useRealTimers()
   })
 
-  it('首页出现新商品时翻页抓全部，合并去重后计入本轮', async () => {
+  it('默认每 5 秒抓取首页；连续 19 次只抓首页，第 20 次首页后补抓剩余页做全量', async () => {
+    // 初始化全量：第 1 页有 1，第 2 页为空；之后的常规轮次首页有 1/4，其余页为空
+    queuePageRounds(
+      [['1'], []],
+      ...Array.from({ length: 20 }, () => [['1', '4']])
+    )
+
+    const { controller } = createCancellableTabMonitor(
+      { recipient: 'dev@example.com', tabName: '测试 Tab' },
+      { tabId: '146453', minChangeCount: 10, fullInitialScan: true }
+    )
+
+    // 初始化全量 2 次请求
+    await vi.advanceTimersByTimeAsync(0)
+    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2])
+
+    // 前 19 次首页间隔 5 秒，每次都只抓第 1 页
+    for (let round = 1; round <= 19; round++) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(mocks.getTabGoodsList).toHaveBeenCalledTimes(2 + round)
+      expect(mocks.getTabGoodsList.mock.calls.at(-1)?.[1]).toBe(1)
+    }
+
+    // 第 20 次首页之后继续补抓第 2 页（空页）做全量
+    await vi.advanceTimersByTimeAsync(5_000)
+    const pages = mocks.getTabGoodsList.mock.calls.map(call => call[1])
+    expect(pages.slice(21)).toEqual([1, 2])
+    expect(mocks.getTabGoodsList).toHaveBeenCalledTimes(23)
+
+    controller.abort()
+  })
+
+  it('首页出现新商品不会立即全量，等到第 N 次首页的全量轮次才翻页合并', async () => {
     queuePageRounds(
       [['1', '2'], ['3'], []], // 初始化：第 1、2 页有商品，第 3 页为空
-      [['1', '4'], ['5'], []] // 首页出现 4 → 继续抓第 2 页，发现 5
+      [['1', '4']], // 第 1 次首页出现 4：不够全量周期，只抓首页
+      [['1', '4'], ['5'], []] // 第 2 次首页（fullScanEvery=2）：全量翻页发现 5
     )
 
     const progresses: TabMonitorProgress[] = []
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, minChangeCount: 10, fullInitialScan: true },
+      {
+        tabId: '146453',
+        interval: 60,
+        minChangeCount: 10,
+        fullInitialScan: true,
+        fullScanEvery: 2,
+      },
       progress => progresses.push(progress)
     )
 
-    // 初始化：连续翻到空页
     await vi.advanceTimersByTimeAsync(0)
     expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3])
     expect(progresses.at(-1)?.seenTotal).toBe(3)
 
-    // 第 1 轮：首页有 4 → 抓第 2 页，合并后 1/4/5，4、5 都是新商品
+    // 第 1 次首页：只抓首页，4 记入已见
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3, 1, 2, 3])
-    expect(progresses.at(-1)?.newlySeenProducts?.map(item => item.productId)).toEqual(['4', '5'])
+    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3, 1])
+    expect(progresses.at(-1)?.newlySeenProducts?.map(item => item.productId)).toEqual(['4'])
+
+    // 第 2 次首页：全量抓取，补抓第 2 页发现 5，本轮合并后 1/4/5
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 3, 1, 1, 2, 3])
+    expect(progresses.at(-1)?.newlySeenProducts?.map(item => item.productId)).toEqual(['5'])
     expect(progresses.at(-1)?.currentTotal).toBe(3)
 
     controller.abort()
   })
 
-  it('每轮扫描页数配置为 1 时，首页没有新商品只抓第 1 页、不继续翻页', async () => {
-    queuePageRounds([['1', '2'], []], [['1', '2']], [['2', '1']])
-
-    const { controller } = createCancellableTabMonitor(
-      { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, minChangeCount: 10, scanPages: 1, fullInitialScan: true }
-    )
-
-    await vi.advanceTimersByTimeAsync(0)
-    await vi.advanceTimersByTimeAsync(2 * 60_000)
-
-    // 初始化 2 次（第 2 页为空），之后两轮各只请求第 1 页
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 1, 1])
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(0)
-
-    controller.abort()
-  })
-
-  it('默认每轮扫描前 5 页：前 5 页出现新商品再全量抓取，无新商品则不请求第 6 页', async () => {
-    queuePageRounds(
-      [['1'], []], // 初始化全量：第 1 页有 1，第 2 页为空
-      [['1'], ['2'], ['3'], ['4'], ['5', '6']], // 第 1 轮：前 5 页出现 2~6 → 继续全量抓第 6 页（空）
-      [['1'], ['2'], ['3'], ['4'], ['5', '6']] // 第 2 轮：前 5 页均无新商品 → 不继续翻页
-    )
-
-    const progresses: TabMonitorProgress[] = []
-    const { controller } = createCancellableTabMonitor(
-      { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, minChangeCount: 10, fullInitialScan: true },
-      progress => progresses.push(progress)
-    )
-
-    // 初始化只抓到第 1 页 + 空页
-    await vi.advanceTimersByTimeAsync(0)
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2])
-
-    // 第 1 轮：默认扫描前 5 页，发现 2~6 新商品 → 继续抓第 6 页
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1]).slice(2)).toEqual([1, 2, 3, 4, 5, 6])
-    expect(progresses.at(-1)?.newlySeenProducts?.map(item => item.productId)).toEqual([
-      '2',
-      '3',
-      '4',
-      '5',
-      '6',
-    ])
-    expect(progresses.at(-1)?.seenTotal).toBe(6)
-
-    // 第 2 轮：前 5 页都见过了，不请求第 6 页
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1]).slice(8)).toEqual([1, 2, 3, 4, 5])
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(0)
-
-    controller.abort()
-  })
-
-  it('每轮扫描页数可配置：配置 2 页时只看前 2 页，第 3 页的新品不会触发全量', async () => {
+  it('全量周期可配置：fullScanEvery=3 时每 3 次首页全量一次', async () => {
     queuePageRounds(
       [['1'], []],
-      [['1'], ['1', '2'], []], // 第 1 轮：前 2 页出现新商品 2 → 继续抓第 3 页（空）
-      [['1'], ['1'], ['9']] // 第 2 轮：前 2 页无新商品，第 3 页的 9 不会被请求
+      [['1']],
+      [['1']],
+      [['1'], ['2']]
     )
 
     const progresses: TabMonitorProgress[] = []
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, minChangeCount: 10, scanPages: 2, fullInitialScan: true },
+      {
+        tabId: '146453',
+        interval: 60,
+        minChangeCount: 10,
+        fullInitialScan: true,
+        fullScanEvery: 3,
+      },
       progress => progresses.push(progress)
     )
 
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 1, 2, 3])
-    expect(progresses.at(-1)?.seenTotal).toBe(2)
-
     await vi.advanceTimersByTimeAsync(60_000)
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1]).slice(5)).toEqual([1, 2])
-    expect(progresses.at(-1)?.seenTotal).toBe(2)
+    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 1, 1])
+    expect(progresses.at(-1)?.seenTotal).toBe(1)
+
+    // 第 3 次首页：补抓第 2 页得到新商品 2
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 1, 1, 1, 2, 3])
+    expect(progresses.at(-1)?.newlySeenProducts?.map(item => item.productId)).toEqual(['2'])
+    expect(mocks.sendEmail).toHaveBeenCalledTimes(0)
 
     controller.abort()
   })
@@ -394,7 +392,7 @@ describe('monitorTabList 首页触发全量抓取', () => {
         return listResult(firstPageCalls === 1 ? ['1', '2'] : ['1', '3'])
       }
 
-      // 第 1 轮全量抓第 2 页时失败
+      // 首个全量轮次抓第 2 页时失败
       if (firstPageCalls === 2) {
         throw new Error('第 2 页超时')
       }
@@ -406,7 +404,7 @@ describe('monitorTabList 首页触发全量抓取', () => {
     const progresses: TabMonitorProgress[] = []
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, minChangeCount: 1, fullInitialScan: true },
+      { tabId: '146453', interval: 60, minChangeCount: 1, fullInitialScan: true, fullScanEvery: 1 },
       progress => progresses.push(progress),
       result => {
         if (result.error) {
@@ -416,12 +414,12 @@ describe('monitorTabList 首页触发全量抓取', () => {
     )
 
     await vi.advanceTimersByTimeAsync(0) // 初始化成功
-    await vi.advanceTimersByTimeAsync(60_000) // 首页出现 3 → 全量第 2 页失败
+    await vi.advanceTimersByTimeAsync(60_000) // 全量轮次：首页出现 3，第 2 页失败
     expect(errors).toEqual(['第 2 页超时'])
     expect(mocks.sendEmail).toHaveBeenCalledTimes(0)
     expect(progresses.at(-1)?.seenTotal).toBe(2)
 
-    await vi.advanceTimersByTimeAsync(60_000) // 重试成功，3 被记为已见
+    await vi.advanceTimersByTimeAsync(60_000) // 下一轮立即重试全量，成功，3 被记为已见
     expect(progresses.at(-1)?.seenTotal).toBe(3)
 
     controller.abort()
@@ -476,7 +474,13 @@ describe('monitorTabList 累计模式全量初始化', () => {
     const progresses: TabMonitorProgress[] = []
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, minChangeCount: 2, scanPages: 1, fullInitialScan: true },
+      {
+        tabId: '146453',
+        interval: 60,
+        minChangeCount: 2,
+        fullScanEvery: 2,
+        fullInitialScan: true,
+      },
       progress => progresses.push(progress)
     )
 
@@ -501,7 +505,7 @@ describe('monitorTabList 累计模式全量初始化', () => {
     expect(mocks.getTabGoodsList.mock.calls.at(-1)?.[1]).toBe(1)
     expect(mocks.sendEmail).toHaveBeenCalledTimes(0)
 
-    // 第一页出现新商品：继续抓第 2 页（空页），新商品计入提醒
+    // 第 2 次首页恰逢全量周期：继续抓第 2 页（空页），新商品计入提醒
     await vi.advanceTimersByTimeAsync(60_000)
     expect(mocks.getTabGoodsList).toHaveBeenCalledTimes(7)
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1)
@@ -608,7 +612,7 @@ describe('monitorTabList 累计模式全量初始化', () => {
 
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, mode: 'diff', scanPages: 1 }
+      { tabId: '146453', interval: 60, mode: 'diff' }
     )
 
     await vi.advanceTimersByTimeAsync(0) // 初始化全量：第 1 页 + 第 2 页（空）
@@ -619,15 +623,15 @@ describe('monitorTabList 累计模式全量初始化', () => {
     controller.abort()
   })
 
-  it('逐轮对比模式：默认在前 5 页内发现新商品也会触发全量对比', async () => {
+  it('逐轮对比模式：全量轮次翻页发现靠后页的新商品也会触发对比', async () => {
     queuePageRounds(
       [['1', '2'], []], // 初始化全量：第 1 页 ['1','2']，第 2 页空
-      [['1', '2'], ['3']] // 第 1 轮：第 2 页出现新商品 3 → 触发全量对比
+      [['1', '2'], ['3']] // 全量轮次：第 2 页出现新商品 3 → 触发对比
     )
 
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, mode: 'diff', minChangeCount: 1 }
+      { tabId: '146453', interval: 60, mode: 'diff', minChangeCount: 1, fullScanEvery: 1 }
     )
 
     await vi.advanceTimersByTimeAsync(0)

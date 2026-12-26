@@ -154,7 +154,7 @@
           未配置账户时也能监控优惠券上新（商品名 / 图片 / 店铺正常），但价格显示为「登录可见」、部分券商品不可见；配置账户后可获取真实拿货价。
         </div>
 
-        <!-- 检测间隔、监控时长、每轮抓取页数 -->
+        <!-- 检测间隔、监控时长、全量抓取周期 -->
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1.5">检测间隔（秒）</label>
@@ -162,10 +162,10 @@
               v-model.number="form.interval"
               type="number"
               min="1"
-              placeholder="默认 60 秒"
+              placeholder="默认 5 秒"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
             />
-            <p class="mt-1 text-xs text-gray-500">最低 1 秒，默认 60 秒；建议 60 秒以上，避免频繁请求</p>
+            <p class="mt-1 text-xs text-gray-500">默认 5 秒抓取一次首页，最低 1 秒</p>
           </div>
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1.5">监控时长</label>
@@ -173,16 +173,15 @@
             <p class="mt-1 text-xs text-gray-500">到时间自动结束任务</p>
           </div>
           <div>
-            <label class="block text-sm font-medium text-gray-700 mb-1.5">每轮抓取页数</label>
+            <label class="block text-sm font-medium text-gray-700 mb-1.5">全量抓取周期（次首页）</label>
             <input
-              v-model.number="form.scanPages"
+              v-model.number="form.fullScanEvery"
               type="number"
               min="1"
-              max="200"
-              placeholder="默认 5 页"
+              placeholder="默认 20 次"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
             />
-            <p class="mt-1 text-xs text-gray-500">默认 5 页；每轮先抓前几页对比，有新品再全量抓取</p>
+            <p class="mt-1 text-xs text-gray-500">默认 20；每抓取 N 次首页后翻页全量抓取一次</p>
           </div>
         </div>
 
@@ -209,7 +208,7 @@
             </label>
           </div>
           <p class="mt-2 text-xs text-gray-500">
-            每轮先查前 N 页（可在上方配置，默认 5 页）；这几页出现新商品时，自动翻页抓取全部商品；没有新商品的轮次只查前 N 页。
+            常规轮次只抓首页；每抓取 N 次首页（默认 20 次）后自动翻页全量抓取一次。累计模式在首页发现新商品即计入提醒，逐轮对比模式在全量轮次对比变化。
           </p>
         </div>
 
@@ -437,7 +436,7 @@ const MODES = [
   {
     value: 'diff' as const,
     label: '逐轮对比',
-    desc: '前几页出现新商品时翻页抓全部，和上一轮全量对比，新增 + 下架达到数量就提醒。',
+    desc: '每次全量抓取后和上一份全量对比，新增 + 下架达到数量就提醒。',
   },
 ]
 
@@ -445,9 +444,9 @@ const defaultForm = () => ({
   source: 'tab' as 'tab' | 'coupon',
   tabId: '',
   tabName: '',
-  interval: 60,
+  interval: 5,
   duration: DEFAULT_DURATION_BY_KIND.tab,
-  scanPages: 5,
+  fullScanEvery: 20,
   sort: 1,
   mode: 'accumulate' as 'accumulate' | 'diff',
   minChangeCount: 2,

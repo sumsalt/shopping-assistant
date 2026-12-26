@@ -116,8 +116,8 @@ export interface TaskConfigView {
   autoOrder?: AutoOrderView | null
   /** Tab 模式 */
   mode?: 'accumulate' | 'diff'
-  /** Tab 监控每轮先抓取多少页进行对比（默认 5 页） */
-  scanPages?: number
+  /** Tab 监控每抓取多少次首页后执行一次全量抓取（默认 20 次） */
+  fullScanEvery?: number
   /** 优惠券 ID（Tab 监控 source=coupon 时展示；与续期 source 语义不同，故独立字段） */
   couponId?: string
   /** 续期任务来源 */

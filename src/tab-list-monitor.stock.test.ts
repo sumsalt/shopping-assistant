@@ -173,8 +173,8 @@ const baseConfig = (
 })
 
 describe('全量对账引擎集成', () => {
-  it('首页出现新商品触发全量抓取后，历史未见到的商品被标记无货并随 progress 传出', async () => {
-    // 调用时序：1) 初始化只抓第一页(a,b) 2) 主循环第一页(a,c)，c 是新商品→触发全量 3) 全量剩余页空
+  it('全量抓取轮次后，历史未见到的商品被标记无货并随 progress 传出', async () => {
+    // 调用时序：1) 初始化只抓第一页(a,b) 2) 主循环首页(a,c)，每 1 次首页全量 → 补抓剩余页(空)
     // 历史已见 a、b；全量结果 a、c，b 不在 → b 被标记无货
     let called = 0
     mocks.getTabGoodsList.mockImplementation(() => {
@@ -187,7 +187,7 @@ describe('全量对账引擎集成', () => {
     const progress: TabMonitorProgress[] = []
     const { controller, promise } = createCancellableTabMonitor(
       { recipient: 'a@b.c', tabName: '测试' },
-      baseConfig([seen('a', 'A1', true), seen('b', 'B1', true)]),
+      baseConfig([seen('a', 'A1', true), seen('b', 'B1', true)], { fullScanEvery: 1 }),
       p => progress.push(p)
     )
 
@@ -224,14 +224,15 @@ describe('全量对账引擎集成', () => {
 
   it('全量抓取时列表仍返回的售罄商品按条目状态标为无货，未出现的商品标为无货', async () => {
     // 历史 a(有货)、b(有货)、d(有货)
-    // 第一页出现售罄的 a + 新商品 c → 触发全量，全量结果 a(售罄)、c(有货) → a 无货、b/d 未出现无货
+    // 全量轮次首页出现售罄的 a + 新商品 c，全量结果 a(售罄)、c(有货) → a 无货、b/d 未出现无货
     let called = 0
-    mocks.getTabGoodsList.mockImplementation(() => {
+    mocks.getTabGoodsList.mockImplementation(async (_tabId: string, currentPage: number) => {
       called++
       if (called === 1) {
         return { inStockItems: [item('a', 'A1'), item('b', 'B1'), item('d', 'D1')], outOfStockItems: [] }
       }
-      if (called === 2) {
+      // 之后的每次首页都保持同一份列表：售罄的 a + 新商品 c
+      if (currentPage === 1) {
         return { inStockItems: [item('c', 'C1')], outOfStockItems: [item('a', 'A1', false)] }
       }
       return { inStockItems: [], outOfStockItems: [] }
@@ -240,11 +241,10 @@ describe('全量对账引擎集成', () => {
     const progress: TabMonitorProgress[] = []
     const { controller, promise } = createCancellableTabMonitor(
       { recipient: 'a@b.c', tabName: '测试' },
-      baseConfig([
-        seen('a', 'A1', true),
-        seen('b', 'B1', true),
-        seen('d', 'D1', true),
-      ]),
+      baseConfig(
+        [seen('a', 'A1', true), seen('b', 'B1', true), seen('d', 'D1', true)],
+        { fullScanEvery: 1 }
+      ),
       p => progress.push(p)
     )
 
