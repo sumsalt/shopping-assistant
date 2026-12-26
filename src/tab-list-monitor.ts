@@ -54,7 +54,7 @@ export interface TabMonitorConfig {
    * 每抓取多少次首页后执行一次全量抓取（默认 20 次）
    *
    * 常规轮次只抓首页（第 1 页）；累计每抓满 N 次首页，下一轮补抓剩余页做一次
-   * 全量抓取（最多 MAX_TAB_FULL_SCAN_PAGE_COUNT 页），用于全量对比与在售状态对账。
+   * 全量抓取（最多 MAX_TAB_FULL_SCAN_PAGE_COUNT 页），用于在售状态对账与补抓靠后页新商品。
    * 值会被归一化到 >= 1。
    */
   fullScanEvery?: number;
@@ -64,13 +64,7 @@ export interface TabMonitorConfig {
   minPrice?: number;
   /** 最高价格，默认为0 */
   maxPrice?: number;
-  /**
-   * 监控模式：
-   * - accumulate（默认）：任务内记住所有出现过的商品，累计新商品达到阈值才提醒，反复上下架不重复提醒
-   * - diff：每轮与上一轮对比，新增 + 下架数量达到阈值就提醒
-   */
-  mode?: TabMonitorMode;
-  /** 触发提醒的阈值（accumulate 下是累计新增数，diff 下是单轮变化数，默认10） */
+  /** 累计新增多少件商品后提醒（默认 2） */
   minChangeCount?: number;
   /**
    * 每天重建基线的时刻列表（本地时间 "HH:mm"，支持分钟粒度）。
@@ -95,7 +89,7 @@ export interface TabMonitorConfig {
   /** 是否启用每日重建基线，默认开启 */
   dailyResetEnabled?: boolean;
   /**
-   * 首次启动时是否翻页抓取全部商品来建立完整基线（仅累计模式使用）
+   * 首次启动时是否翻页抓取全部商品来建立完整基线
    *
    * 打开后初始化会一直翻页到空页为止（最多 MAX_TAB_FULL_SCAN_PAGE_COUNT 页），
    * 把 Tab 里已有的商品全部记为「已见」；续跑时不要打开，
@@ -195,11 +189,6 @@ export interface TabMonitorTask {
   tabName?: string;
 }
 
-/**
- * Tab 监控模式
- */
-export type TabMonitorMode = 'accumulate' | 'diff';
-
 /** 全量抓取时最多翻多少页（每页 40 条，200 页约 8000 个商品） */
 export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 200;
 
@@ -287,12 +276,11 @@ export const reconcileSeenStock = (
 };
 
 /**
- * Tab 新商品提醒信息（累计模式）
+ * Tab 新商品提醒信息
  *
- * 任务内按商品 ID 去重累积：同一商品反复上下架只会被记一次，不会重复提醒。
+ * 任务内按商品去重累积：同一商品反复上下架只会被记一次，不会重复提醒。
  */
-export interface TabAccumulateChangeInfo {
-  mode: 'accumulate';
+export interface TabChangeInfo {
   /** 本次提醒的新商品（累计达到阈值时一次性推送） */
   newProducts: CollectionStockResult[];
   /** 当前在架商品总数 */
@@ -300,28 +288,6 @@ export interface TabAccumulateChangeInfo {
   /** 任务累计记录过的商品数（去重） */
   seenTotal: number;
 }
-
-/**
- * Tab 列表变化信息（逐轮对比模式）
- */
-export interface TabDiffChangeInfo {
-  mode: 'diff';
-  /** 变化类型 */
-  changeType: 'list_changed' | 'count_changed' | 'both';
-  /** 变化前商品总数 */
-  previousTotal: number;
-  /** 变化后商品总数 */
-  currentTotal: number;
-  /** 本轮新增商品 */
-  newProducts: CollectionStockResult[];
-  /** 本轮下架商品 */
-  removedProducts: CollectionStockResult[];
-}
-
-/**
- * 提醒内容：累计模式给新商品，对比模式给本轮增删
- */
-export type TabChangeInfo = TabAccumulateChangeInfo | TabDiffChangeInfo;
 
 /**
  * 监控结果
@@ -419,54 +385,6 @@ export type TabProgressCallback = (progress: TabMonitorProgress) => void;
  * 监控结果回调函数类型
  */
 export type TabResultCallback = (result: TabMonitorResult) => void;
-
-/**
- * 比较两次商品列表的差异（逐轮对比模式使用）
- *
- * @param previousList 上一轮的商品列表
- * @param currentList 本轮的商品列表
- * @returns 变化信息；无任何变化时返回 null
- */
-const compareProductLists = (
-  previousList: CollectionStockResult[],
-  currentList: CollectionStockResult[]
-): Omit<TabDiffChangeInfo, 'mode'> | null => {
-  const previousIds = new Set(previousList.map(item => item.productId));
-  const currentIds = new Set(currentList.map(item => item.productId));
-
-  const previousTotal = previousList.length;
-  const currentTotal = currentList.length;
-
-  const countChanged = previousTotal !== currentTotal;
-  const newIds = [...currentIds].filter(id => !previousIds.has(id));
-  const removedIds = [...previousIds].filter(id => !currentIds.has(id));
-  const listChanged = newIds.length > 0 || removedIds.length > 0;
-
-  if (!countChanged && !listChanged) {
-    return null;
-  }
-
-  const currentMap = new Map(currentList.map(item => [item.productId, item]));
-  const previousMap = new Map(previousList.map(item => [item.productId, item]));
-
-  const newProducts = newIds.map(id => currentMap.get(id)!);
-  const removedProducts = removedIds.map(id => previousMap.get(id)!);
-
-  let changeType: TabDiffChangeInfo['changeType'] = 'both';
-  if (countChanged && !listChanged) {
-    changeType = 'count_changed';
-  } else if (!countChanged && listChanged) {
-    changeType = 'list_changed';
-  }
-
-  return {
-    changeType,
-    previousTotal,
-    currentTotal,
-    newProducts,
-    removedProducts,
-  };
-};
 
 /**
  * 循环监控Tab商品列表并发送新商品提醒
@@ -602,9 +520,6 @@ export const createCancellableTabMonitor = (
       throw new Error('循环总时长必须大于 0');
     }
 
-    // 监控模式：老任务没有该字段，按累计模式处理（与线上已有行为一致）
-    const mode: TabMonitorMode = config.mode === 'diff' ? 'diff' : 'accumulate';
-
     // 每抓取多少次首页后做一次全量抓取：未配置按默认 20 次
     const fullScanEvery = normalizeTabFullScanEvery(rawFullScanEvery);
 
@@ -642,7 +557,7 @@ export const createCancellableTabMonitor = (
       `${String(Math.floor(minutes / 60)).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`;
 
     // 初始化状态
-    let previousList: CollectionStockResult[] = [];
+    let latestList: CollectionStockResult[] = [];
     // 上一轮首页（第一页）的商品顺序，用于观测 Tab 默认排序和新品插入位置
     let previousFirstPageIds: string[] = [];
     // 已成功抓取首页的次数：每累计 fullScanEvery 次执行一次全量抓取
@@ -652,7 +567,7 @@ export const createCancellableTabMonitor = (
     let errorCount = 0;
     const startTime = Date.now();
 
-    // 任务内已见过的商品（仅累计模式使用）：同一商品反复上下架只记一次，不会重复提醒
+    // 任务内已见过的商品：同一商品反复上下架只记一次，不会重复提醒
     // 续跑时优先用带时间的 initialSeenProducts；老任务只有 ID，按任务启动时间补齐
     // 复用模块级去重键（全量对账与命中共用同一套口径）
     const dedupeKey = tabDedupeKey;
@@ -763,8 +678,8 @@ export const createCancellableTabMonitor = (
         progress: duration ? Math.floor((elapsed / duration) * 100) : undefined,
         checkCount,
         detectedCount,
-        currentTotal: previousList.length,
-        seenTotal: mode === 'accumulate' ? seenKeys.size : 0,
+        currentTotal: latestList.length,
+        seenTotal: seenKeys.size,
         ...(newlySeenProducts && newlySeenProducts.length > 0 ? { newlySeenProducts } : {}),
         ...(stockUpdates && stockUpdates.length > 0 ? { stockUpdates } : {}),
         ...(resetSeen ? { resetSeen } : {}),
@@ -931,11 +846,6 @@ export const createCancellableTabMonitor = (
       exhausted: boolean;
     }> => {
       const { list, pagesFetched, exhausted } = await fetchPages(pages, startPage);
-
-      // 逐轮对比模式不需要已见集合
-      if (mode !== 'accumulate') {
-        return { list, newlySeen: [], pagesFetched, exhausted };
-      }
 
       const { records } = markSeen(list);
       return { list, newlySeen: records, pagesFetched, exhausted };
@@ -1107,18 +1017,16 @@ export const createCancellableTabMonitor = (
           MAX_TAB_FULL_SCAN_PAGE_COUNT
         );
 
-        previousList = list;
+        latestList = list;
         checkCount++;
         // 首页顺序基准静默刷新：补抓不是「新商品进首页」，没必要打排序日志
         observeFirstPageOrder(list.slice(0, pageSize), checkCount, true);
 
         // 抓取结果完整覆盖全部商品时做全量对账，被页数上限截断时只同步本次抓到的商品状态
         let stockUpdates: TabSeenStockUpdate[] | undefined;
-        if (mode === 'accumulate') {
-          const updates = reconcileSeenStock(seenProducts, list, { full: exhausted });
-          if (updates.length > 0) {
-            stockUpdates = updates;
-          }
+        const updates = reconcileSeenStock(seenProducts, list, { full: exhausted });
+        if (updates.length > 0) {
+          stockUpdates = updates;
         }
 
         console.log(
@@ -1148,9 +1056,8 @@ export const createCancellableTabMonitor = (
     // 首次获取商品列表（只记录基线，不发送通知）
     try {
       // 新建任务时翻页抓全部商品建立完整基线，任务创建前就存在的商品不会被当成「新上架」；
-      // 累计模式续跑时已见集合已落盘，只抓第一页即可；逐轮对比模式没有落盘基线，需要全量重建
-      const initPages =
-        mode === 'diff' || config.fullInitialScan ? MAX_TAB_FULL_SCAN_PAGE_COUNT : 1;
+      // 续跑时已见集合已落盘，只抓第一页即可
+      const initPages = config.fullInitialScan ? MAX_TAB_FULL_SCAN_PAGE_COUNT : 1;
 
       if (initPages > 1) {
         console.log(
@@ -1159,25 +1066,23 @@ export const createCancellableTabMonitor = (
       }
 
       const { list, newlySeen, pagesFetched, exhausted } = await fetchAndMarkSeen(initPages);
-      previousList = list;
+      latestList = list;
       checkCount++;
 
       // 初始化同样把已见记录的库存状态对齐到本次结果：
       // 只有「请求了全量且已确认抓到列表末尾」才算完整快照，否则只同步本次出现过的商品
       let initStockUpdates: TabSeenStockUpdate[] | undefined;
-      if (mode === 'accumulate') {
-        const initFull = initPages === MAX_TAB_FULL_SCAN_PAGE_COUNT && exhausted;
-        const updates = reconcileSeenStock(seenProducts, list, { full: initFull });
-        if (updates.length > 0) {
-          initStockUpdates = updates;
-        }
+      const initFull = initPages === MAX_TAB_FULL_SCAN_PAGE_COUNT && exhausted;
+      const updates = reconcileSeenStock(seenProducts, list, { full: initFull });
+      if (updates.length > 0) {
+        initStockUpdates = updates;
       }
 
       // 初始化只记录首页基准，不打印（避免一上来刷 20 个 id）
       observeFirstPageOrder(list.slice(0, pageSize), checkCount, true);
 
       console.log(
-        `[Tab监控] 初始化完成，Tab ID: ${tabId}, 翻页 ${pagesFetched} 页, 本次抓取商品数: ${previousList.length}, 累计已记录: ${seenProducts.length}`
+        `[Tab监控] 初始化完成，Tab ID: ${tabId}, 翻页 ${pagesFetched} 页, 本次抓取商品数: ${latestList.length}, 累计已记录: ${seenProducts.length}`
       );
 
       if (initPages === MAX_TAB_FULL_SCAN_PAGE_COUNT && pagesFetched >= initPages) {
@@ -1233,7 +1138,7 @@ export const createCancellableTabMonitor = (
           previousFirstPageIds = [];
 
           const { records } = markSeen(list);
-          previousList = list;
+          latestList = list;
           lastBaselineResetAt = Date.now();
           // 每日重建本身就是一次全量抓取，首页计数从头开始
           homeScanCount = 0;
@@ -1275,13 +1180,8 @@ export const createCancellableTabMonitor = (
         homeScanCount++;
         // 周期全量：每累计 fullScanEvery 次首页一次
         const periodicDue = homeScanCount % fullScanEvery === 0;
-        // 首页出现新商品时也立即补一次全量：累计模式保证靠后页的新品不漏，
-        // 逐轮对比模式保证第一时间拿到完整快照做对比
-        const previousKeys =
-          mode === 'diff' ? new Set(previousList.map(entry => dedupeKey(entry))) : null;
-        const scannedHasNew = scanned.list.some(entry =>
-          previousKeys ? !previousKeys.has(dedupeKey(entry)) : !seenKeys.has(dedupeKey(entry))
-        );
+        // 首页出现新商品时也立即补一次全量，保证靠后页的新品不漏
+        const scannedHasNew = scanned.list.some(entry => !seenKeys.has(dedupeKey(entry)));
         const didFullScan = periodicDue || scannedHasNew;
         roundPeriodicDue = periodicDue;
 
@@ -1313,168 +1213,103 @@ export const createCancellableTabMonitor = (
         // 观测首页排序：新商品插到第几位、老商品怎么被挤走
         observeFirstPageOrder(scanned.list.slice(0, pageSize), checkCount);
 
-        if (mode === 'diff') {
-          if (!didFullScan) {
-            // 非全量轮次只确认首页状态，不做对比（新增/下架等变化留到每 N 次首页的全量轮次再算）
-            console.log(
-              `[Tab监控] 首页抓取（第 ${homeScanCount} 次，每 ${fullScanEvery} 次全量一次），跳过本轮对比，Tab ID: ${tabId}, 首页商品数: ${currentList.length}`
+        // 只认「从没出现过的商品」，反复上下架的老商品不会重复计入
+        const { items: newlySeen, records: newlySeenRecords } = markSeen(currentList);
+
+        // 同步已见商品的在售状态：
+        // - 常规轮次只抓首页（部分抓取）：只按本次条目的自身状态更新抓到的商品，
+        //   未出现在首页的已见商品保持原状，避免把后面页的在售商品误标为无货；
+        // - 每 N 次首页的全量轮次翻页抓全且已确认到列表末尾：按条目状态更新出现的商品，
+        //   未出现的已见商品视为下架/无货（优惠券列表的售罄商品仍会出现，按条目状态标无货）。
+        const fullSnapshot = didFullScan && scanComplete;
+        const updates = reconcileSeenStock(seenProducts, currentList, { full: fullSnapshot });
+        if (updates.length > 0) {
+          stockUpdates = updates;
+          const gone = updates.filter(item => !item.inStock).length;
+          console.log(
+            `[Tab监控] ${fullSnapshot ? '全量对账' : '同步抓取'}在售状态：标记无货 ${gone} 个，恢复有货 ${
+              updates.length - gone
+            } 个，${
+              source === 'coupon' ? `优惠券 ID: ${couponId}` : `Tab ID: ${tabId}`
+            }`
+          );
+        }
+
+        if (newlySeen.length > 0) {
+          newlySeenProducts = newlySeenRecords;
+          pendingNewProducts.push(...newlySeen);
+
+          console.log(
+            `[Tab监控] 本轮发现 ${newlySeen.length} 个新商品，累计待提醒 ${pendingNewProducts.length}/${minChangeCount}，Tab ID: ${tabId}`
+          );
+
+          // 新商品在本轮列表中的位置：常规轮次只抓首页，全量轮次覆盖全部页；
+          // 出现 >pageSize 的位置，说明是在全量轮次的靠后页码里发现的
+          const newPositions = newlySeen.map(entry => {
+            const index = currentList.findIndex(
+              item => item.productId === entry.productId
             );
+            return `${entry.productId}@${index >= 0 ? index + 1 : '?'}`;
+          });
 
-            if (resultCallback) {
-              resultCallback({ tabId, detected: false, checkCount, errorCount });
-            }
-          } else {
-            // 逐轮对比：全量结果与上一份全量基线相比，新增 + 下架合计达到阈值就提醒
-            const comparison = compareProductLists(previousList, currentList);
-          const changeCount = comparison
-            ? comparison.newProducts.length + comparison.removedProducts.length
-            : 0;
+          console.log(
+            `[Tab监控][排序] 本轮新商品位置（共抓 ${currentList.length} 个）: ${newPositions.join(', ')}，Tab ID: ${tabId}`
+          );
+        }
 
-          if (comparison && changeCount >= minChangeCount) {
-            detected = true;
-            changeInfo = { mode: 'diff', ...comparison };
+        // 累计新商品达到阈值：把这一批新商品一次性推送出去
+        if (pendingNewProducts.length >= minChangeCount) {
+          const batch = pendingNewProducts;
 
-            console.log(
-              `[Tab监控] 本轮变化 ${changeCount} 个（新增 ${comparison.newProducts.length} / 下架 ${comparison.removedProducts.length}），达到阈值 ${minChangeCount}，Tab ID: ${tabId}`
-            );
+          detected = true;
+          changeInfo = {
+            newProducts: batch,
+            currentTotal: currentList.length,
+            seenTotal: seenKeys.size,
+          };
 
-            const emailResult = await sendTabEmail({
-              to: task.recipient,
-              subject:
-                task.subject ||
-                `🔔 ${task.tabName || 'Tab商品列表'} 有 ${changeCount} 个商品变化`,
-              html: createTabChangeTemplate(task.tabName || 'Tab商品列表', changeInfo, tabId),
+          console.log(
+            `[Tab监控] 累计新商品达到阈值，发送提醒 ${batch.length} 个，Tab ID: ${tabId}`
+          );
+
+          const emailResult = await sendTabEmail({
+            to: task.recipient,
+            subject:
+              task.subject ||
+              `🔔 ${task.tabName || 'Tab商品列表'} 新增 ${batch.length} 个商品`,
+            html: createTabChangeTemplate(task.tabName || 'Tab商品列表', changeInfo, tabId),
+          });
+
+          if (resultCallback) {
+            resultCallback({
+              tabId,
+              detected,
+              changeInfo,
+              emailSent: emailResult.success,
+              error: emailResult.success ? undefined : emailResult.error,
+              checkCount,
+              errorCount,
             });
-
-            if (resultCallback) {
-              resultCallback({
-                tabId,
-                detected,
-                changeInfo,
-                emailSent: emailResult.success,
-                error: emailResult.success ? undefined : emailResult.error,
-                checkCount,
-                errorCount,
-              });
-            }
-
-            if (emailResult.success) {
-              detectedCount++;
-            } else {
-              errorCount++;
-            }
-          } else {
-            console.log(
-              `[Tab监控] 本轮变化 ${changeCount}/${minChangeCount}，未达阈值，Tab ID: ${tabId}, 当前商品数: ${currentList.length}`
-            );
-
-            if (resultCallback) {
-              resultCallback({ tabId, detected: false, checkCount, errorCount });
-            }
           }
 
-            previousList = currentList;
+          if (emailResult.success) {
+            // 推送成功才清空待提醒队列；失败保留，下一轮继续重试，避免漏报
+            pendingNewProducts = [];
+            detectedCount++;
+          } else {
+            errorCount++;
           }
         } else {
-          // 累计模式：只认「从没出现过的商品」，反复上下架的老商品不会重复计入
-          const { items: newlySeen, records: newlySeenRecords } = markSeen(currentList);
+          console.log(
+            `[Tab监控] 本轮无新商品或累计不足阈值（${pendingNewProducts.length}/${minChangeCount}），Tab ID: ${tabId}, 当前商品数: ${currentList.length}`
+          );
 
-          // 同步已见商品的在售状态：
-          // - 常规轮次只抓首页（部分抓取）：只按本次条目的自身状态更新抓到的商品，
-          //   未出现在首页的已见商品保持原状，避免把后面页的在售商品误标为无货；
-          // - 每 N 次首页的全量轮次翻页抓全且已确认到列表末尾：按条目状态更新出现的商品，
-          //   未出现的已见商品视为下架/无货（优惠券列表的售罄商品仍会出现，按条目状态标无货）。
-          const fullSnapshot = didFullScan && scanComplete;
-          const updates = reconcileSeenStock(seenProducts, currentList, { full: fullSnapshot });
-          if (updates.length > 0) {
-            stockUpdates = updates;
-            const gone = updates.filter(item => !item.inStock).length;
-            console.log(
-              `[Tab监控] ${fullSnapshot ? '全量对账' : '同步抓取'}在售状态：标记无货 ${gone} 个，恢复有货 ${
-                updates.length - gone
-              } 个，${
-                source === 'coupon' ? `优惠券 ID: ${couponId}` : `Tab ID: ${tabId}`
-              }`
-            );
+          if (resultCallback) {
+            resultCallback({ tabId, detected: false, checkCount, errorCount });
           }
-
-          if (newlySeen.length > 0) {
-            newlySeenProducts = newlySeenRecords;
-            pendingNewProducts.push(...newlySeen);
-
-            console.log(
-              `[Tab监控] 本轮发现 ${newlySeen.length} 个新商品，累计待提醒 ${pendingNewProducts.length}/${minChangeCount}，Tab ID: ${tabId}`
-            );
-
-            // 新商品在本轮列表中的位置：常规轮次只抓首页，全量轮次覆盖全部页；
-            // 出现 >pageSize 的位置，说明是在全量轮次的靠后页码里发现的
-            const newPositions = newlySeen.map(entry => {
-              const index = currentList.findIndex(
-                item => item.productId === entry.productId
-              );
-              return `${entry.productId}@${index >= 0 ? index + 1 : '?'}`;
-            });
-
-            console.log(
-              `[Tab监控][排序] 本轮新商品位置（共抓 ${currentList.length} 个）: ${newPositions.join(', ')}，Tab ID: ${tabId}`
-            );
-          }
-
-          // 累计新商品达到阈值：把这一批新商品一次性推送出去
-          if (pendingNewProducts.length >= minChangeCount) {
-            const batch = pendingNewProducts;
-
-            detected = true;
-            changeInfo = {
-              mode: 'accumulate',
-              newProducts: batch,
-              currentTotal: currentList.length,
-              seenTotal: seenKeys.size,
-            };
-
-            console.log(
-              `[Tab监控] 累计新商品达到阈值，发送提醒 ${batch.length} 个，Tab ID: ${tabId}`
-            );
-
-            const emailResult = await sendTabEmail({
-              to: task.recipient,
-              subject:
-                task.subject ||
-                `🔔 ${task.tabName || 'Tab商品列表'} 新增 ${batch.length} 个商品`,
-              html: createTabChangeTemplate(task.tabName || 'Tab商品列表', changeInfo, tabId),
-            });
-
-            if (resultCallback) {
-              resultCallback({
-                tabId,
-                detected,
-                changeInfo,
-                emailSent: emailResult.success,
-                error: emailResult.success ? undefined : emailResult.error,
-                checkCount,
-                errorCount,
-              });
-            }
-
-            if (emailResult.success) {
-              // 推送成功才清空待提醒队列；失败保留，下一轮继续重试，避免漏报
-              pendingNewProducts = [];
-              detectedCount++;
-            } else {
-              errorCount++;
-            }
-          } else {
-            console.log(
-              `[Tab监控] 本轮无新商品或累计不足阈值（${pendingNewProducts.length}/${minChangeCount}），Tab ID: ${tabId}, 当前商品数: ${currentList.length}`
-            );
-
-            if (resultCallback) {
-              resultCallback({ tabId, detected: false, checkCount, errorCount });
-            }
-          }
-
-          previousList = currentList;
         }
+
+        latestList = currentList;
       } catch (error) {
         errorCount++;
         // 周期全量翻页失败时回退计数，下一轮立即重试，而不是再等 20 次首页；

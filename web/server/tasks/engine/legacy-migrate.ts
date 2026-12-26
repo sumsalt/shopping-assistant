@@ -222,7 +222,6 @@ export const migrateTab = (raw: Raw): MigratedTask => {
         name: str(raw.tabName),
       },
       config: {
-        mode: config.mode === 'diff' ? 'diff' : 'accumulate',
         interval: num(config.interval, 300),
         duration: num(config.duration, 3 * 60 * 60),
         ...(config.page !== undefined ? { page: num(config.page) } : {}),

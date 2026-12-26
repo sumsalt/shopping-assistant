@@ -99,7 +99,7 @@
             {{ isScanning(item) ? '抓取中' : '全量抓取' }}
           </UiButton>
           <UiButton
-            v-if="item.config.mode !== 'diff' && seenCountOf(item) > 0"
+            v-if="seenCountOf(item) > 0"
             variant="outline"
             size="sm"
             class="text-teal-600 border-teal-200 hover:bg-teal-50 hover:border-teal-300"

@@ -25,7 +25,7 @@ export type Tone =
   | 'up'
   | 'down'
 
-/** 卡片上的小标签：自动下单、限定规格、逐轮对比…… */
+/** 卡片上的小标签：自动下单、限定规格、累计新商品…… */
 export interface TaskBadge {
   text: string
   tone: Tone
@@ -114,8 +114,6 @@ export interface TaskConfigView {
   channel?: 'normal' | 'collection'
   /** 自动下单配置 */
   autoOrder?: AutoOrderView | null
-  /** Tab 模式 */
-  mode?: 'accumulate' | 'diff'
   /** Tab 监控每抓取多少次首页后执行一次全量抓取（默认 20 次） */
   fullScanEvery?: number
   /** 优惠券 ID（Tab 监控 source=coupon 时展示；与续期 source 语义不同，故独立字段） */

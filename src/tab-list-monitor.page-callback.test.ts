@@ -96,7 +96,6 @@ describe('onPageScanned 逐页回调', () => {
     const config: TabMonitorConfig = {
       tabId: '91343',
       interval: 0.03,
-      mode: 'accumulate',
       minChangeCount: 1,
       fullScanEvery: 1,
       fullInitialScan: false,
@@ -135,7 +134,6 @@ describe('onPageScanned 逐页回调', () => {
       {
         tabId: '91343',
         interval: 0.03,
-        mode: 'accumulate',
         minChangeCount: 1,
         fullInitialScan: true,
         onPageScanned,
@@ -164,7 +162,6 @@ describe('onPageScanned 逐页回调', () => {
       {
         tabId: '91343',
         interval: 0.03,
-        mode: 'accumulate',
         minChangeCount: 1,
         fullInitialScan: false,
         onPageScanned,

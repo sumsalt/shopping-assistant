@@ -28,7 +28,7 @@ const createdState = async (body: Record<string, unknown>): Promise<TabTaskState
 
 describe('tabDefinition.create 来源校验', () => {
   it('tab 模式：tabId 必填，落盘 tab 标识', async () => {
-    const state = await createdState({ tabId: '146453', tabName: '女装', config: { mode: 'accumulate' } })
+    const state = await createdState({ tabId: '146453', tabName: '女装', config: {} })
     expect(state.tab).toEqual({ id: '146453', name: '女装' })
     expect(state.config.source).toBe('tab')
     expect(state.config.couponId).toBeUndefined()
@@ -134,7 +134,7 @@ describe('检测间隔归一', () => {
     const state = await createdState({
       tabId: '146453',
       tabName: '女装',
-      config: { mode: 'accumulate', interval: 1 },
+      config: { interval: 1 },
     })
     expect(state.config.interval).toBe(1)
   })

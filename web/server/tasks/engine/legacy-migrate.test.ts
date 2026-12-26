@@ -95,6 +95,8 @@ describe('legacy-migrate', () => {
     expect(state.seenProducts).toHaveLength(2)
     expect(state.seenProducts[0].firstSeenAt).toBe(new Date(now).toISOString())
     expect(state.config.getBlacklistedSuppliers).toBeUndefined()
+    // 已移除的逐轮对比模式字段不再落盘
+    expect(state.config.mode).toBeUndefined()
   })
 
   it('renew：recentRenewals 转续期事件，并保留账号摘要', () => {

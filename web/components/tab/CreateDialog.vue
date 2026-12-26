@@ -185,33 +185,6 @@
           </div>
         </div>
 
-        <!-- 监控模式 -->
-        <div>
-          <label class="block text-sm font-medium text-gray-700 mb-1.5">监控模式</label>
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label
-              v-for="option in MODES"
-              :key="option.value"
-              class="flex items-start gap-2.5 p-3 rounded-lg border cursor-pointer transition-colors"
-              :class="form.mode === option.value ? 'border-blue-500 bg-blue-50/60' : 'border-gray-200 hover:border-gray-300'"
-            >
-              <input
-                v-model="form.mode"
-                type="radio"
-                :value="option.value"
-                class="mt-0.5 w-4 h-4 text-blue-600 border-gray-300 focus:ring-blue-500"
-              />
-              <span>
-                <span class="block text-sm font-medium text-gray-900">{{ option.label }}</span>
-                <span class="block mt-1 text-xs text-gray-500 leading-relaxed">{{ option.desc }}</span>
-              </span>
-            </label>
-          </div>
-          <p class="mt-2 text-xs text-gray-500">
-            常规轮次只抓首页；每抓取 N 次首页（默认 20 次）后自动翻页全量抓取一次。累计模式在首页发现新商品即计入提醒，逐轮对比模式在全量轮次对比变化。
-          </p>
-        </div>
-
         <!-- 每日重建时间：可配置一个或多个时刻，到点清空已记录商品并全量重建 -->
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1.5">每日重建时间</label>
@@ -293,7 +266,7 @@
         <!-- 触发阈值 -->
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1.5">
-            {{ form.mode === 'accumulate' ? '累计新增多少件商品后提醒' : '每轮变化多少件商品后提醒' }}
+            累计新增多少件商品后提醒
           </label>
           <input
             v-model.number="form.minChangeCount"
@@ -303,12 +276,7 @@
             class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
           />
           <p class="mt-1 text-xs text-gray-500">
-            <template v-if="form.mode === 'accumulate'">
-              任务内按商品去重累计，凑够这个数量才发一次邮件；同一商品反复上下架只记一次。
-            </template>
-            <template v-else>
-              每轮与上一轮对比，新增和下架商品合计达到这个数量就发一次邮件；反复上下架会反复提醒。
-            </template>
+            任务内按商品去重累计，凑够这个数量才发一次邮件；同一商品反复上下架只记一次。
           </p>
         </div>
 
@@ -427,19 +395,6 @@ const TAB_TEMPLATES = [
   },
 ]
 
-const MODES = [
-  {
-    value: 'accumulate' as const,
-    label: '累计新商品',
-    desc: '记住任务内出现过的所有商品，累计够数量才提醒一次；反复上下架不重复提醒。',
-  },
-  {
-    value: 'diff' as const,
-    label: '逐轮对比',
-    desc: '每次全量抓取后和上一份全量对比，新增 + 下架达到数量就提醒。',
-  },
-]
-
 const defaultForm = () => ({
   source: 'tab' as 'tab' | 'coupon',
   tabId: '',
@@ -448,7 +403,6 @@ const defaultForm = () => ({
   duration: DEFAULT_DURATION_BY_KIND.tab,
   fullScanEvery: 20,
   sort: 1,
-  mode: 'accumulate' as 'accumulate' | 'diff',
   minChangeCount: 2,
   dailyResetTimes: ['04:00', '16:40'] as string[],
   /** 折扣自动下单：默认开启，默认 1.1 折 */

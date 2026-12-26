@@ -163,7 +163,6 @@ export interface TabTaskState {
     source?: 'tab' | 'coupon'
     /** 优惠券 ID（source=coupon 时必填） */
     couponId?: string
-    mode: 'accumulate' | 'diff'
     interval: number
     duration: number
     page?: number
@@ -173,6 +172,7 @@ export interface TabTaskState {
     sort?: number
     minPrice?: number
     maxPrice?: number
+    /** 累计新增多少件商品后提醒，默认 2 */
     minChangeCount?: number
     dailyResetEnabled?: boolean
     /** 每日重建时刻（HH:mm，支持分钟粒度），默认 ['04:00','16:40'] */

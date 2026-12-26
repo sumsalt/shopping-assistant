@@ -38,7 +38,7 @@ const makeRecord = (): TaskRecordBase<TabTaskState> =>
     secret: {},
     state: {
       tab: { id: '91343', name: '测试' },
-      config: { source: 'tab', mode: 'accumulate', interval: 60, duration: 604800 },
+      config: { source: 'tab', interval: 60, duration: 604800 },
       checkCount: 0,
       detectedCount: 0,
       currentTotal: 0,

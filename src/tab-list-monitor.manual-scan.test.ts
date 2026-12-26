@@ -59,7 +59,6 @@ const baseConfig = (overrides: Partial<TabMonitorConfig> = {}): TabMonitorConfig
   tabId: '91343',
   // 间隔设很长：手动请求必须不用等满间隔就执行，这也顺带验证「插队」生效
   interval: 60,
-  mode: 'accumulate',
   minChangeCount: 1,
   fullInitialScan: false,
   initialSeenProducts: [seen('a', 'A1')],

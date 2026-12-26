@@ -4,10 +4,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 type TemplateInfo = {
-  mode?: 'accumulate' | 'diff'
-  newProducts: Array<{ productId: string; inStock?: boolean }>
-  removedProducts?: Array<{ productId: string }>
-  currentTotal: number
+    newProducts: Array<{ productId: string; inStock?: boolean }>
+    currentTotal: number
   seenTotal?: number
 }
 
@@ -63,7 +61,6 @@ const baseConfig = (overrides: Partial<TabMonitorConfig> = {}): TabMonitorConfig
   source: 'coupon',
   couponId: '281914',
   interval: 1,
-  mode: 'accumulate',
   minChangeCount: 1,
   fullInitialScan: true,
   ...overrides,

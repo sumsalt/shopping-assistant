@@ -6,9 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 /** 邮件模板入参（只关心断言用到的字段） */
 type TemplateInfo = {
-  mode?: 'accumulate' | 'diff'
   newProducts: Array<{ productId: string }>
-  removedProducts?: Array<{ productId: string }>
   currentTotal: number
   seenTotal?: number
 }
@@ -151,40 +149,6 @@ describe('monitorTabList 累积新商品', () => {
     // 后面两轮：不再有新商品（3、4 是老人），不重复提醒
     await vi.advanceTimersByTimeAsync(2 * 60_000)
     expect(mocks.sendEmail).toHaveBeenCalledTimes(1)
-
-    controller.abort()
-  })
-
-  it('逐轮对比模式：全量轮次对比上一份全量，新增/下架合计达到阈值就提醒', async () => {
-    queueLists(
-      ['1', '2', '3'], // 初始化基线
-      ['1', '2', '3', '4', '5'], // 全量轮次新增 2 个，提醒
-      ['1', '2', '3', '4', '5'], // 全量轮次无变化，不提醒
-      ['1', '2', '3', '7'] // 全量轮次新增 7、下架 4/5，再次提醒
-    )
-
-    const { controller } = createCancellableTabMonitor(
-      { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, mode: 'diff', minChangeCount: 2, fullScanEvery: 1 }
-    )
-
-    await vi.advanceTimersByTimeAsync(0) // 初始化
-    await vi.advanceTimersByTimeAsync(60_000) // 新增 4、5 → 第 1 次提醒
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(1)
-
-    const first = mocks.templates.at(-1)!
-    expect(first.mode).toBe('diff')
-    expect(first.newProducts.map(p => p.productId)).toEqual(['4', '5'])
-
-    await vi.advanceTimersByTimeAsync(60_000) // 首页无新商品 → 不提醒
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(1)
-
-    await vi.advanceTimersByTimeAsync(60_000) // 新增 7，同时下架 4、5 → 第 2 次提醒
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(2)
-
-    const second = mocks.templates.at(-1)!
-    expect(second.newProducts.map(p => p.productId)).toEqual(['7'])
-    expect(second.removedProducts?.map(p => p.productId)).toEqual(['4', '5'])
 
     controller.abort()
   })
@@ -601,47 +565,6 @@ describe('monitorTabList 累计模式全量初始化', () => {
     controller.abort()
   })
 
-  it('逐轮对比模式：扫描页数配置为 1 时首页没有新商品只抓第一页', async () => {
-    let firstPageCalls = 0
-    mocks.getTabGoodsList.mockImplementation(async (_tabId: string, currentPage: number) => {
-      if (currentPage === 1) {
-        firstPageCalls++
-      }
-      return currentPage === 1 ? listResult(['1', '2']) : listResult([])
-    })
-
-    const { controller } = createCancellableTabMonitor(
-      { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, mode: 'diff' }
-    )
-
-    await vi.advanceTimersByTimeAsync(0) // 初始化全量：第 1 页 + 第 2 页（空）
-    await vi.advanceTimersByTimeAsync(120_000) // 两轮常规检测，都只看第 1 页
-    expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2, 1, 1])
-    expect(firstPageCalls).toBe(3)
-
-    controller.abort()
-  })
-
-  it('逐轮对比模式：全量轮次翻页发现靠后页的新商品也会触发对比', async () => {
-    queuePageRounds(
-      [['1', '2'], []], // 初始化全量：第 1 页 ['1','2']，第 2 页空
-      [['1', '2'], ['3']] // 全量轮次：第 2 页出现新商品 3 → 触发对比
-    )
-
-    const { controller } = createCancellableTabMonitor(
-      { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', interval: 60, mode: 'diff', minChangeCount: 1, fullScanEvery: 1 }
-    )
-
-    await vi.advanceTimersByTimeAsync(0)
-    await vi.advanceTimersByTimeAsync(60_000)
-
-    expect(mocks.sendEmail).toHaveBeenCalledTimes(1)
-    expect(mocks.templates.at(-1)?.newProducts.map(item => item.productId)).toEqual(['3'])
-
-    controller.abort()
-  })
 })
 
 describe('monitorTabList 店铺黑名单', () => {

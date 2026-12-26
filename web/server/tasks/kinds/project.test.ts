@@ -166,10 +166,10 @@ describe('任务视图投影', () => {
     expect(summary.notice?.type).toBe('sku_waiting')
   })
 
-  it('tab：已记录商品数与模式徽标', () => {
+  it('tab：已记录商品数与累计新商品徽标', () => {
     const state: TabTaskState = {
       tab: { id: '146453', name: '女装' },
-      config: { mode: 'diff', interval: 300, duration: 10800 },
+      config: { interval: 300, duration: 10800 },
       checkCount: 2,
       detectedCount: 1,
       currentTotal: 288,
@@ -178,7 +178,7 @@ describe('任务视图投影', () => {
     }
     const summary = tabDefinition.project(base({ kind: 'tab', state }))
     expect(summary.target).toMatchObject({ type: 'tab', name: '女装' })
-    expect(summary.badges[0].text).toBe('逐轮对比')
+    expect(summary.badges[0].text).toBe('累计新商品')
     expect(summary.stats.find(s => s.key === 'seen')?.value).toBe(1)
   })
 
@@ -188,7 +188,6 @@ describe('任务视图投影', () => {
       config: {
         source: 'coupon',
         couponId: '281914',
-        mode: 'accumulate',
         interval: 60,
         duration: 3600,
       },
@@ -223,7 +222,7 @@ describe('任务视图投影', () => {
     })
     const state: TabTaskState = {
       tab: { id: '146453', name: '女装' },
-      config: { mode: 'accumulate', interval: 300, duration: 10800 },
+      config: { interval: 300, duration: 10800 },
       checkCount: 1,
       detectedCount: 0,
       currentTotal: 10,

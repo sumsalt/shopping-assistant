@@ -22,7 +22,6 @@ const mkProduct = (i: number) => ({
 describe('createTabChangeTemplate - 两列布局 / 上限50 / schema / 无时间', () => {
   it('累计模式：两列表格 + 商品点击唤起一手 App 深链 + schema + 无检测时间', () => {
     const info = {
-      mode: 'accumulate' as const,
       newProducts: [mkProduct(1), mkProduct(2)],
       currentTotal: 10,
       seenTotal: 20,
@@ -47,7 +46,6 @@ describe('createTabChangeTemplate - 两列布局 / 上限50 / schema / 无时间
 
   it('累计模式：超过 50 个时截断并提示剩余', () => {
     const info = {
-      mode: 'accumulate' as const,
       newProducts: Array.from({ length: 60 }, (_, i) => mkProduct(i)),
       currentTotal: 60,
       seenTotal: 60,
@@ -65,30 +63,8 @@ describe('createTabChangeTemplate - 两列布局 / 上限50 / schema / 无时间
     expect(html).not.toContain('goofish.com')
   })
 
-  it('对比模式：新增与下架两组、各自两列、schema、无检测时间', () => {
-    const info = {
-      mode: 'diff' as const,
-      changeType: 'both' as const,
-      previousTotal: 5,
-      currentTotal: 8,
-      newProducts: [mkProduct(1)],
-      removedProducts: [mkProduct(2)],
-    }
-    const html = createTabChangeTemplate('TabA', info, '123')
-
-    expect(html).toContain('role="presentation"')
-    expect(html).toContain('application/ld+json')
-    expect(html).toContain('EmailMessage')
-    expect(html).not.toContain('检测时间')
-    // 新增与下架商品都展示，且都唤起一手 App
-    expect(html).toContain('p1')
-    expect(html).toContain('p2')
-    expect(html).toContain('yishou://fmkj/openyishou')
-  })
-
   it('schema 的 ViewAction 指向一手 App 深链', () => {
     const info = {
-      mode: 'accumulate' as const,
       newProducts: [mkProduct(1)],
       currentTotal: 1,
       seenTotal: 1,
@@ -102,7 +78,6 @@ describe('createTabChangeTemplate - 两列布局 / 上限50 / schema / 无时间
 
 describe('createTabChangeTemplate - 手机端版式（窄留白 / 固定图高 / 字号）', () => {
   const info = {
-    mode: 'accumulate' as const,
     newProducts: [mkProduct(1), mkProduct(2)],
     currentTotal: 2,
     seenTotal: 2,

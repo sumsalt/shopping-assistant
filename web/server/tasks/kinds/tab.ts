@@ -142,7 +142,6 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         config: {
           source,
           ...(source === 'coupon' ? { couponId } : {}),
-          mode: body?.config?.mode === 'diff' ? 'diff' : 'accumulate',
           interval: normalizeInterval(body?.config?.interval),
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
@@ -229,6 +228,11 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     const fullScanEvery = normalizeTabFullScanEvery(state.config.fullScanEvery)
     if (state.config.fullScanEvery !== fullScanEvery) {
       state.config.fullScanEvery = fullScanEvery
+    }
+
+    // 已移除「逐轮对比」模式：老任务落盘的 mode 字段直接清掉，统一按累计新商品运行
+    if ('mode' in state.config) {
+      delete (state.config as { mode?: unknown }).mode
     }
 
     // 折扣自动下单：每翻一页，筛选折扣 ≤ 阈值且任务内没买过的商品合并成一单
@@ -455,10 +459,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           pushEvent(
             state,
             makeEvent('tab.new_items', {
-              title:
-                info.mode === 'accumulate'
-                  ? `发现 ${newProducts.length} 个新商品`
-                  : `列表变化：新增 ${newProducts.length} / 下架 ${info.removedProducts?.length ?? 0}`,
+              title: `发现 ${newProducts.length} 个新商品`,
               ...(titles.length ? { detail: titles.join('、') } : {}),
               tone: 'success',
               emailSent: Boolean(result.emailSent),
@@ -524,10 +525,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         ...(state.config.source === 'coupon'
           ? [{ text: '优惠券', tone: 'warning' as Tone }]
           : []),
-        {
-          text: state.config.mode === 'diff' ? '逐轮对比' : '累计新商品',
-          tone: state.config.mode === 'diff' ? 'info' : 'success',
-        },
+        { text: '累计新商品', tone: 'success' as Tone },
         ...(state.config.autoOrder?.enabled
           ? [{ text: `≤${state.config.autoOrder.maxDiscount}折自动下单`, tone: 'warning' as Tone }]
           : []),
@@ -541,7 +539,6 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       config: {
         interval: state.config.interval,
         duration: state.config.duration,
-        mode: state.config.mode,
         fullScanEvery: state.config.fullScanEvery,
         ...(state.config.source === 'coupon' && state.config.couponId
           ? { couponId: state.config.couponId }
@@ -623,6 +620,10 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   },
 
   restore(record) {
+    // 已移除的「逐轮对比」模式字段直接清掉
+    if ('mode' in record.state.config) {
+      delete (record.state.config as { mode?: unknown }).mode
+    }
     // 老任务只存了 ID：补出详情，保证「查看累计商品」有内容
     if (!record.state.seenProducts?.length && record.state.seenProductIds?.length) {
       const firstSeenAt = record.createdAt.toISOString()

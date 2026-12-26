@@ -102,7 +102,6 @@ describe('Tab / 优惠券监控查重', () => {
           ...(params.couponId ? { couponId: params.couponId } : {}),
           interval: 60,
           duration: 3600,
-          mode: 'accumulate',
         },
       },
       ...overrides,

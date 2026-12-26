@@ -729,28 +729,17 @@ interface TabMailProduct {
   marketName?: string;
 }
 
-/** 累计模式的提醒内容：只关心新商品 */
-interface TabAccumulateMailInfo {
-  mode: 'accumulate';
+/** Tab 新商品提醒内容 */
+interface TabMailInfo {
   newProducts: TabMailProduct[];
   currentTotal: number;
   seenTotal: number;
 }
 
-/** 逐轮对比模式的提醒内容：本轮新增 + 下架 */
-interface TabDiffMailInfo {
-  mode: 'diff';
-  changeType: 'list_changed' | 'count_changed' | 'both';
-  previousTotal: number;
-  currentTotal: number;
-  newProducts: TabMailProduct[];
-  removedProducts: TabMailProduct[];
-}
-
 /**
  * 创建邮件模板 - Tab 提醒
  *
- * 按任务选择的监控模式渲染：累计模式只列新商品，对比模式列本轮新增与下架。
+ * 只列本次累计达到阈值的新商品。
  *
  * @param tabName Tab名称
  * @param info 提醒内容
@@ -759,15 +748,13 @@ interface TabDiffMailInfo {
  */
 export function createTabChangeTemplate(
   tabName: string,
-  info: TabAccumulateMailInfo | TabDiffMailInfo,
+  info: TabMailInfo,
   tabId: string
 ): string {
-  return info.mode === 'diff'
-    ? createTabDiffTemplate(tabName, info, tabId)
-    : createTabAccumulateTemplate(tabName, info, tabId);
+  return createTabNewProductsTemplate(tabName, info, tabId);
 }
 
-/** 单封邮件最多展示的商品数（累计 / 对比的新增与下架都受此限制） */
+/** 单封邮件最多展示的新品数量 */
 const TAB_MAIL_MAX_PRODUCTS = 50;
 
 /**
@@ -901,13 +888,10 @@ function tabProductCell(p: TabMailProduct, removed: boolean): string {
 /**
  * Gmail 等支持的邮件结构化操作（schema.org EmailMessage + ViewAction）。
  * 让收件人在邮件里直接看到可点击的跳转操作；发件域名需通过 SPF/DKIM/DMARC 且注册才会显示。
- * 跳转到首个新商品（对比模式回退到首个下架商品）的一手 App 深链。
+ * 跳转到首个新商品的一手 App 深链。
  */
-function tabEmailSchema(info: TabAccumulateMailInfo | TabDiffMailInfo, tabName: string): string {
-  const first =
-    info.mode === 'diff'
-      ? info.newProducts[0] ?? info.removedProducts[0]
-      : info.newProducts[0];
+function tabEmailSchema(info: TabMailInfo, tabName: string): string {
+  const first = info.newProducts[0];
   if (!first) return '';
   const data = {
     '@context': 'https://schema.org',
@@ -922,12 +906,10 @@ function tabEmailSchema(info: TabAccumulateMailInfo | TabDiffMailInfo, tabName: 
   return `<script type="application/ld+json">${JSON.stringify(data)}</script>`;
 }
 
-/**
- * 累计模式：只展示新发现的商品，不展示下架商品
- */
-function createTabAccumulateTemplate(
+/** 只展示新发现的商品，不展示下架商品 */
+function createTabNewProductsTemplate(
   tabName: string,
-  info: TabAccumulateMailInfo,
+  info: TabMailInfo,
   tabId: string
 ): string {
   const gridHtml = renderTabProductGrid(info.newProducts, false);
@@ -957,61 +939,6 @@ function createTabAccumulateTemplate(
     subtitle: `${tabName} · Tab ID: ${tabId}`,
     bodyHtml,
     footerHtml: '同一商品只记录一次，反复上下架不会重复提醒。<br>这是一封自动发送的邮件，请勿直接回复。',
-  });
-}
-
-/**
- * 逐轮对比模式：展示本轮新增与下架的商品
- */
-function createTabDiffTemplate(
-  tabName: string,
-  info: TabDiffMailInfo,
-  tabId: string
-): string {
-  const changeTypeText = {
-    list_changed: '商品列表变化',
-    count_changed: '商品总数变化',
-    both: '商品列表和总数变化',
-  }[info.changeType];
-
-  const newProductsHtml = info.newProducts.length > 0 ? `
-    <div style="margin-top:14px;">
-      ${tabSectionTitle(`✨ 新增商品 (${info.newProducts.length})`, '#16a34a')}
-      ${renderTabProductGrid(info.newProducts, false)}
-      ${info.newProducts.length > TAB_MAIL_MAX_PRODUCTS ? `<p style="color:#9ca3af;font-size:11px;text-align:center;margin:10px 0 0;">... 还有 ${info.newProducts.length - TAB_MAIL_MAX_PRODUCTS} 个新增商品</p>` : ''}
-    </div>
-  ` : '';
-
-  const removedProductsHtml = info.removedProducts.length > 0 ? `
-    <div style="margin-top:14px;">
-      ${tabSectionTitle(`❌ 删除商品 (${info.removedProducts.length})`, '#ef4444')}
-      ${renderTabProductGrid(info.removedProducts, true)}
-      ${info.removedProducts.length > TAB_MAIL_MAX_PRODUCTS ? `<p style="color:#9ca3af;font-size:11px;text-align:center;margin:10px 0 0;">... 还有 ${info.removedProducts.length - TAB_MAIL_MAX_PRODUCTS} 个删除商品</p>` : ''}
-    </div>
-  ` : '';
-
-  const summary = tabSummaryBar([
-    { value: String(info.previousTotal), label: '变化前', color: '#2563eb' },
-    {
-      value: `${info.currentTotal > info.previousTotal ? '+' : ''}${info.currentTotal - info.previousTotal}`,
-      label: '变化量',
-      color: '#f97316',
-    },
-    { value: String(info.currentTotal), label: '变化后', color: '#16a34a' },
-  ]);
-
-  const changeTypeHtml = `
-    <div style="background:#fff7ed;border:1px solid #ffedd5;border-radius:10px;padding:8px 10px;margin-bottom:10px;text-align:center;font-size:12px;font-weight:600;color:#c2410c;">
-      变化类型：${changeTypeText}
-    </div>
-  `;
-
-  return tabMailShell({
-    schema: tabEmailSchema(info, tabName),
-    title: '🔔 Tab 商品列表变化提醒',
-    subtitle: `${tabName} · Tab ID: ${tabId}`,
-    bodyHtml: `${changeTypeHtml}${summary}${newProductsHtml}${removedProductsHtml}`,
-    footerHtml: '这是一封自动发送的邮件，请勿直接回复。',
   });
 }
 

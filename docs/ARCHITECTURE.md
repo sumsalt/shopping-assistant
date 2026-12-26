@@ -92,7 +92,7 @@ interface TaskSummary {
   status: 'running' | 'stopped' | 'completed'
   createdAt: string
   target: TaskTarget        // 商品 / Tab / 账号
-  badges: TaskBadge[]       // 自动下单、限定规格、逐轮对比……
+  badges: TaskBadge[]       // 自动下单、限定规格、累计新商品……
   stats: TaskStat[]         // 次检测 / 次提醒 / 本轮抓取 / 已记录商品
   config: TaskConfigView    // 间隔、时长、策略（只读投影）
   events: TaskEvent[]       // 最近 5 条（详情返回全部，上限 50）
