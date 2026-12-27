@@ -163,13 +163,11 @@ export interface TabTaskState {
     source?: 'tab' | 'coupon'
     /** 优惠券 ID（source=coupon 时必填） */
     couponId?: string
-    /** 创建时选中的活动模板 ID（3 折模板下的任务默认更频繁地全量抓取） */
-    templateId?: string
     interval: number
     duration: number
     page?: number
     pageSize?: number
-    /** 每抓取多少次首页后执行一次全量抓取，默认 300 次（3 折模板 30 次） */
+    /** 每抓取多少次首页后执行一次全量抓取，默认 30 次 */
     fullScanEvery?: number
     sort?: number
     minPrice?: number

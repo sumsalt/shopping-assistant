@@ -8,11 +8,8 @@
 import {
   createCancellableTabMonitor,
   normalizeTabFullScanEvery,
-  defaultTabFullScanEveryFor,
   DEFAULT_TAB_INTERVAL_SECONDS,
   DEFAULT_TAB_FULL_SCAN_EVERY,
-  DEFAULT_TAB_THREE_OFF_FULL_SCAN_EVERY,
-  THREE_OFF_TEMPLATE_ID,
   tabDedupeKey,
   getBatchOrderAdapter,
   placeBatchAutoOrder,
@@ -54,13 +51,13 @@ const LIST_EVENT_LIMIT = 5
 export const normalizePageSize = (value: unknown): number => Math.max(40, num(value, 40))
 
 /**
- * 检测间隔归一：最低 1 秒，未配置按 5 秒
+ * 检测间隔归一：最低 1 秒，未配置按 60 秒
  *
- * Tab 监控常规轮次只抓首页，默认 5 秒一次；核心循环内部有请求闸门兜底。
+ * Tab 监控常规轮次只抓首页，默认 60 秒一次；核心循环内部有请求闸门兜底。
  * 存量任务的 interval 可能为 0 / 负数，统一抬到 1，避免启动时校验失败。
  */
 export const normalizeInterval = (value: unknown): number => {
-  // 空串在 Number('') 里是 0，会被误抬成 1 秒；未填就是默认 5 秒
+  // 空串在 Number('') 里是 0，会被误抬成 1 秒；未填就是默认 60 秒
   if (value === undefined || value === null || String(value).trim() === '') {
     return DEFAULT_TAB_INTERVAL_SECONDS
   }
@@ -84,17 +81,6 @@ const normalizeResetTimes = (value: unknown): string[] | undefined => {
   const unique = Array.from(new Set(valid)).sort()
   return unique.length > 0 ? unique.slice(0, 10) : undefined
 }
-
-/** 3 折模板下的任务：新任务看 templateId，老任务没有该字段时按名称前缀回退 */
-const isThreeOffTemplateTask = (state: TabTaskState): boolean => {
-  const templateId = String(state.config.templateId ?? '').trim()
-  if (templateId) return templateId === THREE_OFF_TEMPLATE_ID
-  return String(state.tab.name || '').trim().startsWith('3折')
-}
-
-/** 任务所在模板的默认全量周期 */
-const defaultFullScanEveryOfTask = (state: TabTaskState): number =>
-  isThreeOffTemplateTask(state) ? DEFAULT_TAB_THREE_OFF_FULL_SCAN_EVERY : DEFAULT_TAB_FULL_SCAN_EVERY
 
 export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   kind: KIND,
@@ -145,9 +131,6 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       )
     }
 
-    const templateId = String(body?.config?.templateId ?? body?.templateId ?? '').trim()
-    const defaultFullScanEvery = defaultTabFullScanEveryFor(templateId)
-
     void user
 
     return {
@@ -160,15 +143,11 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         config: {
           source,
           ...(source === 'coupon' ? { couponId } : {}),
-          ...(templateId ? { templateId } : {}),
           interval: normalizeInterval(body?.config?.interval),
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
           ...(body?.config?.pageSize !== undefined ? { pageSize: normalizePageSize(body.config.pageSize) } : {}),
-          fullScanEvery: normalizeTabFullScanEvery(
-            body?.config?.fullScanEvery,
-            defaultFullScanEvery
-          ),
+          fullScanEvery: normalizeTabFullScanEvery(body?.config?.fullScanEvery),
           ...(body?.config?.sort !== undefined ? { sort: num(body.config.sort, 1) } : {}),
           ...(body?.config?.minPrice !== undefined ? { minPrice: num(body.config.minPrice, 0) } : {}),
           ...(body?.config?.maxPrice !== undefined ? { maxPrice: num(body.config.maxPrice, 0) } : {}),
@@ -234,10 +213,8 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       state.config.pageSize = pageSize
     }
 
-    const defaultFullScanEvery = defaultFullScanEveryOfTask(state)
-
     // 老任务迁移：旧策略是「每轮扫多页 + 有新品触发全量」，
-    // 统一切到新节奏：5 秒抓首页，按模板周期全量（3 折 30 次 / 其他 300 次）
+    // 统一切到新节奏：60 秒抓首页，每 30 次首页全量一次
     if (state.config.fullScanEvery === undefined) {
       state.config.interval = DEFAULT_TAB_INTERVAL_SECONDS
       delete (state.config as { scanPages?: number }).scanPages
@@ -249,15 +226,12 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       state.config.interval = interval
     }
 
-    // 老版本默认都是 20 次，统一迁移到新默认（3 折 30 次 / 其他 300 次）；其他显式值保留
+    // 老版本默认 20 次，统一迁移到新默认 30 次；其他显式值保留
     if (state.config.fullScanEvery === undefined || state.config.fullScanEvery === 20) {
-      state.config.fullScanEvery = defaultFullScanEvery
+      state.config.fullScanEvery = DEFAULT_TAB_FULL_SCAN_EVERY
     }
 
-    const fullScanEvery = normalizeTabFullScanEvery(
-      state.config.fullScanEvery,
-      defaultFullScanEvery
-    )
+    const fullScanEvery = normalizeTabFullScanEvery(state.config.fullScanEvery)
     if (state.config.fullScanEvery !== fullScanEvery) {
       state.config.fullScanEvery = fullScanEvery
     }

@@ -15,20 +15,11 @@ export type TaskKind = 'stock' | 'price' | 'tab' | 'renew' | 'timed-order'
 /** 任务状态 */
 export type TaskStatus = 'running' | 'stopped' | 'completed'
 
-/** 3 折活动模板 ID：该模板商品更新快，默认更频繁地全量抓取 */
-export const THREE_OFF_TEMPLATE_ID = '108603'
+/** Tab / 优惠券监控默认检测间隔（秒） */
+export const DEFAULT_TAB_INTERVAL_SECONDS = 60
 
 /** Tab / 优惠券监控默认每抓取多少次首页后执行一次全量抓取 */
-export const DEFAULT_TAB_FULL_SCAN_EVERY = 300
-
-/** 3 折模板下的任务默认全量周期 */
-export const DEFAULT_TAB_THREE_OFF_FULL_SCAN_EVERY = 30
-
-/** 按活动模板 ID 取默认全量周期：3 折模板 30 次，其余 300 次 */
-export const defaultTabFullScanEveryFor = (templateId?: string): number =>
-  String(templateId || '').trim() === THREE_OFF_TEMPLATE_ID
-    ? DEFAULT_TAB_THREE_OFF_FULL_SCAN_EVERY
-    : DEFAULT_TAB_FULL_SCAN_EVERY
+export const DEFAULT_TAB_FULL_SCAN_EVERY = 30
 
 /** 语义色：价格涨 red / 跌 green，符合国内习惯 */
 export type Tone =
@@ -129,7 +120,7 @@ export interface TaskConfigView {
   channel?: 'normal' | 'collection'
   /** 自动下单配置 */
   autoOrder?: AutoOrderView | null
-  /** Tab 监控每抓取多少次首页后执行一次全量抓取（默认 300 次，3 折模板 30 次） */
+  /** Tab 监控每抓取多少次首页后执行一次全量抓取（默认 30 次） */
   fullScanEvery?: number
   /** 优惠券 ID（Tab 监控 source=coupon 时展示；与续期 source 语义不同，故独立字段） */
   couponId?: string

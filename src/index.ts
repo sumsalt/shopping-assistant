@@ -182,11 +182,8 @@ export {
   MAX_TAB_SEEN_PRODUCTS,
   DEFAULT_TAB_INTERVAL_SECONDS,
   DEFAULT_TAB_FULL_SCAN_EVERY,
-  DEFAULT_TAB_THREE_OFF_FULL_SCAN_EVERY,
-  defaultTabFullScanEveryFor,
   normalizeTabFullScanEvery,
 } from './tab-list-monitor';
-export { THREE_OFF_TEMPLATE_ID } from './contract';
 export type {
   TabMonitorConfig,
   TabMonitorTask,

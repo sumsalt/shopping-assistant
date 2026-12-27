@@ -62,33 +62,24 @@ describe('tabDefinition.create 来源校验', () => {
 })
 
 describe('全量抓取周期配置', () => {
-  it('未传时默认落盘 300 次首页', async () => {
+  it('未传时默认落盘 30 次首页、默认间隔 60 秒', async () => {
     const state = await createdState({ tabId: '146453', tabName: '女装', config: {} })
-    expect(state.config.fullScanEvery).toBe(300)
-  })
-
-  it('3 折模板下未传时默认落盘 30 次首页', async () => {
-    const state = await createdState({
-      tabId: '33713',
-      tabName: '3折-19元封顶',
-      config: { templateId: '108603' },
-    })
-    expect(state.config.templateId).toBe('108603')
     expect(state.config.fullScanEvery).toBe(30)
+    expect(state.config.interval).toBe(60)
   })
 
-  it('优惠券和普通模板默认 300 次；显式填写仍以填写值为准', async () => {
+  it('优惠券监控同样默认 30 次全量；显式填写仍以填写值为准', async () => {
     const coupon = await createdState({
       tabId: '295633',
       tabName: '满1000减500',
       config: { source: 'coupon', couponId: '295633' },
     })
-    expect(coupon.config.fullScanEvery).toBe(300)
+    expect(coupon.config.fullScanEvery).toBe(30)
 
     const explicit = await createdState({
       tabId: '33713',
       tabName: '3折-19元封顶',
-      config: { templateId: '108603', fullScanEvery: 60 },
+      config: { fullScanEvery: 60 },
     })
     expect(explicit.config.fullScanEvery).toBe(60)
   })
@@ -113,7 +104,7 @@ describe('全量抓取周期配置', () => {
       tabName: '女装',
       config: { fullScanEvery: 'abc' },
     })
-    expect(bad.config.fullScanEvery).toBe(300)
+    expect(bad.config.fullScanEvery).toBe(30)
   })
 })
 
@@ -145,10 +136,10 @@ describe('检测间隔归一', () => {
     expect(normalizeInterval(-5)).toBe(1)
   })
 
-  it('未配置按 5 秒', () => {
-    expect(normalizeInterval(undefined)).toBe(5)
-    expect(normalizeInterval('')).toBe(5)
-    expect(normalizeInterval('abc')).toBe(5)
+  it('未配置按 60 秒', () => {
+    expect(normalizeInterval(undefined)).toBe(60)
+    expect(normalizeInterval('')).toBe(60)
+    expect(normalizeInterval('abc')).toBe(60)
   })
 
   it('常规值原样保留', () => {

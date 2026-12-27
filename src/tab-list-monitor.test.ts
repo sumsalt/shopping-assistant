@@ -205,19 +205,14 @@ describe('monitorTabList 累积新商品', () => {
 })
 
 describe('normalizeTabFullScanEvery 全量抓取周期归一', () => {
-  it('默认 300 次，空值 / 非法值也按默认', () => {
-    expect(DEFAULT_TAB_FULL_SCAN_EVERY).toBe(300)
-    expect(DEFAULT_TAB_INTERVAL_SECONDS).toBe(5)
-    expect(normalizeTabFullScanEvery(undefined)).toBe(300)
-    expect(normalizeTabFullScanEvery(null)).toBe(300)
-    expect(normalizeTabFullScanEvery('')).toBe(300)
-    expect(normalizeTabFullScanEvery('abc')).toBe(300)
-    expect(normalizeTabFullScanEvery(Number.NaN)).toBe(300)
-  })
-
-  it('支持传入默认值：3 折模板任务未配置时按 30 次', () => {
-    expect(normalizeTabFullScanEvery(undefined, 30)).toBe(30)
-    expect(normalizeTabFullScanEvery('abc', 30)).toBe(30)
+  it('默认 30 次，空值 / 非法值也按默认', () => {
+    expect(DEFAULT_TAB_FULL_SCAN_EVERY).toBe(30)
+    expect(DEFAULT_TAB_INTERVAL_SECONDS).toBe(60)
+    expect(normalizeTabFullScanEvery(undefined)).toBe(30)
+    expect(normalizeTabFullScanEvery(null)).toBe(30)
+    expect(normalizeTabFullScanEvery('')).toBe(30)
+    expect(normalizeTabFullScanEvery('abc')).toBe(30)
+    expect(normalizeTabFullScanEvery(Number.NaN)).toBe(30)
   })
 
   it('低于 1 抬到 1', () => {
@@ -247,7 +242,7 @@ describe('monitorTabList 每 N 次首页执行全量抓取', () => {
     vi.useRealTimers()
   })
 
-  it('默认每 5 秒抓取首页；连续 19 次只抓首页，第 20 次首页后补抓剩余页做全量', async () => {
+  it('默认每 60 秒抓取首页；连续 19 次只抓首页，第 20 次首页后补抓剩余页做全量', async () => {
     // 初始化全量：第 1 页有 1，第 2 页为空；之后首页始终只有 1（无新商品），只靠周期触发全量
     queuePageRounds(
       [['1'], []],
@@ -263,15 +258,15 @@ describe('monitorTabList 每 N 次首页执行全量抓取', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(mocks.getTabGoodsList.mock.calls.map(call => call[1])).toEqual([1, 2])
 
-    // 前 19 次首页间隔 5 秒，每次都只抓第 1 页
+    // 前 19 次首页间隔 60 秒，每次都只抓第 1 页
     for (let round = 1; round <= 19; round++) {
-      await vi.advanceTimersByTimeAsync(5_000)
+      await vi.advanceTimersByTimeAsync(60_000)
       expect(mocks.getTabGoodsList).toHaveBeenCalledTimes(2 + round)
       expect(mocks.getTabGoodsList.mock.calls.at(-1)?.[1]).toBe(1)
     }
 
     // 第 20 次首页之后继续补抓第 2 页（空页）做全量
-    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.advanceTimersByTimeAsync(60_000)
     const pages = mocks.getTabGoodsList.mock.calls.map(call => call[1])
     expect(pages.slice(21)).toEqual([1, 2])
     expect(mocks.getTabGoodsList).toHaveBeenCalledTimes(23)
