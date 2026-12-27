@@ -205,14 +205,19 @@ describe('monitorTabList 累积新商品', () => {
 })
 
 describe('normalizeTabFullScanEvery 全量抓取周期归一', () => {
-  it('默认 20 次，空值 / 非法值也按 20 次', () => {
-    expect(DEFAULT_TAB_FULL_SCAN_EVERY).toBe(20)
+  it('默认 300 次，空值 / 非法值也按默认', () => {
+    expect(DEFAULT_TAB_FULL_SCAN_EVERY).toBe(300)
     expect(DEFAULT_TAB_INTERVAL_SECONDS).toBe(5)
-    expect(normalizeTabFullScanEvery(undefined)).toBe(20)
-    expect(normalizeTabFullScanEvery(null)).toBe(20)
-    expect(normalizeTabFullScanEvery('')).toBe(20)
-    expect(normalizeTabFullScanEvery('abc')).toBe(20)
-    expect(normalizeTabFullScanEvery(Number.NaN)).toBe(20)
+    expect(normalizeTabFullScanEvery(undefined)).toBe(300)
+    expect(normalizeTabFullScanEvery(null)).toBe(300)
+    expect(normalizeTabFullScanEvery('')).toBe(300)
+    expect(normalizeTabFullScanEvery('abc')).toBe(300)
+    expect(normalizeTabFullScanEvery(Number.NaN)).toBe(300)
+  })
+
+  it('支持传入默认值：3 折模板任务未配置时按 30 次', () => {
+    expect(normalizeTabFullScanEvery(undefined, 30)).toBe(30)
+    expect(normalizeTabFullScanEvery('abc', 30)).toBe(30)
   })
 
   it('低于 1 抬到 1', () => {
@@ -251,7 +256,7 @@ describe('monitorTabList 每 N 次首页执行全量抓取', () => {
 
     const { controller } = createCancellableTabMonitor(
       { recipient: 'dev@example.com', tabName: '测试 Tab' },
-      { tabId: '146453', minChangeCount: 10, fullInitialScan: true }
+      { tabId: '146453', minChangeCount: 10, fullInitialScan: true, fullScanEvery: 20 }
     )
 
     // 初始化全量 2 次请求

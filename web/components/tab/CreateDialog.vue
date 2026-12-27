@@ -178,10 +178,13 @@
               v-model.number="form.fullScanEvery"
               type="number"
               min="1"
-              placeholder="默认 20 次"
+              :placeholder="`默认 ${defaultFullScanEvery} 次`"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
             />
-            <p class="mt-1 text-xs text-gray-500">默认 20；每抓取 N 次首页后翻页全量抓取一次</p>
+            <p class="mt-1 text-xs text-gray-500">
+              3 折模板默认 {{ DEFAULT_TAB_THREE_OFF_FULL_SCAN_EVERY }} 次，其他 Tab 与优惠券默认
+              {{ DEFAULT_TAB_FULL_SCAN_EVERY }} 次；每抓取 N 次首页后翻页全量抓取一次
+            </p>
           </div>
         </div>
 
@@ -295,6 +298,11 @@
 </template>
 
 <script setup lang="ts">
+import {
+  DEFAULT_TAB_FULL_SCAN_EVERY,
+  DEFAULT_TAB_THREE_OFF_FULL_SCAN_EVERY,
+  defaultTabFullScanEveryFor,
+} from '@core/contract'
 import { DEFAULT_DURATION_BY_KIND, TASK_DURATION_OPTIONS } from '@/utils/selectOptions'
 
 const props = defineProps<{ open: boolean }>()
@@ -401,7 +409,7 @@ const defaultForm = () => ({
   tabName: '',
   interval: 5,
   duration: DEFAULT_DURATION_BY_KIND.tab,
-  fullScanEvery: 20,
+  fullScanEvery: defaultTabFullScanEveryFor(TAB_TEMPLATES[0].id),
   sort: 1,
   minChangeCount: 2,
   dailyResetTimes: ['04:00', '16:40'] as string[],
@@ -431,6 +439,13 @@ const tabTemplateOptions = TAB_TEMPLATES.map(template => ({
   label: template.label,
   description: template.description,
 }))
+
+/** 当前来源 / 模板对应的默认全量周期：3 折模板 30 次，其余 300 次 */
+const defaultFullScanEvery = computed(() =>
+  defaultTabFullScanEveryFor(
+    form.value.source === 'coupon' ? couponTemplateId.value : tabTemplateId.value
+  )
+)
 
 const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
 
@@ -692,7 +707,9 @@ const handleSubmit = async () => {
     // coupon 模式下 tabId 即券 ID，同时透传 couponId；排序按抓包默认 0
     ...(isCoupon
       ? { couponId: form.value.tabId.trim(), sort: 0 }
-      : {}),
+      : selectedTemplateTab.value
+        ? { templateId: tabTemplateId.value }
+        : {}),
   })
   if (!taskId) return
 
@@ -714,6 +731,11 @@ watch(
     else void loadTabList()
   }
 )
+
+// 切换来源或活动模板时，把全量周期重置为该模板的默认值
+watch(defaultFullScanEvery, value => {
+  form.value.fullScanEvery = value
+})
 
 // 每次打开都回到干净状态，避免上次的残留参数
 watch(

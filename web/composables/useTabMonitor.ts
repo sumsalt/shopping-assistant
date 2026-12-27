@@ -12,8 +12,10 @@ interface TabMonitorConfig {
   duration?: number
   page?: number
   pageSize?: number
-  /** 每抓取多少次首页后执行一次全量抓取，默认 20 次 */
+  /** 每抓取多少次首页后执行一次全量抓取，默认 300 次（3 折模板 30 次） */
   fullScanEvery?: number
+  /** 活动模板 ID（3 折模板 108603 下默认 30 次全量） */
+  templateId?: string
   sort?: number
   minPrice?: number
   maxPrice?: number
@@ -93,7 +95,8 @@ export const useTabMonitor = () => {
       page: config.page || 1,
       // 优惠券接口抓包每页 40 条，默认按 40；Tab 维持 20
       pageSize: config.pageSize || (isCoupon ? 40 : 20),
-      fullScanEvery: config.fullScanEvery || 20,
+      ...(config.fullScanEvery ? { fullScanEvery: config.fullScanEvery } : {}),
+      ...(config.templateId ? { templateId: config.templateId } : {}),
       sort: config.sort ?? (isCoupon ? 0 : 1),
       minPrice: config.minPrice || 0,
       maxPrice: config.maxPrice || 0,

@@ -4,6 +4,7 @@
 
 import { YishouAdapter } from './adapters';
 import type { AdapterConfig } from './adapters/types';
+import { DEFAULT_TAB_FULL_SCAN_EVERY } from './contract/task';
 import type { CollectionStockCheckResult, CollectionStockResult } from './types';
 import { sleepInterruptible } from './utils/async';
 import {
@@ -51,7 +52,7 @@ export interface TabMonitorConfig {
   /** 每页数量，默认为20 */
   pageSize?: number;
   /**
-   * 每抓取多少次首页后执行一次全量抓取（默认 20 次）
+   * 每抓取多少次首页后执行一次全量抓取（默认 300 次，3 折模板 30 次）
    *
    * 常规轮次只抓首页（第 1 页）；累计每抓满 N 次首页，下一轮补抓剩余页做一次
    * 全量抓取（最多 MAX_TAB_FULL_SCAN_PAGE_COUNT 页），用于在售状态对账与补抓靠后页新商品。
@@ -195,19 +196,26 @@ export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 200;
 /** 默认检测间隔（秒）：每轮抓取首页 */
 export const DEFAULT_TAB_INTERVAL_SECONDS = 5;
 
-/** 默认每抓取多少次首页后执行一次全量抓取 */
-export const DEFAULT_TAB_FULL_SCAN_EVERY = 20;
+// 全量周期默认值与按模板取默认的 helper 在共享契约里定义，这里继续对外导出
+export {
+  DEFAULT_TAB_FULL_SCAN_EVERY,
+  DEFAULT_TAB_THREE_OFF_FULL_SCAN_EVERY,
+  defaultTabFullScanEveryFor,
+} from './contract/task';
 
 /**
- * 全量抓取周期归一：未配置 / 非法按默认 20 次；低于 1 抬到 1
+ * 全量抓取周期归一：未配置 / 非法按 fallback（默认 300 次）处理；低于 1 抬到 1
  */
-export const normalizeTabFullScanEvery = (value: unknown): number => {
+export const normalizeTabFullScanEvery = (
+  value: unknown,
+  fallback: number = DEFAULT_TAB_FULL_SCAN_EVERY
+): number => {
   if (value === undefined || value === null || String(value).trim() === '') {
-    return DEFAULT_TAB_FULL_SCAN_EVERY;
+    return fallback;
   }
   const parsed = Number(value);
   if (!Number.isFinite(parsed)) {
-    return DEFAULT_TAB_FULL_SCAN_EVERY;
+    return fallback;
   }
   return Math.max(1, Math.floor(parsed));
 };
@@ -520,7 +528,7 @@ export const createCancellableTabMonitor = (
       throw new Error('循环总时长必须大于 0');
     }
 
-    // 每抓取多少次首页后做一次全量抓取：未配置按默认 20 次
+    // 每抓取多少次首页后做一次全量抓取：未配置按默认（300 次，3 折模板 30 次）
     const fullScanEvery = normalizeTabFullScanEvery(rawFullScanEvery);
 
     // 每日重建时刻统一换算成「当天的分钟数」（0~1439），支持 HH:mm 分钟粒度。
@@ -1312,7 +1320,7 @@ export const createCancellableTabMonitor = (
         latestList = currentList;
       } catch (error) {
         errorCount++;
-        // 周期全量翻页失败时回退计数，下一轮立即重试，而不是再等 20 次首页；
+        // 周期全量翻页失败时回退计数，下一轮立即重试，而不是再等一个全量周期；
         // 首页新商品触发的全量失败不用回退计数，下一轮首页仍会判定有新商品并重试
         if (roundPeriodicDue) {
           homeScanCount = Math.max(0, homeScanCount - 1);

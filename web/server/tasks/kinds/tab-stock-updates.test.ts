@@ -76,9 +76,29 @@ describe('Tab 全量对账落盘', () => {
     expect(byId.get('b')?.inStock).toBe(false) // no:B1 标无货
     expect(byId.get('c')?.inStock).toBe(true) // id:c 恢复有货
     expect(ctx.save).toHaveBeenCalled()
-    // 老任务（没有 fullScanEvery）启动时迁移到新节奏：5 秒首页 + 每 20 次全量
+    // 老任务（没有 fullScanEvery）启动时迁移到新节奏：5 秒首页 + 每 300 次全量
     expect(record.state.config.interval).toBe(5)
-    expect(record.state.config.fullScanEvery).toBe(20)
+    expect(record.state.config.fullScanEvery).toBe(300)
+  })
+
+  it('3 折模板下的老任务（名称带 3折 前缀）迁移为每 30 次全量', () => {
+    const record = makeRecord()
+    record.state.tab.name = '3折-19元封顶'
+    record.state.config.fullScanEvery = 20
+    tabDefinition.run(record, makeCtx())
+    expect(record.state.config.fullScanEvery).toBe(30)
+  })
+
+  it('旧版默认 20 次迁移到 300 次，显式配置的其他值保留', () => {
+    const legacyDefault = makeRecord()
+    legacyDefault.state.config.fullScanEvery = 20
+    tabDefinition.run(legacyDefault, makeCtx())
+    expect(legacyDefault.state.config.fullScanEvery).toBe(300)
+
+    const custom = makeRecord()
+    custom.state.config.fullScanEvery = 50
+    tabDefinition.run(custom, makeCtx())
+    expect(custom.state.config.fullScanEvery).toBe(50)
   })
 
   it('无 stockUpdates 时不改动 seenProducts', () => {
