@@ -206,3 +206,110 @@ describe('折扣自动下单配置', () => {
     }
   })
 })
+
+/** 构造一个可 restore 的任务记录，只关心 state.tab 与 state.config */
+const makeRestoreRecord = (tabName: string, config: Record<string, unknown>) =>
+  ({
+    id: 'tab_test',
+    kind: 'tab',
+    userId: 'u1',
+    userEmail: 'a@b.c',
+    status: 'running',
+    createdAt: new Date(1_700_000_000_000),
+    updatedAt: new Date(1_700_000_000_000),
+    version: 2,
+    secret: null,
+    state: {
+      tab: { id: '1', name: tabName },
+      config,
+      checkCount: 0,
+      detectedCount: 0,
+      currentTotal: 0,
+      seenProductIds: [],
+      seenProducts: [],
+      events: [],
+    },
+  }) as unknown as Parameters<NonNullable<typeof tabDefinition.restore>>[0]
+
+describe('3 折模板默认检测间隔', () => {
+  const restoreState = (tabName: string, config: Record<string, unknown>) => {
+    const record = makeRestoreRecord(tabName, config)
+    tabDefinition.restore!(record, 0)
+    return record.state as TabTaskState
+  }
+
+  it('传 3 折模板 ID 时未填间隔默认 30 秒，并记录 templateId', async () => {
+    const state = await createdState({
+      tabId: '33713',
+      tabName: '3折-19元封顶',
+      config: { templateId: '108603' },
+    })
+    expect(state.config.templateId).toBe('108603')
+    expect(state.config.interval).toBe(30)
+  })
+
+  it('未传模板 ID 时按 Tab 名称前缀「3折」回退为 30 秒', async () => {
+    const state = await createdState({ tabId: '33713', tabName: '3折-19元封顶', config: {} })
+    expect(state.config.interval).toBe(30)
+    expect(state.config.templateId).toBeUndefined()
+  })
+
+  it('其他模板与优惠券仍默认 60 秒', async () => {
+    const other = await createdState({
+      tabId: '78823',
+      tabName: '5折-39元封顶',
+      config: { templateId: '108526' },
+    })
+    expect(other.config.interval).toBe(60)
+
+    const coupon = await createdState({
+      tabId: '295633',
+      tabName: '满1000减500',
+      config: { source: 'coupon', couponId: '295633' },
+    })
+    expect(coupon.config.interval).toBe(60)
+  })
+
+  it('3 折模板显式填写间隔时保留填写值', async () => {
+    const state = await createdState({
+      tabId: '33713',
+      tabName: '3折-19元封顶',
+      config: { templateId: '108603', interval: 60 },
+    })
+    expect(state.config.interval).toBe(60)
+  })
+
+  it('normalizeInterval 支持按模板传入默认值', () => {
+    expect(normalizeInterval(undefined, 30)).toBe(30)
+    expect(normalizeInterval('abc', 30)).toBe(30)
+    expect(normalizeInterval(0, 30)).toBe(1)
+    expect(normalizeInterval(15, 30)).toBe(15)
+  })
+
+  it('存量 3 折任务 restore 时把旧默认 60 秒迁移到 30 秒', () => {
+    const state = restoreState('3折-19元封顶', { interval: 60, duration: 604800, fullScanEvery: 30 })
+    expect(state.config.interval).toBe(30)
+  })
+
+  it('带 templateId 的 3 折任务与普通任务 restore 不改显式间隔', () => {
+    const withId = restoreState('3折-19元封顶', {
+      templateId: '108603',
+      interval: 60,
+      duration: 604800,
+      fullScanEvery: 30,
+    })
+    expect(withId.config.interval).toBe(60)
+
+    const normal = restoreState('5折-39元封顶', {
+      interval: 60,
+      duration: 604800,
+      fullScanEvery: 30,
+    })
+    expect(normal.config.interval).toBe(60)
+  })
+
+  it('无 fullScanEvery 的老 3 折任务 restore 时也迁移到 30 秒', () => {
+    const state = restoreState('3折-19元封顶', { interval: 60, duration: 604800 })
+    expect(state.config.interval).toBe(30)
+  })
+})

@@ -163,6 +163,8 @@ export interface TabTaskState {
     source?: 'tab' | 'coupon'
     /** 优惠券 ID（source=coupon 时必填） */
     couponId?: string
+    /** 创建时选中的活动模板 ID（3 折模板默认 30 秒检测） */
+    templateId?: string
     interval: number
     duration: number
     page?: number

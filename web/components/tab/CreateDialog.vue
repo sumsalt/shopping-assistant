@@ -162,10 +162,13 @@
               v-model.number="form.interval"
               type="number"
               min="1"
-              :placeholder="`默认 ${DEFAULT_TAB_INTERVAL_SECONDS} 秒`"
+              :placeholder="`默认 ${defaultInterval} 秒`"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
             />
-            <p class="mt-1 text-xs text-gray-500">默认 {{ DEFAULT_TAB_INTERVAL_SECONDS }} 秒抓取一次首页，最低 1 秒</p>
+            <p class="mt-1 text-xs text-gray-500">
+              3 折模板默认 {{ DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS }} 秒，其他模板默认
+              {{ DEFAULT_TAB_INTERVAL_SECONDS }} 秒，最低 1 秒
+            </p>
           </div>
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1.5">监控时长</label>
@@ -297,7 +300,12 @@
 </template>
 
 <script setup lang="ts">
-import { DEFAULT_TAB_FULL_SCAN_EVERY, DEFAULT_TAB_INTERVAL_SECONDS } from '@core/contract'
+import {
+  DEFAULT_TAB_FULL_SCAN_EVERY,
+  DEFAULT_TAB_INTERVAL_SECONDS,
+  DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS,
+  defaultTabIntervalFor,
+} from '@core/contract'
 import { DEFAULT_DURATION_BY_KIND, TASK_DURATION_OPTIONS } from '@/utils/selectOptions'
 
 const props = defineProps<{ open: boolean }>()
@@ -402,7 +410,7 @@ const defaultForm = () => ({
   source: 'tab' as 'tab' | 'coupon',
   tabId: '',
   tabName: '',
-  interval: 60,
+  interval: DEFAULT_TAB_INTERVAL_SECONDS,
   duration: DEFAULT_DURATION_BY_KIND.tab,
   fullScanEvery: DEFAULT_TAB_FULL_SCAN_EVERY,
   sort: 1,
@@ -434,6 +442,13 @@ const tabTemplateOptions = TAB_TEMPLATES.map(template => ({
   label: template.label,
   description: template.description,
 }))
+
+/** 当前来源 / 模板对应的默认检测间隔：3 折模板 30 秒，其余 60 秒 */
+const defaultInterval = computed(() =>
+  defaultTabIntervalFor(
+    form.value.source === 'coupon' ? couponTemplateId.value : tabTemplateId.value
+  )
+)
 
 const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
 
@@ -695,7 +710,9 @@ const handleSubmit = async () => {
     // coupon 模式下 tabId 即券 ID，同时透传 couponId；排序按抓包默认 0
     ...(isCoupon
       ? { couponId: form.value.tabId.trim(), sort: 0 }
-      : {}),
+      : selectedTemplateTab.value
+        ? { templateId: tabTemplateId.value }
+        : {}),
   })
   if (!taskId) return
 
@@ -717,6 +734,11 @@ watch(
     else void loadTabList()
   }
 )
+
+// 切换来源或活动模板时，把检测间隔重置为该模板的默认值
+watch(defaultInterval, value => {
+  form.value.interval = value
+})
 
 // 每次打开都回到干净状态，避免上次的残留参数
 watch(

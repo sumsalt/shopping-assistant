@@ -194,8 +194,14 @@ export interface TabMonitorTask {
 export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 200;
 
 
-// 全量周期默认值在共享契约里定义，这里继续对外导出
-export { DEFAULT_TAB_FULL_SCAN_EVERY, DEFAULT_TAB_INTERVAL_SECONDS } from './contract/task';
+// 检测间隔 / 全量周期默认值在共享契约里定义，这里继续对外导出
+export {
+  DEFAULT_TAB_FULL_SCAN_EVERY,
+  DEFAULT_TAB_INTERVAL_SECONDS,
+  DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS,
+  THREE_OFF_TEMPLATE_ID,
+  defaultTabIntervalFor,
+} from './contract/task';
 
 /**
  * 全量抓取周期归一：未配置 / 非法按默认 30 次处理；低于 1 抬到 1
