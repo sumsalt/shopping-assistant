@@ -158,8 +158,9 @@ if (user.value) {
  * 兜底自愈：服务端若因为请求没带上 cookie 而判成未登录，在客户端再确认一次。
  *
  * 触发场景：iOS Chrome 冷启动、从后台恢复或恢复标签页时，首个请求可能尚未带上
- * session cookie，SSR 于是 302 到登录页；几秒后 cookie 恢复，手动回首页又是有登录态的。
- * 这里自动复查（含短重试），一旦确认已登录就直接回跳，用户不用手动切换。
+ * session cookie，SSR 于是 302 到登录页；cookie 恢复后手动回首页又是有登录态的。
+ * 这里先快速重试，再低频轮询两分钟，并在回到前台/重新聚焦时复查，
+ * 一旦确认已登录就自动回跳，用户不用重新输入账号密码。
  */
 let leaving = false
 let disposed = false
@@ -178,19 +179,35 @@ const onVisibilityChange = () => {
   // 回到这个标签页时再确认一次：cookie 可能在后台/其它标签页里已经恢复
   if (document.visibilityState === 'visible') void leaveLoginIfAuthenticated()
 }
+const onFocus = () => void leaveLoginIfAuthenticated()
+const onPageShow = () => void leaveLoginIfAuthenticated()
+const onOnline = () => void leaveLoginIfAuthenticated()
+
+const delay = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 onMounted(async () => {
   document.addEventListener('visibilitychange', onVisibilityChange)
+  window.addEventListener('focus', onFocus)
+  window.addEventListener('pageshow', onPageShow)
+  window.addEventListener('online', onOnline)
 
   if (user.value) {
     await leaveLoginIfAuthenticated()
     return
   }
 
-  // 0ms / 0.8s / 2.4s 各查一次，覆盖 cookie store 尚未就绪的窗口
-  for (const delay of [0, 800, 1600]) {
-    if (delay > 0) await new Promise(resolve => setTimeout(resolve, delay))
-    if (disposed) return
+  // 先按短间隔重试，覆盖 cookie store 刚启动的窗口
+  for (const wait of [0, 800, 1600, 3200, 5000]) {
+    if (wait > 0) await delay(wait)
+    if (disposed || leaving) return
+    if (await leaveLoginIfAuthenticated()) return
+  }
+
+  // iOS Chrome 冷启动时 cookie 偶尔要更久才带上，低频复查 2 分钟即可自动恢复
+  const deadline = Date.now() + 2 * 60 * 1000
+  while (!disposed && !leaving && Date.now() < deadline) {
+    await delay(5000)
+    if (disposed || leaving) return
     if (await leaveLoginIfAuthenticated()) return
   }
 })
@@ -198,6 +215,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   disposed = true
   document.removeEventListener('visibilitychange', onVisibilityChange)
+  window.removeEventListener('focus', onFocus)
+  window.removeEventListener('pageshow', onPageShow)
+  window.removeEventListener('online', onOnline)
 })
 
 // 表单数据

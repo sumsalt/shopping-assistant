@@ -48,8 +48,8 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  // 刷新会话过期时间（滑动过期）
-  refreshSession(session.id)
+  // 刷新会话过期时间（滑动过期，同时续浏览器 Cookie）
+  refreshSession(session.id, event)
 
   // 将用户信息添加到事件上下文，供后续处理器使用
   event.context.user = {

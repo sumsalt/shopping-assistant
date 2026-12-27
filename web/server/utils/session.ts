@@ -8,7 +8,8 @@
  * 表现为「每次发版都要重新登录」，因此改为落盘。
  *
  * 过期策略：滑动过期，默认 30 天（可用 SESSION_DAYS 覆盖）。
- * 为了不给每个 API 请求都写一次库，剩余有效期超过一半时不做续期。
+ * 为了不给每个 API 请求都写一次库，剩余有效期超过一半时不做续期；
+ * 真正续期时同时重发 Cookie，否则浏览器里的 Cookie 仍会按登录当天固定过期。
  */
 
 import { createHash, randomBytes } from 'crypto'
@@ -195,11 +196,13 @@ export const findSessionById = (sessionId: string): Session | null => {
  * 刷新会话过期时间（滑动过期）
  *
  * 剩余有效期超过一半时直接返回，避免每个 API 请求都写库。
+ * 传入 event 时，续期会同步重发 Cookie 的 Max-Age，让浏览器端也滑动过期。
  *
  * @param sessionId 会话ID
+ * @param event H3事件（可选，传入时续期会刷新 Cookie）
  * @returns 是否刷新成功
  */
-export const refreshSession = (sessionId: string): boolean => {
+export const refreshSession = (sessionId: string, event?: H3Event): boolean => {
   const session = findSessionById(sessionId)
 
   if (!session) {
@@ -217,6 +220,11 @@ export const refreshSession = (sessionId: string): boolean => {
   const hashedId = hashSessionId(sessionId)
   sessionStore.set(hashedId, session)
   persistSession(hashedId, session)
+
+  // 服务端会话续了 30 天，浏览器 Cookie 也要一起续，不然到原 Max-Age 仍会被丢掉
+  if (event) {
+    setSessionCookie(event, sessionId)
+  }
 
   return true
 }
