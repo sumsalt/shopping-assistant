@@ -233,11 +233,13 @@
           </p>
         </div>
 
-        <!-- 价格排序方式（优惠券接口枚举与 Tab 不同，不展示，提交时固定 sort=0） -->
+        <!-- 排序方式（优惠券接口枚举与 Tab 不同，不展示，提交时固定 sort=0） -->
         <div v-if="form.source !== 'coupon'">
-          <label class="block text-sm font-medium text-gray-700 mb-1.5">价格排序方式</label>
+          <label class="block text-sm font-medium text-gray-700 mb-1.5">排序方式</label>
           <UiSelect v-model="form.sort" :options="SORT_OPTIONS" />
-          <p class="mt-1 text-xs text-gray-500">只影响抓取到的商品顺序，不改变监控范围</p>
+          <p class="mt-1 text-xs text-gray-500">
+            只影响抓取到的商品顺序，不改变监控范围；选「全部」时不传排序参数
+          </p>
         </div>
 
         <!-- 折扣自动下单 -->
@@ -304,6 +306,7 @@ import {
   DEFAULT_TAB_FULL_SCAN_EVERY,
   DEFAULT_TAB_INTERVAL_SECONDS,
   DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS,
+  TAB_SORT,
   defaultTabIntervalFor,
 } from '@core/contract'
 import { DEFAULT_DURATION_BY_KIND, TASK_DURATION_OPTIONS } from '@/utils/selectOptions'
@@ -421,11 +424,15 @@ const defaultForm = () => ({
   autoOrderDiscount: 1.1,
 })
 
-/** 价格排序方式 */
+/** 排序方式选项：与平台 sort 枚举一致，默认仍为爆款（1） */
 const SORT_OPTIONS: Array<{ value: number; label: string }> = [
-  { value: 1, label: '默认排序' },
-  { value: 3, label: '从高到低' },
-  { value: 4, label: '从低到高' },
+  { value: TAB_SORT.ALL, label: '全部' },
+  { value: TAB_SORT.NORMAL, label: '综合' },
+  { value: TAB_SORT.HOT, label: '爆款' },
+  { value: TAB_SORT.PRICE_ASC, label: '批发价升' },
+  { value: TAB_SORT.PRICE_DESC, label: '批发价降' },
+  { value: TAB_SORT.NEW, label: '上新' },
+  { value: TAB_SORT.SALE, label: '销量' },
 ]
 
 const form = ref(defaultForm())

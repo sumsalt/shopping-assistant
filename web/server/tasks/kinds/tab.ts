@@ -22,7 +22,7 @@ import {
   type TabMonitorTask,
   type TabSeenProduct,
 } from '@core'
-import type { TaskKind, TaskSummary, Tone } from '@core/contract'
+import { normalizeTabSort, type TaskKind, type TaskSummary, type Tone } from '@core/contract'
 import { ErrorCode } from '../../utils/response'
 import { listBlacklistedSupplyIds } from '../../utils/shopStore'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
@@ -169,7 +169,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
           ...(body?.config?.pageSize !== undefined ? { pageSize: normalizePageSize(body.config.pageSize) } : {}),
           fullScanEvery: normalizeTabFullScanEvery(body?.config?.fullScanEvery),
-          ...(body?.config?.sort !== undefined ? { sort: num(body.config.sort, 1) } : {}),
+          ...(body?.config?.sort !== undefined ? { sort: normalizeTabSort(body.config.sort) } : {}),
           ...(body?.config?.minPrice !== undefined ? { minPrice: num(body.config.minPrice, 0) } : {}),
           ...(body?.config?.maxPrice !== undefined ? { maxPrice: num(body.config.maxPrice, 0) } : {}),
           ...(body?.config?.minChangeCount !== undefined

@@ -313,3 +313,24 @@ describe('3 折模板默认检测间隔', () => {
     expect(state.config.interval).toBe(30)
   })
 })
+
+describe('排序方式配置', () => {
+  it('未传 sort 时不落盘，运行时沿用默认爆款（1）', async () => {
+    const state = await createdState({ tabId: '146453', tabName: '女装', config: {} })
+    expect(state.config.sort).toBeUndefined()
+  })
+
+  it('支持平台枚举：全部 -1 / 综合 0 / 爆款 1 / 批发价升 3 / 批发价降 4 / 上新 5 / 销量 6', async () => {
+    for (const sort of [-1, 0, 1, 3, 4, 5, 6]) {
+      const state = await createdState({ tabId: '146453', tabName: '女装', config: { sort } })
+      expect(state.config.sort).toBe(sort)
+    }
+  })
+
+  it('非法排序值回退默认爆款 1', async () => {
+    const invalid = await createdState({ tabId: '146453', tabName: '女装', config: { sort: 2 } })
+    expect(invalid.config.sort).toBe(1)
+    const empty = await createdState({ tabId: '146453', tabName: '女装', config: { sort: '' } })
+    expect(empty.config.sort).toBe(1)
+  })
+})

@@ -265,7 +265,8 @@ export class YishouAdapter extends BaseAdapter {
         // 无抓包快照时沿用旧的 Tab 专用版本；有快照则原样回放用户抓到的值
         ...(this.client.captured ? {} : { version_name: '7.65.0' }),
         tabId,
-        sort: `${sort}`,
+        // -1 是「全部」UI 态，不向接口传 sort
+        ...(sort >= 0 ? { sort: `${sort}` } : {}),
         my_collection_supply: '',
         min_price: `${minPrice}`,
         max_price: `${maxPrice}`,
@@ -295,7 +296,8 @@ export class YishouAdapter extends BaseAdapter {
     return this.client
       .post<{ goods: YishouTabGoodsData[] }>(EP.COUPON_GOODS_LIST, {
         coupon_id: couponId,
-        sort: `${sort}`,
+        // -1 是「全部」UI 态，不向接口传 sort
+        ...(sort >= 0 ? { sort: `${sort}` } : {}),
         page: `${page}`,
         pageindex: `${page}`,
         pageSize: `${pageSize}`,

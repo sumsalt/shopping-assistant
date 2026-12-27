@@ -33,6 +33,43 @@ export const defaultTabIntervalFor = (templateId?: string): number =>
 /** Tab / 优惠券监控默认每抓取多少次首页后执行一次全量抓取 */
 export const DEFAULT_TAB_FULL_SCAN_EVERY = 30
 
+/**
+ * Tab 商品列表排序方式（与平台接口 sort 枚举一致）
+ *
+ * -1 是「全部」UI 态，不传给接口；其余值原样透传给平台列表接口。
+ */
+export const TAB_SORT = {
+  /** 全部（UI 态，不传给接口） */
+  ALL: -1,
+  /** 综合 */
+  NORMAL: 0,
+  /** 爆款 */
+  HOT: 1,
+  /** 批发价升 */
+  PRICE_ASC: 3,
+  /** 批发价降 */
+  PRICE_DESC: 4,
+  /** 上新 */
+  NEW: 5,
+  /** 销量 */
+  SALE: 6,
+} as const
+
+export type TabSortValue = (typeof TAB_SORT)[keyof typeof TAB_SORT]
+
+/** 创建任务默认排序：爆款（1） */
+export const DEFAULT_TAB_SORT: TabSortValue = TAB_SORT.HOT
+
+/** 排序值归一：只接受平台枚举，未传或非法值回退默认（爆款） */
+export const normalizeTabSort = (
+  value: unknown,
+  fallback: number = DEFAULT_TAB_SORT
+): number => {
+  if (value === undefined || value === null || String(value).trim() === '') return fallback
+  const parsed = Number(value)
+  return Object.values(TAB_SORT).includes(parsed as TabSortValue) ? parsed : fallback
+}
+
 /** 语义色：价格涨 red / 跌 green，符合国内习惯 */
 export type Tone =
   | 'neutral'
