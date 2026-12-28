@@ -1,5 +1,5 @@
 /**
- * tab.create：Tab / 优惠券两种来源的入参校验与 state 落盘
+ * tab.create：Tab / 优惠券 / 专题三种来源的入参校验与 state 落盘
  */
 import { describe, expect, it } from 'vitest'
 import { normalizeInterval, normalizePageSize, tabDefinition } from './tab'
@@ -58,6 +58,68 @@ describe('tabDefinition.create 来源校验', () => {
     const state = await createdState({ tabName: '夏季券', couponId: '281914', config: { source: 'coupon' } })
     expect(state.config.couponId).toBe('281914')
     expect(state.tab.id).toBe('281914')
+  })
+
+  it('special 模式：specialId 必填，tab.id 复用专题 ID，默认 sort=0 综合、间隔 60 秒', async () => {
+    const state = await createdState({
+      tabId: '622089',
+      tabName: '超低价专区',
+      config: { source: 'special', specialId: '622089' },
+    })
+    expect(state.config.source).toBe('special')
+    expect(state.config.specialId).toBe('622089')
+    expect(state.tab.id).toBe('622089')
+    expect(state.tab.name).toBe('超低价专区')
+    expect(state.config.sort).toBe(0)
+    expect(state.config.interval).toBe(60)
+    expect(state.config.templateId).toBeUndefined()
+  })
+
+  it('special 模式缺 specialId 抛错', () => {
+    expect(() => create({ tabName: '超低价专区', config: { source: 'special' } })).toThrow(TaskApiError)
+  })
+
+  it('special 模式：specialId 也可从顶层或 tabId 读取（兼容前端直传）', async () => {
+    const fromTabId = await createdState({
+      tabId: '622089',
+      tabName: '超低价专区',
+      config: { source: 'special' },
+    })
+    expect(fromTabId.config.specialId).toBe('622089')
+    expect(fromTabId.tab.id).toBe('622089')
+
+    const fromTop = await createdState({
+      tabName: '超低价专区',
+      specialId: '622089',
+      config: { source: 'special' },
+    })
+    expect(fromTop.config.specialId).toBe('622089')
+  })
+
+  it('special 模式：排序支持 0~5 枚举，非法值回退综合（0）', async () => {
+    for (const sort of [0, 1, 2, 3, 4, 5]) {
+      const state = await createdState({
+        tabId: '622089',
+        tabName: '超低价专区',
+        config: { source: 'special', specialId: '622089', sort },
+      })
+      expect(state.config.sort).toBe(sort)
+    }
+    const fallback = await createdState({
+      tabId: '622089',
+      tabName: '超低价专区',
+      config: { source: 'special', specialId: '622089', sort: 99 },
+    })
+    expect(fallback.config.sort).toBe(0)
+  })
+
+  it('special 模式：名称以「3折」开头也不会误套 3 折模板 30 秒默认间隔', async () => {
+    const state = await createdState({
+      tabId: '622089',
+      tabName: '3折超低价专题',
+      config: { source: 'special', specialId: '622089' },
+    })
+    expect(state.config.interval).toBe(60)
   })
 })
 

@@ -66,7 +66,7 @@ describe('创建查重按货号(productNo)去重', () => {
       expect(() => priceDefinition.uniqueness!(incoming, [existing])).not.toThrow()
     })
 
-    it('跨用户 / 非 running 的任务不参与查重', () => {
+  it('跨用户 / 非 running 的任务不参与查重', () => {
       const otherUser = rec({ productId: 'OLD', productNo: 'PN1' }, { userId: 'u2' })
       const stopped = rec({ productId: 'OLD', productNo: 'PN1' }, { status: 'stopped' })
       const incoming = rec({ productId: 'NEW', productNo: 'PN1' })
@@ -176,9 +176,9 @@ describe('按出口 IP 隔离查重（价格 / 到货）', () => {
   })
 })
 
-describe('Tab / 优惠券监控查重', () => {
+describe('Tab / 优惠券 / 专题监控查重', () => {
   const tabRec = (
-    params: { source?: 'tab' | 'coupon'; id?: string; couponId?: string },
+    params: { source?: 'tab' | 'coupon' | 'special'; id?: string; couponId?: string; specialId?: string },
     overrides: Partial<TaskRecordBase<any>> = {}
   ): TaskRecordBase<TabTaskState> =>
     ({
@@ -194,6 +194,7 @@ describe('Tab / 优惠券监控查重', () => {
         config: {
           source: params.source ?? 'tab',
           ...(params.couponId ? { couponId: params.couponId } : {}),
+          ...(params.specialId ? { specialId: params.specialId } : {}),
           interval: 60,
           duration: 3600,
         },
@@ -227,6 +228,31 @@ describe('Tab / 优惠券监控查重', () => {
     ).not.toThrow()
     const coupon = tabRec({ source: 'coupon', id: '207324', couponId: '207324' })
     expect(() => tabDefinition.uniqueness!(tabRec({ source: 'tab', id: '207324' }), [coupon])).not.toThrow()
+  })
+
+  it('同一专题 ID 已有运行中任务时拒绝创建', () => {
+    const existing = tabRec({ source: 'special', id: '622089', specialId: '622089' })
+    expect(() =>
+      tabDefinition.uniqueness!(tabRec({ source: 'special', id: '622089', specialId: '622089' }), [
+        existing,
+      ])
+    ).toThrow(/专题 622089 已有监控任务在运行/)
+  })
+
+  it('专题与 Tab / 优惠券即使 ID 相同也互不冲突（命名空间隔离）', () => {
+    const existing = tabRec({ source: 'tab', id: '622089' })
+    expect(() =>
+      tabDefinition.uniqueness!(
+        tabRec({ source: 'special', id: '622089', specialId: '622089' }),
+        [existing]
+      )
+    ).not.toThrow()
+    const special = tabRec({ source: 'special', id: '622089', specialId: '622089' })
+    expect(() =>
+      tabDefinition.uniqueness!(tabRec({ source: 'coupon', id: '622089', couponId: '622089' }), [
+        special,
+      ])
+    ).not.toThrow()
   })
 
   it('跨用户 / 非 running 的任务不参与查重', () => {

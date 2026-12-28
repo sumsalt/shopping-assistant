@@ -160,9 +160,11 @@ export interface TabTaskState {
   tab: TabRef
   config: {
     /** 监控来源，老任务缺省视为 tab */
-    source?: 'tab' | 'coupon'
+    source?: 'tab' | 'coupon' | 'special'
     /** 优惠券 ID（source=coupon 时必填） */
     couponId?: string
+    /** 专题 ID（source=special 时必填） */
+    specialId?: string
     /** 创建时选中的活动模板 ID（3 折模板默认 30 秒检测） */
     templateId?: string
     interval: number

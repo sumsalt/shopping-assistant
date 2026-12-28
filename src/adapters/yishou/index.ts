@@ -309,6 +309,36 @@ export class YishouAdapter extends BaseAdapter {
   }
 
   /**
+   * 专题商品列表（App 通道，抓包 POST /goods/get_goods）
+   *
+   * - 入参 app_code=0 + special_id + pageindex/pagesize + sort（0~5，原样透传）；
+   * - 响应 data.goods 字段与 Tab 接口同源，复用 mapTabItemToResult；
+   * - 走 monitor.tab 闸门限流，不能落 manual（bypass）。
+   */
+  async getSpecialGoodsList(
+    specialId: string,
+    page: number = 1,
+    pageSize: number = 40,
+    sort: number = 0
+  ): Promise<CollectionStockCheckResult> {
+    return this.client
+      .post<{ goods: YishouTabGoodsData[] }>(
+        EP.SPECIAL_GOODS_LIST,
+        {
+          ...(this.client.captured ? {} : { version_name: '7.65.0' }),
+          app_code: '0',
+          special_id: specialId,
+          ...(sort >= 0 ? { sort: `${sort}` } : {}),
+          pageindex: `${page}`,
+          pagesize: `${pageSize}`,
+        },
+        'monitor.tab'
+      )
+      .then(data => splitByStock((data?.goods || []).map(mapTabItemToResult)))
+      .catch(withErrorContext('获取专题商品列表失败'));
+  }
+
+  /**
    * 优惠券档位列表（活动模板，抓包 POST /template/getNewTemplateH5）
    *
    * 券 ID 每天变化，创建监控前实时拉取，页面据此选择档位（如「满800减400」）。

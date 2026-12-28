@@ -22,7 +22,13 @@ import {
   type TabMonitorTask,
   type TabSeenProduct,
 } from '@core'
-import { normalizeTabSort, type TaskKind, type TaskSummary, type Tone } from '@core/contract'
+import {
+  normalizeSpecialSort,
+  normalizeTabSort,
+  type TaskKind,
+  type TaskSummary,
+  type Tone,
+} from '@core/contract'
 import { ErrorCode } from '../../utils/response'
 import { listBlacklistedSupplyIds } from '../../utils/shopStore'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
@@ -87,17 +93,25 @@ const normalizeResetTimes = (value: unknown): string[] | undefined => {
   return unique.length > 0 ? unique.slice(0, 10) : undefined
 }
 
-/** 按模板 ID 解析默认检测间隔；早期调用没传模板 ID 时按 Tab 名称前缀「3折」回退 */
-const defaultIntervalFor = (templateId: unknown, tabName: unknown): number => {
+/**
+ * 默认检测间隔：专题监控固定 60 秒；Tab / 优惠券按活动模板判断，
+ * 早期调用没传模板 ID 时按 Tab 名称前缀「3折」回退
+ */
+const defaultIntervalFor = (
+  source: 'tab' | 'coupon' | 'special',
+  templateId: unknown,
+  tabName: unknown
+): number => {
+  if (source === 'special') return DEFAULT_TAB_INTERVAL_SECONDS
   const id =
     String(templateId ?? '').trim() ||
     (String(tabName ?? '').trim().startsWith('3折') ? THREE_OFF_TEMPLATE_ID : '')
   return defaultTabIntervalFor(id)
 }
 
-/** 已落盘任务按模板 ID 或名称前缀判定默认检测间隔 */
+/** 已落盘任务按来源、模板 ID 或名称前缀判定默认检测间隔 */
 const defaultIntervalOfTask = (state: TabTaskState): number =>
-  defaultIntervalFor(state.config.templateId, state.tab.name)
+  defaultIntervalFor(state.config.source ?? 'tab', state.config.templateId, state.tab.name)
 
 export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   kind: KIND,
@@ -112,13 +126,21 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   },
 
   create({ body, user, secret }) {
-    const source: 'tab' | 'coupon' = body?.config?.source === 'coupon' ? 'coupon' : 'tab'
+    const rawSource = String(body?.config?.source ?? '').trim()
+    const source: 'tab' | 'coupon' | 'special' =
+      rawSource === 'coupon' ? 'coupon' : rawSource === 'special' ? 'special' : 'tab'
     const dailyResetTimes = normalizeResetTimes(body?.config?.dailyResetTimes)
     const couponId =
       source === 'coupon' ? String(body?.config?.couponId ?? body?.couponId ?? '').trim() : ''
+    const specialId =
+      source === 'special'
+        ? String(body?.config?.specialId ?? body?.specialId ?? body?.tabId ?? '').trim()
+        : ''
 
     if (source === 'coupon') {
       if (!couponId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '优惠券 ID 不能为空')
+    } else if (source === 'special') {
+      if (!specialId) throw new TaskApiError(ErrorCode.INVALID_PARAMS, '专题 ID 不能为空')
     } else if (!body?.tabId) {
       throw new TaskApiError(ErrorCode.INVALID_PARAMS, 'Tab ID 不能为空')
     }
@@ -149,27 +171,32 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     }
 
     const templateId = String(body?.config?.templateId ?? body?.templateId ?? '').trim()
-    const defaultInterval = defaultIntervalFor(templateId, body?.tabName)
+    const defaultInterval = defaultIntervalFor(source, templateId, body?.tabName)
 
     void user
 
     return {
       state: {
-        // coupon 模式下 tab.id 复用券 ID 作标识，保留 tab.name 作为显示名
+        // coupon / special 模式下 tab.id 复用券 ID / 专题 ID 作标识，保留 tab.name 作为显示名
         tab: {
-          id: source === 'coupon' ? couponId : String(body.tabId),
+          id: source === 'coupon' ? couponId : source === 'special' ? specialId : String(body.tabId),
           name: String(body.tabName),
         },
         config: {
           source,
           ...(source === 'coupon' ? { couponId } : {}),
+          ...(source === 'special' ? { specialId } : {}),
           ...(templateId ? { templateId } : {}),
           interval: normalizeInterval(body?.config?.interval, defaultInterval),
           duration: num(body?.config?.duration, 7 * 24 * 60 * 60),
           ...(body?.config?.page !== undefined ? { page: num(body.config.page, 1) } : {}),
           ...(body?.config?.pageSize !== undefined ? { pageSize: normalizePageSize(body.config.pageSize) } : {}),
           fullScanEvery: normalizeTabFullScanEvery(body?.config?.fullScanEvery),
-          ...(body?.config?.sort !== undefined ? { sort: normalizeTabSort(body.config.sort) } : {}),
+          ...(source === 'special'
+            ? { sort: normalizeSpecialSort(body?.config?.sort) }
+            : body?.config?.sort !== undefined
+              ? { sort: normalizeTabSort(body.config.sort) }
+              : {}),
           ...(body?.config?.minPrice !== undefined ? { minPrice: num(body.config.minPrice, 0) } : {}),
           ...(body?.config?.maxPrice !== undefined ? { maxPrice: num(body.config.maxPrice, 0) } : {}),
           ...(body?.config?.minChangeCount !== undefined
@@ -549,12 +576,16 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         subtitle:
           state.config.source === 'coupon'
             ? `优惠券 ID：${state.config.couponId ?? state.tab.id}`
-            : `Tab ID：${state.tab.id}`,
+            : state.config.source === 'special'
+              ? `专题 ID：${state.config.specialId ?? state.tab.id}`
+              : `Tab ID：${state.tab.id}`,
       },
       badges: [
         ...(state.config.source === 'coupon'
           ? [{ text: '优惠券', tone: 'warning' as Tone }]
-          : []),
+          : state.config.source === 'special'
+            ? [{ text: '专题', tone: 'info' as Tone }]
+            : []),
         { text: '累计新商品', tone: 'success' as Tone },
         ...(state.config.autoOrder?.enabled
           ? [{ text: `≤${state.config.autoOrder.maxDiscount}折自动下单`, tone: 'warning' as Tone }]
@@ -572,6 +603,9 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
         fullScanEvery: state.config.fullScanEvery,
         ...(state.config.source === 'coupon' && state.config.couponId
           ? { couponId: state.config.couponId }
+          : {}),
+        ...(state.config.source === 'special' && state.config.specialId
+          ? { specialId: state.config.specialId }
           : {}),
       },
       events,
@@ -630,7 +664,9 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     const keyOf = (state: TabTaskState): string =>
       state.config.source === 'coupon'
         ? `coupon:${String(state.config.couponId ?? state.tab.id).trim()}`
-        : `tab:${String(state.tab.id).trim()}`
+        : state.config.source === 'special'
+          ? `special:${String(state.config.specialId ?? state.tab.id).trim()}`
+          : `tab:${String(state.tab.id).trim()}`
 
     const key = keyOf(record.state)
     const duplicate = all.find(
@@ -645,7 +681,9 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     const label =
       state.config.source === 'coupon'
         ? `优惠券 ${String(state.config.couponId ?? state.tab.id).trim()}`
-        : `Tab ${String(state.tab.id).trim()}`
+        : state.config.source === 'special'
+          ? `专题 ${String(state.config.specialId ?? state.tab.id).trim()}`
+          : `Tab ${String(state.tab.id).trim()}`
     throw new TaskApiError(ErrorCode.DUPLICATE, `${label} 已有监控任务在运行，请先删除后再发起`)
   },
 

@@ -51,6 +51,14 @@ export const TAB_GOODS_LIST = `${BASE}/template/getNewTemplateH5Tab`;
 export const COUPON_GOODS_LIST = `${BASE}/coupon/getGoodsList`;
 
 /**
+ * 专题商品列表（App 抓包 POST /goods/get_goods）
+ *
+ * 入参 app_code=0 + special_id + 分页 pageindex/pagesize + sort（0~5）；
+ * 响应 data.goods 字段与 Tab 接口同源，复用 mapTabItemToResult。
+ */
+export const SPECIAL_GOODS_LIST = `${BASE}/goods/get_goods`;
+
+/**
  * 优惠券活动模板（小程序抓包 POST /template/getNewTemplateH5）
  *
  * 入参只有 templateId + 分页，返回 data.template_marketing[].list[].data[]，

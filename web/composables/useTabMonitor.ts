@@ -23,10 +23,12 @@ interface TabMonitorConfig {
   minChangeCount?: number
   /** 每日重建时刻列表（HH:mm，可多个），默认 ['04:00','16:40'] */
   dailyResetTimes?: string[]
-  /** 监控来源：tab（默认）/ coupon 优惠券 */
-  source?: 'tab' | 'coupon'
+  /** 监控来源：tab（默认）/ coupon 优惠券 / special 专题 */
+  source?: 'tab' | 'coupon' | 'special'
   /** 优惠券 ID（source=coupon 时必填） */
   couponId?: string
+  /** 专题 ID（source=special 时必填） */
+  specialId?: string
   /** 折扣自动下单：折扣 ≤ maxDiscount（折）时按页合并下单 */
   autoOrder?: { enabled: boolean; maxDiscount?: number }
 }
@@ -86,19 +88,22 @@ export const useTabMonitor = () => {
     }
 
     const isCoupon = config.source === 'coupon'
+    const isSpecial = config.source === 'special'
 
     // 构建监控配置
     const monitorConfig: TabMonitorConfig = {
       tabId: config.tabId,
       tabName: config.tabName,
-      interval: config.interval || defaultTabIntervalFor(config.templateId), // 默认 60 秒（3 折模板 30 秒）
+      interval:
+        config.interval ||
+        (isSpecial ? 60 : defaultTabIntervalFor(config.templateId)), // 默认 60 秒（3 折模板 30 秒）
       duration: config.duration || 7 * 24 * 60 * 60, // 默认 7 天
       page: config.page || 1,
-      // 优惠券接口抓包每页 40 条，默认按 40；Tab 维持 20
-      pageSize: config.pageSize || (isCoupon ? 40 : 20),
+      // 优惠券接口抓包每页 40 条，默认按 40；专题按 40；Tab 维持 20
+      pageSize: config.pageSize || (isCoupon || isSpecial ? 40 : 20),
       ...(config.fullScanEvery ? { fullScanEvery: config.fullScanEvery } : {}),
       ...(config.templateId ? { templateId: config.templateId } : {}),
-      sort: config.sort ?? (isCoupon ? 0 : 1),
+      sort: config.sort ?? (isCoupon || isSpecial ? 0 : 1),
       minPrice: config.minPrice || 0,
       maxPrice: config.maxPrice || 0,
       minChangeCount: config.minChangeCount || 2,
@@ -106,6 +111,9 @@ export const useTabMonitor = () => {
         ? { dailyResetTimes: config.dailyResetTimes }
         : {}),
       ...(isCoupon ? { source: 'coupon' as const, couponId: config.couponId ?? config.tabId } : {}),
+      ...(isSpecial
+        ? { source: 'special' as const, specialId: config.specialId ?? config.tabId }
+        : {}),
       ...(config.autoOrder ? { autoOrder: config.autoOrder } : {}),
     }
 

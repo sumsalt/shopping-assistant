@@ -211,6 +211,28 @@ describe('任务视图投影', () => {
     expect((summary.config as { couponId?: string }).couponId).toBe('281914')
   })
 
+  it('tab：专题来源显示「专题」徽标与专题 ID 副标题', () => {
+    const state: TabTaskState = {
+      tab: { id: '622089', name: '超低价专区' },
+      config: {
+        source: 'special',
+        specialId: '622089',
+        interval: 60,
+        duration: 3600,
+        sort: 5,
+      },
+      checkCount: 0,
+      detectedCount: 0,
+      currentTotal: 40,
+      seenProducts: [],
+      events: [],
+    }
+    const summary = tabDefinition.project(base({ kind: 'tab', state }))
+    expect(summary.target.subtitle).toContain('专题 ID：622089')
+    expect(summary.badges.some(b => b.text === '专题')).toBe(true)
+    expect((summary.config as { specialId?: string }).specialId).toBe('622089')
+  })
+
   it('tab：拉黑店铺后统计数与「累计商品」口径一致', () => {
     blacklist.ids = ['s1']
     const seen = (productId: string, supplyId?: string) => ({

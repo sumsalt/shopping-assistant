@@ -2,10 +2,10 @@
   <UiDialog :open="open" title="新增 Tab 监控" size="lg" @update:open="emit('update:open', $event)">
     <form id="tabMonitorForm" @submit.prevent="handleSubmit">
       <div class="space-y-5">
-        <!-- 监控来源：Tab 商品 / 优惠券 -->
+        <!-- 监控来源：Tab 商品 / 优惠券 / 专题商品 -->
         <div>
           <label class="block text-sm font-medium text-gray-700 mb-1.5">监控类型</label>
-          <div class="grid grid-cols-2 gap-3">
+          <div class="grid grid-cols-3 gap-3">
             <label
               v-for="option in SOURCES"
               :key="option.value"
@@ -23,8 +23,8 @@
           </div>
         </div>
 
-        <!-- 活动模板：优惠券档位 / 分类 Tab 列表都从活动页实时拉取 -->
-        <div>
+        <!-- 活动模板：优惠券档位 / 分类 Tab 列表都从活动页实时拉取（专题直接填专题 ID） -->
+        <div v-if="form.source !== 'special'">
           <label class="block text-sm font-medium text-gray-700 mb-1.5">
             {{ form.source === 'coupon' ? '优惠券活动' : '活动模板' }}
           </label>
@@ -49,8 +49,8 @@
           </p>
         </div>
 
-        <!-- 快速选择：优惠券用实时券列表，Tab 用模板 tabList + 常用 Tab -->
-        <div>
+        <!-- 快速选择：优惠券用实时券列表，Tab 用模板 tabList + 常用 Tab（专题直接填专题 ID） -->
+        <div v-if="form.source !== 'special'">
           <div class="flex items-center justify-between mb-1.5">
             <label class="block text-sm font-medium text-gray-700">
               {{ form.source === 'coupon' ? '选择优惠券' : '选择 Tab' }}
@@ -122,24 +122,24 @@
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1.5">
-              {{ form.source === 'coupon' ? '优惠券 ID' : 'Tab ID' }} <span class="text-red-500">*</span>
+              {{ idLabel }} <span class="text-red-500">*</span>
             </label>
             <input
               v-model="form.tabId"
               type="text"
-              :placeholder="form.source === 'coupon' ? '选择券后自动填充，也可手动输入' : '选择模板 Tab 或常用项后自动填充，也可手动输入'"
+              :placeholder="idPlaceholder"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
               required
             />
           </div>
           <div>
             <label class="block text-sm font-medium text-gray-700 mb-1.5">
-              {{ form.source === 'coupon' ? '优惠券名称' : 'Tab 名称' }} <span class="text-red-500">*</span>
+              {{ nameLabel }} <span class="text-red-500">*</span>
             </label>
             <input
               v-model="form.tabName"
               type="text"
-              :placeholder="form.source === 'coupon' ? '例如：夏季上新券' : '例如：羽绒服专区'"
+              :placeholder="namePlaceholder"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
               required
             />
@@ -233,12 +233,19 @@
           </p>
         </div>
 
-        <!-- 排序方式（优惠券接口枚举与 Tab 不同，不展示，提交时固定 sort=0） -->
+        <!-- 排序方式（优惠券接口枚举与 Tab 不同，不展示，提交时固定 sort=0；专题用专题接口枚举） -->
         <div v-if="form.source !== 'coupon'">
           <label class="block text-sm font-medium text-gray-700 mb-1.5">排序方式</label>
-          <UiSelect v-model="form.sort" :options="SORT_OPTIONS" />
+          <UiSelect
+            v-model="form.sort"
+            :options="form.source === 'special' ? SPECIAL_SORT_OPTIONS : SORT_OPTIONS"
+          />
           <p class="mt-1 text-xs text-gray-500">
-            只影响抓取到的商品顺序，不改变监控范围；选「全部」时不传排序参数
+            {{
+              form.source === 'special'
+                ? '专题接口支持综合 / 销量 / 批发价 / 上新排序，只影响抓取顺序，不改变监控范围'
+                : '只影响抓取到的商品顺序，不改变监控范围；选「全部」时不传排序参数'
+            }}
           </p>
         </div>
 
@@ -306,6 +313,7 @@ import {
   DEFAULT_TAB_FULL_SCAN_EVERY,
   DEFAULT_TAB_INTERVAL_SECONDS,
   DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS,
+  SPECIAL_SORT,
   TAB_SORT,
   defaultTabIntervalFor,
 } from '@core/contract'
@@ -336,6 +344,10 @@ const SOURCES = [
   {
     value: 'coupon' as const,
     label: '优惠券',
+  },
+  {
+    value: 'special' as const,
+    label: '专题商品',
   },
 ]
 
@@ -410,7 +422,7 @@ const TAB_TEMPLATES = [
 ]
 
 const defaultForm = () => ({
-  source: 'tab' as 'tab' | 'coupon',
+  source: 'tab' as 'tab' | 'coupon' | 'special',
   tabId: '',
   tabName: '',
   interval: DEFAULT_TAB_INTERVAL_SECONDS,
@@ -435,6 +447,16 @@ const SORT_OPTIONS: Array<{ value: number; label: string }> = [
   { value: TAB_SORT.SALE, label: '销量' },
 ]
 
+/** 专题商品接口排序选项（0~5） */
+const SPECIAL_SORT_OPTIONS: Array<{ value: number; label: string }> = [
+  { value: SPECIAL_SORT.NORMAL, label: '综合' },
+  { value: SPECIAL_SORT.SALE, label: '销量' },
+  { value: SPECIAL_SORT.SALE_ALT, label: '销量（并列项不同）' },
+  { value: SPECIAL_SORT.PRICE_ASC, label: '批发价升' },
+  { value: SPECIAL_SORT.PRICE_DESC, label: '批发价降' },
+  { value: SPECIAL_SORT.NEW, label: '上新' },
+]
+
 const form = ref(defaultForm())
 const selectedOption = ref('')
 const couponTemplateId = ref(COUPON_TEMPLATES[0].id)
@@ -450,11 +472,37 @@ const tabTemplateOptions = TAB_TEMPLATES.map(template => ({
   description: template.description,
 }))
 
-/** 当前来源 / 模板对应的默认检测间隔：3 折模板 30 秒，其余 60 秒 */
+const idLabel = computed(() => {
+  if (form.value.source === 'coupon') return '优惠券 ID'
+  if (form.value.source === 'special') return '专题 ID'
+  return 'Tab ID'
+})
+
+const nameLabel = computed(() => {
+  if (form.value.source === 'coupon') return '优惠券名称'
+  if (form.value.source === 'special') return '专题名称'
+  return 'Tab 名称'
+})
+
+const idPlaceholder = computed(() => {
+  if (form.value.source === 'coupon') return '选择券后自动填充，也可手动输入'
+  if (form.value.source === 'special') return '例如：622089（一手专题页链接里的 id）'
+  return '选择模板 Tab 或常用项后自动填充，也可手动输入'
+})
+
+const namePlaceholder = computed(() => {
+  if (form.value.source === 'coupon') return '例如：夏季上新券'
+  if (form.value.source === 'special') return '例如：超低价专区'
+  return '例如：羽绒服专区'
+})
+
+/** 当前来源 / 模板对应的默认检测间隔：3 折模板 30 秒，专题与其余模板 60 秒 */
 const defaultInterval = computed(() =>
-  defaultTabIntervalFor(
-    form.value.source === 'coupon' ? couponTemplateId.value : tabTemplateId.value
-  )
+  form.value.source === 'special'
+    ? DEFAULT_TAB_INTERVAL_SECONDS
+    : defaultTabIntervalFor(
+        form.value.source === 'coupon' ? couponTemplateId.value : tabTemplateId.value
+      )
 )
 
 const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
@@ -703,6 +751,7 @@ const handleSubmit = async () => {
   if (!form.value.tabId.trim() || !form.value.tabName.trim()) return
 
   const isCoupon = form.value.source === 'coupon'
+  const isSpecial = form.value.source === 'special'
   // 重建时刻：去空、去重、排序后提交（服务端也会再校验一层）
   const resetTimes = Array.from(
     new Set(form.value.dailyResetTimes.map(t => String(t).trim()).filter(t => /^\d{1,2}:\d{2}$/.test(t)))
@@ -715,11 +764,18 @@ const handleSubmit = async () => {
       maxDiscount: form.value.autoOrderDiscount,
     },
     // coupon 模式下 tabId 即券 ID，同时透传 couponId；排序按抓包默认 0
+    // special 模式下 tabId 即专题 ID，同时透传 specialId 与专题排序
     ...(isCoupon
       ? { couponId: form.value.tabId.trim(), sort: 0 }
-      : selectedTemplateTab.value
-        ? { templateId: tabTemplateId.value }
-        : {}),
+      : isSpecial
+        ? {
+            source: 'special' as const,
+            specialId: form.value.tabId.trim(),
+            sort: form.value.sort,
+          }
+        : selectedTemplateTab.value
+          ? { templateId: tabTemplateId.value }
+          : {}),
   })
   if (!taskId) return
 
@@ -735,10 +791,10 @@ watch(
   source => {
     form.value.tabId = ''
     form.value.tabName = ''
-    form.value.sort = source === 'coupon' ? 0 : 1
+    form.value.sort = source === 'coupon' ? 0 : source === 'special' ? SPECIAL_SORT.NORMAL : 1
     selectedOption.value = ''
     if (source === 'coupon') void loadCouponList()
-    else void loadTabList()
+    else if (source === 'tab') void loadTabList()
   }
 )
 

@@ -73,6 +73,42 @@ export const normalizeTabSort = (
   return Object.values(TAB_SORT).includes(parsed as TabSortValue) ? parsed : fallback
 }
 
+/**
+ * 专题商品列表排序方式（POST /goods/get_goods 的 sort 枚举）
+ *
+ * 实测有效取值 0~5：0 综合、1 销量、2 销量（并列项顺序与 1 不同）、
+ * 3 批发价升、4 批发价降、5 上新；其余取值接口会静默回落到销量排序。
+ */
+export const SPECIAL_SORT = {
+  /** 综合 */
+  NORMAL: 0,
+  /** 销量 */
+  SALE: 1,
+  /** 销量（并列项顺序与「销量」不同） */
+  SALE_ALT: 2,
+  /** 批发价升 */
+  PRICE_ASC: 3,
+  /** 批发价降 */
+  PRICE_DESC: 4,
+  /** 上新 */
+  NEW: 5,
+} as const
+
+export type SpecialSortValue = (typeof SPECIAL_SORT)[keyof typeof SPECIAL_SORT]
+
+/** 专题任务默认排序：综合（0） */
+export const DEFAULT_SPECIAL_SORT: SpecialSortValue = SPECIAL_SORT.NORMAL
+
+/** 专题排序值归一：只接受 0~5，未传或非法值回退默认（综合） */
+export const normalizeSpecialSort = (
+  value: unknown,
+  fallback: number = DEFAULT_SPECIAL_SORT
+): number => {
+  if (value === undefined || value === null || String(value).trim() === '') return fallback
+  const parsed = Number(value)
+  return Object.values(SPECIAL_SORT).includes(parsed as SpecialSortValue) ? parsed : fallback
+}
+
 /** 语义色：价格涨 red / 跌 green，符合国内习惯 */
 export type Tone =
   | 'neutral'
@@ -176,6 +212,8 @@ export interface TaskConfigView {
   fullScanEvery?: number
   /** 优惠券 ID（Tab 监控 source=coupon 时展示；与续期 source 语义不同，故独立字段） */
   couponId?: string
+  /** 专题 ID（Tab 监控 source=special 时展示） */
+  specialId?: string
   /** 续期任务来源 */
   source?: 'manual' | 'auto'
   /** 定时下单：计划执行时间（毫秒时间戳） */
