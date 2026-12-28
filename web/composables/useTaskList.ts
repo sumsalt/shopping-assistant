@@ -13,29 +13,29 @@
 
 import type { ApiResponse, TaskListPayload, TaskSummary } from '@core/contract'
 import {
+  ALL_EGRESS_FILTER,
   countTasksByStatus,
   filterTasksByStatus,
   collectAccountOptions,
+  collectEgressOptions,
   filterTasksByAccount,
   filterTasksByQuery,
-  filterTasksByCurrentEgress,
-  resolveCurrentEgressKey,
-  resolveCurrentLocalAddress,
+  filterTasksByEgress,
   type TaskStatusFilter,
   type TaskStatusCounts,
   type TaskAccountFilter,
+  type TaskEgressFilter,
+  type TaskEgressOption,
 } from '@core/utils/task-filter'
-import { useConfigStore } from '@/stores/config'
 import { useToast } from '@/composables/useToast'
 
 export interface TaskListOptions {
-  /** 是否启用「只看当前出口」筛选（价格监控 / 到货监控使用） */
-  egressFilter?: boolean
+  /** 是否启用出口筛选（价格监控 / 到货监控使用） */
+  withEgressFilter?: boolean
 }
 
 export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
   const toast = useToast()
-  const configStore = useConfigStore()
 
   const tasks = ref<TaskSummary[]>([])
   const isLoading = ref(false)
@@ -49,25 +49,38 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
   const accountFilter = ref<TaskAccountFilter>('all')
   /** 关键词搜索：商品名 / 货号 / 任务 ID / 账号 / 订单号，前端本地过滤，不发请求 */
   const searchQuery = ref('')
-  /** 价格/到货监控默认只看当前出口，仍可在工具栏手动关闭 */
-  const defaultOnlyCurrentEgress = options.egressFilter === true
-  /** 只看当前出口：按任务实际出口（出口线路 key / 旧网卡地址）过滤 */
-  const onlyCurrentEgress = ref(defaultOnlyCurrentEgress)
-  const currentEgressLabel = computed(
-    () =>
-      resolveCurrentEgressKey(configStore.ingress) ||
-      resolveCurrentLocalAddress(configStore.ingress)
-  )
-  /** 当前入口识别不到出口时，筛选按钮不显示 */
-  const egressFilterEnabled = computed(
-    () => options.egressFilter === true && Boolean(currentEgressLabel.value)
-  )
+  /** 是否显示出口下拉（价格监控 / 到货监控） */
+  const egressFilterEnabled = computed(() => options.withEgressFilter === true)
+  /** 本次请求入口的当前账号出口 IP，来自列表接口，与创建查重同源 */
+  const currentEgressIp = ref('')
+  /** 出口筛选：'' 表示尚未初始化，首次拉到列表后默认选中当前出口；'all' 表示全部出口 */
+  const egressFilter = ref<TaskEgressFilter>('')
   /** 出口筛选后的范围：后续状态、账号、搜索都在此范围上继续过滤 */
   const egressScopedTasks = computed(() =>
-    onlyCurrentEgress.value && egressFilterEnabled.value
-      ? filterTasksByCurrentEgress(tasks.value, configStore.ingress)
-      : tasks.value
+    egressFilterEnabled.value ? filterTasksByEgress(tasks.value, egressFilter.value) : tasks.value
   )
+  /**
+   * 出口选项：受状态、账号、搜索影响，但不受出口筛选自身影响
+   * （选中某出口后，下拉里仍能看到其他出口及各自条数，便于直接切换）
+   */
+  const egressOptions = computed<TaskEgressOption[]>(() => {
+    const scoped = filterTasksByQuery(
+      filterTasksByAccount(
+        filterTasksByStatus(tasks.value, statusFilter.value),
+        accountFilter.value
+      ),
+      searchQuery.value
+    )
+    const options = collectEgressOptions(scoped).map(option => ({
+      ...option,
+      label: option.value === currentEgressIp.value ? `${option.label} · 当前` : option.label,
+    }))
+    return options.sort((a, b) => {
+      if (a.value === currentEgressIp.value) return -1
+      if (b.value === currentEgressIp.value) return 1
+      return 0
+    })
+  })
   /**
    * 账号选项：受出口、状态、搜索影响，但不受账号筛选自身影响
    * （选中某账号后，下拉里仍能看到其他账号及各自条数，便于直接切换）
@@ -99,12 +112,12 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
     )
   )
 
-  /** 清空全部筛选条件；出口筛选回到页面默认值（价格/到货默认只看当前出口） */
+  /** 清空全部筛选条件；出口筛选回到页面默认值（价格/到货默认当前出口） */
   const resetFilters = (): void => {
     statusFilter.value = 'all'
     accountFilter.value = 'all'
     searchQuery.value = ''
-    onlyCurrentEgress.value = defaultOnlyCurrentEgress
+    egressFilter.value = currentEgressIp.value || ALL_EGRESS_FILTER
   }
 
   /** 批量删除：只允许操作已结束（完成 / 停止）的任务，运行中的不参与勾选 */
@@ -163,6 +176,11 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
       const response = await $fetch<ApiResponse<TaskListPayload>>(`${baseUrl}/list`)
       if (response.success && response.data) {
         tasks.value = response.data.tasks
+        currentEgressIp.value = response.data.currentEgressIp || ''
+        // 仅首次加载时自动选中当前出口；用户手动切到「全部出口」或其它出口后不被覆盖
+        if (egressFilterEnabled.value && !egressFilter.value && currentEgressIp.value) {
+          egressFilter.value = currentEgressIp.value
+        }
         return
       }
       const message = response.error?.message || '加载失败'
@@ -445,9 +463,10 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
     statusFilter,
     accountFilter,
     searchQuery,
-    onlyCurrentEgress,
+    egressFilter,
+    egressOptions,
     egressFilterEnabled,
-    currentEgressLabel,
+    currentEgressIp,
     accountOptions,
     filteredTasks,
     statusCounts,

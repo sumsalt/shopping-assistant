@@ -6,7 +6,10 @@ import {
   collectAccountOptions,
   filterTasksByAccount,
   filterTasksByQuery,
-  filterTasksByCurrentEgress,
+  filterTasksByEgress,
+  collectEgressOptions,
+  egressIpLabel,
+  ALL_EGRESS_FILTER,
   NO_ACCOUNT_FILTER,
   TASK_STATUS_VALUES,
   type TaskStatusFilter,
@@ -189,33 +192,34 @@ describe('filterTasksByQuery', () => {
   })
 })
 
-describe('filterTasksByCurrentEgress', () => {
+describe('出口筛选', () => {
   const tasks = [
-    makeSearchTask({ id: 'egress-1', egressKey: 'proxy-1' }),
-    makeSearchTask({ id: 'egress-2', egressKey: 'proxy-2' }),
-    makeSearchTask({ id: 'legacy-1', localAddress: '10.206.0.16' }),
-    makeSearchTask({ id: 'direct-1' }),
+    makeSearchTask({ id: 'sh-1', egressIp: '43.143.118.204' }),
+    makeSearchTask({ id: 'sh-2', egressIp: '43.143.118.204' }),
+    makeSearchTask({ id: 'nj-1', egressIp: '1.13.23.184' }),
+    makeSearchTask({ id: 'default-1', egressIp: 'default' }),
+    makeSearchTask({ id: 'legacy-1' }),
   ]
 
-  it('按出口线路 key 过滤', () => {
-    expect(filterTasksByCurrentEgress(tasks, { egressKey: 'proxy-1' }).map(t => t.id)).toEqual([
-      'egress-1',
+  it('按出口 IP 过滤；缺失 egressIp 的任务归到默认出口', () => {
+    expect(filterTasksByEgress(tasks, '43.143.118.204').map(t => t.id)).toEqual(['sh-1', 'sh-2'])
+    expect(filterTasksByEgress(tasks, 'default').map(t => t.id)).toEqual(['default-1', 'legacy-1'])
+    expect(filterTasksByEgress(tasks, '1.2.3.4')).toEqual([])
+  })
+
+  it('全部出口与空筛选均返回原数组', () => {
+    expect(filterTasksByEgress(tasks, ALL_EGRESS_FILTER)).toBe(tasks)
+    expect(filterTasksByEgress(tasks, '')).toBe(tasks)
+  })
+
+  it('聚合出口选项，默认出口展示为中文并按数量降序', () => {
+    expect(collectEgressOptions(tasks)).toEqual([
+      { value: '43.143.118.204', label: '43.143.118.204', count: 2 },
+      { value: 'default', label: '默认出口', count: 2 },
+      { value: '1.13.23.184', label: '1.13.23.184', count: 1 },
     ])
-    expect(filterTasksByCurrentEgress(tasks, { egressKey: 'proxy-3' })).toEqual([])
-  })
-
-  it('主服务器直连入口匹配无出口线路的任务（含默认直连与同网卡）', () => {
-    expect(
-      filterTasksByCurrentEgress(tasks, { localAddress: '10.206.0.16' }).map(t => t.id)
-    ).toEqual(['legacy-1', 'direct-1'])
-    // 其他网卡入口只匹配默认直连，不匹配别的网卡任务
-    expect(
-      filterTasksByCurrentEgress(tasks, { localAddress: '10.0.0.12' }).map(t => t.id)
-    ).toEqual(['direct-1'])
-  })
-
-  it('入口没有出口信息时不过滤，返回原数组', () => {
-    expect(filterTasksByCurrentEgress(tasks, {})).toBe(tasks)
-    expect(filterTasksByCurrentEgress(tasks, null)).toBe(tasks)
+    expect(egressIpLabel('default')).toBe('默认出口')
+    expect(egressIpLabel('')).toBe('默认出口')
+    expect(egressIpLabel('1.13.23.184')).toBe('1.13.23.184')
   })
 })

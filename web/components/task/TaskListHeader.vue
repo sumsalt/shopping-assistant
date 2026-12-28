@@ -60,35 +60,17 @@
       aria-label="按账号筛选任务"
     />
 
-    <!-- 只看当前出口：价格/到货监控默认开启，可按需关闭 -->
-    <button
-      v-if="showEgressFilter && currentEgressLabel"
-      type="button"
-      class="inline-flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors"
-      :class="
-        onlyCurrentEgress
-          ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-          : 'border-gray-300 bg-white text-gray-600 hover:bg-gray-50'
-      "
-      :aria-pressed="onlyCurrentEgress"
-      :title="`只看当前出口（${currentEgressLabel}）的任务`"
-      @click="emit('update:onlyCurrentEgress', !onlyCurrentEgress)"
-    >
-      <svg class="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-        <path
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z"
-        />
-      </svg>
-      只看当前出口
-      <span
-        class="max-w-[6rem] truncate rounded px-1 font-mono text-[11px]"
-        :class="onlyCurrentEgress ? 'bg-blue-100 text-blue-600' : 'bg-gray-100 text-gray-500'"
-      >
-        {{ currentEgressLabel }}
-      </span>
-    </button>
+    <!-- 出口筛选：价格/到货监控默认选中当前出口，可切换全部或其他出口 -->
+    <UiSelect
+      v-if="showEgressFilter && egressOptions.length > 0"
+      :model-value="egressFilter"
+      :options="egressSelectOptions"
+      size="sm"
+      :block="false"
+      max-width="10rem"
+      aria-label="按出口筛选任务"
+      @update:model-value="emit('update:egressFilter', String($event))"
+    />
 
     <div class="ml-auto flex shrink-0 items-center gap-2">
       <span class="hidden text-xs text-gray-400 tabular-nums md:inline">
@@ -120,14 +102,16 @@
  * 批量动作只作用于当前筛选结果，具体范围由页面的筛选后列表决定。
  */
 import {
+  ALL_EGRESS_FILTER,
   TASK_STATUS_VALUES,
   type TaskStatusCounts,
   type TaskStatusFilter,
   type TaskAccountFilter,
   type TaskAccountOption,
+  type TaskEgressFilter,
+  type TaskEgressOption,
 } from '@core/utils/task-filter'
 import { getStatusText } from '@/utils/taskFormat'
-import { useConfigStore } from '@/stores/config'
 
 const props = withDefaults(
   defineProps<{
@@ -157,10 +141,12 @@ const props = withDefaults(
     deletableCount?: number
     /** 批量请求进行中 */
     batchBusy?: boolean
-    /** 是否显示「只看当前出口」筛选（价格监控 / 到货监控开启） */
+    /** 是否显示出口筛选（价格监控 / 到货监控开启） */
     showEgressFilter?: boolean
-    /** 是否只看当前出口 */
-    onlyCurrentEgress?: boolean
+    /** 出口筛选值：'all' 全部出口，其余为出口 IP 标识 */
+    egressFilter?: TaskEgressFilter
+    /** 出口筛选项（由列表数据聚合） */
+    egressOptions?: TaskEgressOption[]
   }>(),
   {
     visibleCount: 0,
@@ -170,7 +156,8 @@ const props = withDefaults(
     deletableCount: 0,
     batchBusy: false,
     showEgressFilter: false,
-    onlyCurrentEgress: false,
+    egressFilter: ALL_EGRESS_FILTER,
+    egressOptions: () => [],
   }
 )
 
@@ -179,20 +166,12 @@ const emit = defineEmits<{
   'update:accountFilter': [value: TaskAccountFilter]
   'update:searchQuery': [value: string]
   'update:bulkMode': [value: boolean]
-  'update:onlyCurrentEgress': [value: boolean]
+  'update:egressFilter': [value: TaskEgressFilter]
   refresh: []
   stopRunning: []
   restartStopped: []
   restartRunning: []
 }>()
-
-const configStore = useConfigStore()
-/** 当前入口的出口标识：出口线路 key 优先，其次旧网卡地址 */
-const currentEgressLabel = computed(
-  () =>
-    String(configStore.ingress?.egressKey || '').trim() ||
-    String(configStore.ingress?.localAddress || '').trim()
-)
 
 const options = computed(() => [
   { value: 'all' as TaskStatusFilter, label: '全部', count: props.counts.all },
@@ -231,5 +210,17 @@ const accountFilterOptions = computed(() => {
 const accountFilterModel = computed({
   get: () => props.accountFilter,
   set: (value: string | number) => emit('update:accountFilter', String(value) as TaskAccountFilter),
+})
+
+/** 出口下拉：前置「全部出口」，数量按当前其他筛选条件（状态/账号/搜索）统计 */
+const egressSelectOptions = computed(() => {
+  const scopedTotal = props.egressOptions.reduce((sum, option) => sum + option.count, 0)
+  return [
+    { value: ALL_EGRESS_FILTER, label: `全部出口（${scopedTotal}）` },
+    ...props.egressOptions.map(option => ({
+      value: option.value,
+      label: `${option.label}（${option.count}）`,
+    })),
+  ]
 })
 </script>

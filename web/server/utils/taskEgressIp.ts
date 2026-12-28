@@ -6,11 +6,11 @@
  * 创建任务时按账号算出出口 IP：同出口同商品不允许重复，不同出口允许并二次确认。
  */
 
+import { DEFAULT_EGRESS_IP } from '@core/contract'
 import { getAccount } from './accountStore'
 import { getEgressRoute } from './egressStore'
 
-/** 未绑定出口线路 / 网卡时的默认出口标识 */
-export const DEFAULT_EGRESS_IP = 'default'
+export { DEFAULT_EGRESS_IP }
 
 /** 账号当前的出口 IP 标识 */
 export const egressIpOfAccountId = (accountId?: string): string => {

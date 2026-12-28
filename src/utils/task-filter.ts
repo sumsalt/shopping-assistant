@@ -5,7 +5,7 @@
  * 状态文案由展示层（taskFormat.getStatusText）提供，这里只负责取值与过滤。
  */
 
-import type { TaskStatus, TaskSummary } from '../contract/task'
+import { DEFAULT_EGRESS_IP, type TaskStatus, type TaskSummary } from '../contract/task'
 
 /** 账号筛选项：'all'=全部；'__none__'=未绑定账号；其余为账号记录 ID */
 export const NO_ACCOUNT_FILTER = '__none__'
@@ -115,41 +115,44 @@ export const filterTasksByQuery = (tasks: TaskSummary[], query: string): TaskSum
   })
 }
 
-/** 当前入口的出口信息（来自前端 configStore.ingress） */
-export interface TaskEgressIngress {
-  /** 出口线路 key（URL ?egress=key 时存在） */
-  egressKey?: string
-  /** 旧入口模式下对应的本机网卡地址 */
-  localAddress?: string
+/** 出口筛选：'all' 表示全部出口；其余为任务账号的出口 IP 标识 */
+export const ALL_EGRESS_FILTER = 'all'
+export type TaskEgressFilter = string
+
+/** 出口筛选下拉的一个选项 */
+export interface TaskEgressOption {
+  value: TaskEgressFilter
+  label: string
+  count: number
 }
 
-/** 当前入口的出口线路 key（没有时为空串） */
-export const resolveCurrentEgressKey = (ingress?: TaskEgressIngress | null): string =>
-  String(ingress?.egressKey || '').trim()
+/** 出口展示文案：默认出口单独展示，避免把 default 暴露给用户 */
+export const egressIpLabel = (ip?: string): string => {
+  const value = String(ip || '').trim()
+  return !value || value === DEFAULT_EGRESS_IP ? '默认出口' : value
+}
 
-/** 当前入口的网卡出口地址（没有时为空串） */
-export const resolveCurrentLocalAddress = (ingress?: TaskEgressIngress | null): string =>
-  String(ingress?.localAddress || '').trim()
+/** 任务所属出口 IP（缺失时归到默认出口，与服务端查重口径一致） */
+export const taskEgressIp = (task: TaskSummary): string =>
+  String(task.egressIp || '').trim() || DEFAULT_EGRESS_IP
 
-/**
- * 按「当前入口的出口」过滤任务
- *
- * - 当前入口带 egress 参数：只保留出口线路 key 相同的任务；
- * - 主服务器直连入口（无 egress 参数、有网卡地址）：匹配未走出口线路的任务，
- *   包括旧网卡出口任务（网卡地址相同）和默认直连任务（无 egressKey、无 localAddress）；
- * - 入口信息无法识别：不做过滤，返回原数组。
- */
-export const filterTasksByCurrentEgress = (
-  tasks: TaskSummary[],
-  ingress?: TaskEgressIngress | null
-): TaskSummary[] => {
-  const egressKey = resolveCurrentEgressKey(ingress)
-  if (egressKey) return tasks.filter(task => task.egressKey === egressKey)
-  const localAddress = resolveCurrentLocalAddress(ingress)
-  if (localAddress) {
-    return tasks.filter(
-      task => !task.egressKey && (!task.localAddress || task.localAddress === localAddress)
-    )
+/** 从任务列表聚合出口筛选项，按任务数降序 */
+export const collectEgressOptions = (tasks: TaskSummary[]): TaskEgressOption[] => {
+  const counter = new Map<string, number>()
+  for (const task of tasks) {
+    const ip = taskEgressIp(task)
+    counter.set(ip, (counter.get(ip) || 0) + 1)
   }
-  return tasks
+  return [...counter.entries()]
+    .map(([value, count]) => ({ value, label: egressIpLabel(value), count }))
+    .sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0))
 }
+
+/** 按出口筛选；空值或 'all' 直接返回原数组 */
+export const filterTasksByEgress = (
+  tasks: TaskSummary[],
+  filter: TaskEgressFilter
+): TaskSummary[] =>
+  !filter || filter === ALL_EGRESS_FILTER
+    ? tasks
+    : tasks.filter(task => taskEgressIp(task) === filter)

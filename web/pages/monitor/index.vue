@@ -4,7 +4,7 @@
       v-model="statusFilter"
       v-model:account-filter="accountFilter"
       v-model:search-query="searchQuery"
-      v-model:only-current-egress="onlyCurrentEgress"
+      v-model:egress-filter="egressFilter"
       v-model:bulk-mode="selectionMode"
       :show-egress-filter="egressFilterEnabled"
       title="监控任务"
@@ -114,8 +114,8 @@ const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuer
   stopAllRunning, restartAllRunning, restartAllStopped,
   runningInView, stoppedInView, terminalInView,
   isBulkStopping, isBulkRestarting, isBulkRestartingStopped,
-  onlyCurrentEgress, egressFilterEnabled, resetFilters } =
-  useTaskList(taskEndpoint('stock'), { egressFilter: true })
+  egressFilter, egressOptions, egressFilterEnabled, resetFilters } =
+  useTaskList(taskEndpoint('stock'), { withEgressFilter: true })
 
 const { danger: confirmDelete, warning: confirmRestart } = useConfirmDialog()
 

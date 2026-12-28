@@ -13,6 +13,8 @@ import { createErrorResponse, createSuccessResponse, ErrorCode } from '../../uti
 import { getCurrentUser } from '../../utils/session'
 import { ingressKeyOf, resolveIngress } from '../../utils/networkAddresses'
 import { activeAccountIdForIngress } from '../../utils/accountBindings'
+import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
+import { egressIpOfAccountId } from '../../utils/taskEgressIp'
 import type { TaskService } from './service'
 import { TaskApiError } from './types'
 
@@ -74,9 +76,19 @@ export const listTaskHandler = <S>(service: TaskService<S>) =>
     const user = requireUser(event)
     if (!user) return createErrorResponse(ErrorCode.UNAUTHORIZED, '请先登录')
 
-    const { activeAccountId } = await requestIngress(event)
+    const { ingress, activeAccountId } = await requestIngress(event)
     const tasks = service.list(user.username, { activeAccountId })
-    const payload: TaskListPayload = { tasks, total: tasks.length }
+    // 与创建查重同源：按当前入口的当前账号算出口 IP，供前端默认筛选当前出口
+    const currentAccountId = resolveCurrentTaskAccount(
+      user.username,
+      'normal',
+      ingressKeyOf(ingress.publicIp)
+    ).accountId
+    const payload: TaskListPayload = {
+      tasks,
+      total: tasks.length,
+      currentEgressIp: egressIpOfAccountId(currentAccountId),
+    }
     return createSuccessResponse(payload)
   })
 

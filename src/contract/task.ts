@@ -9,6 +9,9 @@
 import type { AutoOrderView, OrderBrief } from './order'
 import type { TaskTarget } from './platform'
 
+/** 未绑定出口线路 / 网卡时的默认出口标识 */
+export const DEFAULT_EGRESS_IP = 'default'
+
 /** 任务种类 */
 export type TaskKind = 'stock' | 'price' | 'tab' | 'renew' | 'timed-order'
 
@@ -248,6 +251,8 @@ export interface TaskSummary {
   egressKey?: string
   /** 任务请求出口网卡地址（旧的 localAddress 出口模式） */
   localAddress?: string
+  /** 任务账号对应的出口 IP 标识（未绑定出口时为 default），与创建查重口径一致 */
+  egressIp?: string
 }
 
 /** 创建前查重结果里的同类任务摘要 */
@@ -277,6 +282,8 @@ export interface TaskDuplicateCheckPayload {
 export interface TaskListPayload {
   tasks: TaskSummary[]
   total: number
+  /** 本次请求入口的当前账号出口 IP（用于列表默认筛选当前出口） */
+  currentEgressIp?: string
 }
 
 /** 创建/重启接口响应体 */
