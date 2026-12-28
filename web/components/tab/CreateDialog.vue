@@ -166,8 +166,13 @@
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
             />
             <p class="mt-1 text-xs text-gray-500">
-              3 折模板默认 {{ DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS }} 秒，其他模板默认
-              {{ DEFAULT_TAB_INTERVAL_SECONDS }} 秒，最低 1 秒
+              <template v-if="form.source === 'special'">
+                专题监控默认 {{ DEFAULT_TAB_INTERVAL_SECONDS }} 秒，最低 1 秒
+              </template>
+              <template v-else>
+                3 折模板默认 {{ DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS }} 秒，其他模板默认
+                {{ DEFAULT_TAB_INTERVAL_SECONDS }} 秒，最低 1 秒
+              </template>
             </p>
           </div>
           <div>
