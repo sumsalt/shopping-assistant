@@ -67,7 +67,7 @@
       :options="egressSelectOptions"
       size="sm"
       :block="false"
-      max-width="10rem"
+      max-width="12rem"
       aria-label="按出口筛选任务"
       @update:model-value="emit('update:egressFilter', String($event))"
     />

@@ -5,6 +5,7 @@
       v-model:account-filter="accountFilter"
       v-model:search-query="searchQuery"
       v-model:egress-filter="egressFilter"
+      :egress-options="egressOptions"
       v-model:bulk-mode="selectionMode"
       :show-egress-filter="egressFilterEnabled"
       title="价格监控"
