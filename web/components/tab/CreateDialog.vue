@@ -49,13 +49,14 @@
           </p>
         </div>
 
-        <!-- 快速选择：优惠券用实时券列表，Tab 用模板 tabList + 常用 Tab（专题直接填专题 ID） -->
-        <div v-if="form.source !== 'special'">
+        <!-- 快速选择：优惠券用实时券列表，Tab 用模板 tabList + 常用 Tab，专题用常用专题 -->
+        <div>
           <div class="flex items-center justify-between mb-1.5">
             <label class="block text-sm font-medium text-gray-700">
-              {{ form.source === 'coupon' ? '选择优惠券' : '选择 Tab' }}
+              {{ form.source === 'coupon' ? '选择优惠券' : form.source === 'special' ? '选择专题' : '选择 Tab' }}
             </label>
             <button
+              v-if="form.source !== 'special'"
               type="button"
               class="inline-flex items-center gap-1 text-xs text-blue-600 transition-colors hover:text-blue-700 disabled:cursor-not-allowed disabled:opacity-40"
               :disabled="optionsLoading"
@@ -83,6 +84,13 @@
             @change="handleSelectFromDropdown"
           />
           <UiSelect
+            v-else-if="form.source === 'special'"
+            v-model="selectedOption"
+            :options="specialOptions"
+            placeholder="-- 请选择专题 --"
+            @change="handleSelectFromDropdown"
+          />
+          <UiSelect
             v-else
             v-model="selectedOption"
             :options="tabOptions"
@@ -105,6 +113,11 @@
             </p>
             <p v-if="outsideCouponWindow" class="mt-1 text-xs leading-relaxed text-amber-600">
               {{ outsideCouponHint }}
+            </p>
+          </template>
+          <template v-else-if="form.source === 'special'">
+            <p class="mt-1.5 text-xs text-gray-500">
+              选定专题后自动填充专题 ID 和名称，也可在下方手动填写。
             </p>
           </template>
           <template v-else>
@@ -339,6 +352,9 @@ const TAB_OPTIONS = [
   { id: '191067', name: '社群秒杀' },
 ]
 
+/** 常用专题快捷选项；也允许直接手填专题 ID */
+const SPECIAL_OPTIONS = [{ id: '622089', name: '超低价XH-ZX' }]
+
 /** 常用优惠券快捷选项：券 ID 每天变化，已改为从一手活动模板实时拉取（见 useCouponList） */
 
 const SOURCES = [
@@ -558,14 +574,23 @@ const tabOptions = computed(() =>
   }))
 )
 
+const specialOptions = computed(() =>
+  SPECIAL_OPTIONS.map(item => ({
+    value: item.id,
+    label: `${item.name} (ID: ${item.id})`,
+  }))
+)
+
 /** 当前选中的项来自活动模板（用于提示来源模板） */
 const selectedTemplateTab = computed(() =>
   templateTabChoices.value.find(tab => tab.id === selectedOption.value)
 )
 
-const optionsLoading = computed(() =>
-  form.value.source === 'coupon' ? couponLoading.value : tabLoading.value
-)
+const optionsLoading = computed(() => {
+  if (form.value.source === 'coupon') return couponLoading.value
+  if (form.value.source === 'special') return false
+  return tabLoading.value
+})
 
 const pad2 = (value: number) => String(value).padStart(2, '0')
 
@@ -731,6 +756,14 @@ const handleSelectFromDropdown = () => {
     if (!selected) return
     form.value.tabId = selected.couponId
     form.value.tabName = selected.label
+    return
+  }
+
+  if (form.value.source === 'special') {
+    const selected = SPECIAL_OPTIONS.find(item => item.id === selectedOption.value)
+    if (!selected) return
+    form.value.tabId = selected.id
+    form.value.tabName = selected.name
     return
   }
 
