@@ -132,7 +132,7 @@
               <svg class="inline-block w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77.333.192 3 1.732 3z" />
               </svg>
-              {{ skuResult.stockMessage }}，暂不可下单
+              {{ skuResult.stockMessage }}（页面状态可能未更新，仍可尝试下单）
             </div>
 
             <!-- 库存统计 -->
@@ -188,8 +188,8 @@
                 variant="danger"
                 size="sm"
                 :loading="isOrdering"
-                :disabled="isOrdering || !skuResult.inStock || skuResult.inStockSkuCount <= 0"
-                :title="!skuResult.inStock ? skuResult.stockMessage : ''"
+                :disabled="isOrdering"
+                :title="!skuResult.inStock ? `${skuResult.stockMessage}（页面库存可能未更新，仍可尝试下单）` : ''"
                 @click="handleManualOrder"
               >
                 <svg class="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -724,25 +724,16 @@ const openPriceMonitor = () => {
 }
 
 // 一键下单：不选规格，按规格库存循环分配（最多 5 件），建单后去一手 App 付款
+// 前端不再按页面上的库存快照拦截/禁用：页面状态可能滞后，是否可下单由服务端实时拉详情判断
 const handleManualOrder = async () => {
   const result = skuResult.value
   if (!result || isOrdering.value) {
     return
   }
 
-  if (!result.inStock) {
-    toast.warning(result.stockMessage || '商品当前不可下单')
-    return
-  }
-
-  if (result.inStockSkuCount <= 0) {
-    toast.warning('当前没有有货的规格，无法下单')
-    return
-  }
-
   const confirmed = await confirmDialog({
     title: '确认下单',
-    message: `将为「${result.productName}」所有有货规格各下 1 件（最多 5 件）。下单会立即锁定库存，需到一手 App 内完成付款。`,
+    message: `将为「${result.productName}」所有有货规格各下 1 件（最多 5 件）。页面库存状态可能未更新，将以提交时的实时库存为准；下单会立即锁定库存，需到一手 App 内完成付款。`,
     type: 'warning',
     confirmText: '确认下单',
     cancelText: '取消',
