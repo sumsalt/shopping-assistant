@@ -175,17 +175,11 @@
               v-model.number="form.interval"
               type="number"
               min="1"
-              :placeholder="`默认 ${defaultInterval} 秒`"
+              :placeholder="`默认 ${DEFAULT_TAB_INTERVAL_SECONDS} 秒`"
               class="w-full px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none transition-all"
             />
             <p class="mt-1 text-xs text-gray-500">
-              <template v-if="form.source === 'special'">
-                专题监控默认 {{ DEFAULT_TAB_INTERVAL_SECONDS }} 秒，最低 1 秒
-              </template>
-              <template v-else>
-                3 折模板默认 {{ DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS }} 秒，其他模板默认
-                {{ DEFAULT_TAB_INTERVAL_SECONDS }} 秒，最低 1 秒
-              </template>
+              默认 {{ DEFAULT_TAB_INTERVAL_SECONDS }} 秒，最低 1 秒
             </p>
           </div>
           <div>
@@ -330,10 +324,8 @@
 import {
   DEFAULT_TAB_FULL_SCAN_EVERY,
   DEFAULT_TAB_INTERVAL_SECONDS,
-  DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS,
   SPECIAL_SORT,
   TAB_SORT,
-  defaultTabIntervalFor,
 } from '@core/contract'
 import { DEFAULT_DURATION_BY_KIND, TASK_DURATION_OPTIONS } from '@/utils/selectOptions'
 
@@ -516,15 +508,6 @@ const namePlaceholder = computed(() => {
   if (form.value.source === 'special') return '例如：超低价专区'
   return '例如：羽绒服专区'
 })
-
-/** 当前来源 / 模板对应的默认检测间隔：3 折模板 30 秒，专题与其余模板 60 秒 */
-const defaultInterval = computed(() =>
-  form.value.source === 'special'
-    ? DEFAULT_TAB_INTERVAL_SECONDS
-    : defaultTabIntervalFor(
-        form.value.source === 'coupon' ? couponTemplateId.value : tabTemplateId.value
-      )
-)
 
 const { createTabMonitorTask, isLoading: isCreating } = useTabMonitor()
 
@@ -835,11 +818,6 @@ watch(
     else if (source === 'tab') void loadTabList()
   }
 )
-
-// 切换来源或活动模板时，把检测间隔重置为该模板的默认值
-watch(defaultInterval, value => {
-  form.value.interval = value
-})
 
 // 每次打开都回到干净状态，避免上次的残留参数
 watch(

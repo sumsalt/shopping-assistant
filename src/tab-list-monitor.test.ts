@@ -40,10 +40,7 @@ vi.mock('./email', () => ({
 import {
   createCancellableTabMonitor,
   DEFAULT_TAB_INTERVAL_SECONDS,
-  DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS,
   DEFAULT_TAB_FULL_SCAN_EVERY,
-  THREE_OFF_TEMPLATE_ID,
-  defaultTabIntervalFor,
   MAX_TAB_FULL_SCAN_PAGE_COUNT,
   normalizeTabFullScanEvery,
 } from './tab-list-monitor'
@@ -211,11 +208,6 @@ describe('normalizeTabFullScanEvery 全量抓取周期归一', () => {
   it('默认 30 次，空值 / 非法值也按默认', () => {
     expect(DEFAULT_TAB_FULL_SCAN_EVERY).toBe(30)
     expect(DEFAULT_TAB_INTERVAL_SECONDS).toBe(60)
-    expect(DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS).toBe(30)
-    expect(THREE_OFF_TEMPLATE_ID).toBe('108603')
-    expect(defaultTabIntervalFor(THREE_OFF_TEMPLATE_ID)).toBe(30)
-    expect(defaultTabIntervalFor('108526')).toBe(60)
-    expect(defaultTabIntervalFor(undefined)).toBe(60)
     expect(normalizeTabFullScanEvery(undefined)).toBe(30)
     expect(normalizeTabFullScanEvery(null)).toBe(30)
     expect(normalizeTabFullScanEvery('')).toBe(30)

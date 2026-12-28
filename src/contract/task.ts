@@ -18,20 +18,8 @@ export type TaskKind = 'stock' | 'price' | 'tab' | 'renew' | 'timed-order'
 /** 任务状态 */
 export type TaskStatus = 'running' | 'stopped' | 'completed'
 
-/** 3 折活动模板 ID：该模板商品更新快，默认更频繁地检测 */
-export const THREE_OFF_TEMPLATE_ID = '108603'
-
-/** Tab / 优惠券监控默认检测间隔（秒） */
+/** Tab / 优惠券 / 专题监控统一下的默认检测间隔（秒） */
 export const DEFAULT_TAB_INTERVAL_SECONDS = 60
-
-/** 3 折模板下默认检测间隔（秒） */
-export const DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS = 30
-
-/** 按活动模板 ID 取默认检测间隔：3 折模板 30 秒，其余 60 秒 */
-export const defaultTabIntervalFor = (templateId?: string): number =>
-  String(templateId || '').trim() === THREE_OFF_TEMPLATE_ID
-    ? DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS
-    : DEFAULT_TAB_INTERVAL_SECONDS
 
 /** Tab / 优惠券监控默认每抓取多少次首页后执行一次全量抓取 */
 export const DEFAULT_TAB_FULL_SCAN_EVERY = 30

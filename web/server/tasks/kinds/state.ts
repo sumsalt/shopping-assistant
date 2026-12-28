@@ -165,7 +165,7 @@ export interface TabTaskState {
     couponId?: string
     /** 专题 ID（source=special 时必填） */
     specialId?: string
-    /** 创建时选中的活动模板 ID（3 折模板默认 30 秒检测） */
+    /** 创建时选中的活动模板 ID */
     templateId?: string
     interval: number
     duration: number

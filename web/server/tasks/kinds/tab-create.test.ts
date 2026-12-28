@@ -113,7 +113,7 @@ describe('tabDefinition.create 来源校验', () => {
     expect(fallback.config.sort).toBe(0)
   })
 
-  it('special 模式：名称以「3折」开头也不会误套 3 折模板 30 秒默认间隔', async () => {
+  it('special 模式：名称以「3折」开头也统一默认 60 秒', async () => {
     const state = await createdState({
       tabId: '622089',
       tabName: '3折超低价专题',
@@ -293,30 +293,30 @@ const makeRestoreRecord = (tabName: string, config: Record<string, unknown>) =>
     },
   }) as unknown as Parameters<NonNullable<typeof tabDefinition.restore>>[0]
 
-describe('3 折模板默认检测间隔', () => {
+describe('检测间隔统一默认 60 秒（不再区分 3 折模板）', () => {
   const restoreState = (tabName: string, config: Record<string, unknown>) => {
     const record = makeRestoreRecord(tabName, config)
     tabDefinition.restore!(record, 0)
     return record.state as TabTaskState
   }
 
-  it('传 3 折模板 ID 时未填间隔默认 30 秒，并记录 templateId', async () => {
+  it('传 3 折模板 ID 时未填间隔也默认 60 秒，并记录 templateId', async () => {
     const state = await createdState({
       tabId: '33713',
       tabName: '3折-19元封顶',
       config: { templateId: '108603' },
     })
     expect(state.config.templateId).toBe('108603')
-    expect(state.config.interval).toBe(30)
+    expect(state.config.interval).toBe(60)
   })
 
-  it('未传模板 ID 时按 Tab 名称前缀「3折」回退为 30 秒', async () => {
+  it('未传模板 ID 时按 Tab 名称前缀「3折」也不再特殊处理，默认 60 秒', async () => {
     const state = await createdState({ tabId: '33713', tabName: '3折-19元封顶', config: {} })
-    expect(state.config.interval).toBe(30)
+    expect(state.config.interval).toBe(60)
     expect(state.config.templateId).toBeUndefined()
   })
 
-  it('其他模板与优惠券仍默认 60 秒', async () => {
+  it('其他模板与优惠券同样默认 60 秒', async () => {
     const other = await createdState({
       tabId: '78823',
       tabName: '5折-39元封顶',
@@ -336,43 +336,52 @@ describe('3 折模板默认检测间隔', () => {
     const state = await createdState({
       tabId: '33713',
       tabName: '3折-19元封顶',
-      config: { templateId: '108603', interval: 60 },
+      config: { templateId: '108603', interval: 45 },
+    })
+    expect(state.config.interval).toBe(45)
+  })
+
+  it('normalizeInterval 支持自定义 fallback，默认回退 60 秒', () => {
+    expect(normalizeInterval(undefined)).toBe(60)
+    expect(normalizeInterval('abc')).toBe(60)
+    expect(normalizeInterval(0)).toBe(1)
+    expect(normalizeInterval(15)).toBe(15)
+  })
+
+  it('存量 3 折任务 restore 时把旧的 30 秒默认值迁回 60 秒', () => {
+    const state = restoreState('3折-19元封顶', { interval: 30, duration: 604800, fullScanEvery: 30 })
+    expect(state.config.interval).toBe(60)
+  })
+
+  it('带 templateId 的存量 3 折任务 restore 时同样迁回 60 秒', () => {
+    const state = restoreState('3折-19元封顶', {
+      templateId: '108603',
+      interval: 30,
+      duration: 604800,
+      fullScanEvery: 30,
     })
     expect(state.config.interval).toBe(60)
   })
 
-  it('normalizeInterval 支持按模板传入默认值', () => {
-    expect(normalizeInterval(undefined, 30)).toBe(30)
-    expect(normalizeInterval('abc', 30)).toBe(30)
-    expect(normalizeInterval(0, 30)).toBe(1)
-    expect(normalizeInterval(15, 30)).toBe(15)
-  })
-
-  it('存量 3 折任务 restore 时把旧默认 60 秒迁移到 30 秒', () => {
-    const state = restoreState('3折-19元封顶', { interval: 60, duration: 604800, fullScanEvery: 30 })
-    expect(state.config.interval).toBe(30)
-  })
-
-  it('带 templateId 的 3 折任务与普通任务 restore 不改显式间隔', () => {
-    const withId = restoreState('3折-19元封顶', {
-      templateId: '108603',
-      interval: 60,
+  it('3 折任务的显式非 30 秒间隔与非 3 折任务的 30 秒间隔都不改动', () => {
+    const custom = restoreState('3折-19元封顶', {
+      interval: 15,
       duration: 604800,
       fullScanEvery: 30,
     })
-    expect(withId.config.interval).toBe(60)
+    expect(custom.config.interval).toBe(15)
 
     const normal = restoreState('5折-39元封顶', {
-      interval: 60,
+      interval: 30,
       duration: 604800,
       fullScanEvery: 30,
     })
-    expect(normal.config.interval).toBe(60)
+    expect(normal.config.interval).toBe(30)
   })
 
-  it('无 fullScanEvery 的老 3 折任务 restore 时也迁移到 30 秒', () => {
-    const state = restoreState('3折-19元封顶', { interval: 60, duration: 604800 })
-    expect(state.config.interval).toBe(30)
+  it('无 fullScanEvery 的老 3 折任务 restore 时 30 秒迁回 60 秒', () => {
+    const state = restoreState('3折-19元封顶', { interval: 30, duration: 604800 })
+    expect(state.config.interval).toBe(60)
   })
 })
 

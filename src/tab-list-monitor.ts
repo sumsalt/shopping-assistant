@@ -201,9 +201,6 @@ export const MAX_TAB_FULL_SCAN_PAGE_COUNT = 200;
 export {
   DEFAULT_TAB_FULL_SCAN_EVERY,
   DEFAULT_TAB_INTERVAL_SECONDS,
-  DEFAULT_TAB_THREE_OFF_INTERVAL_SECONDS,
-  THREE_OFF_TEMPLATE_ID,
-  defaultTabIntervalFor,
 } from './contract/task';
 
 /**

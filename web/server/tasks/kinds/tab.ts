@@ -10,8 +10,6 @@ import {
   normalizeTabFullScanEvery,
   DEFAULT_TAB_INTERVAL_SECONDS,
   DEFAULT_TAB_FULL_SCAN_EVERY,
-  THREE_OFF_TEMPLATE_ID,
-  defaultTabIntervalFor,
   tabDedupeKey,
   getBatchOrderAdapter,
   placeBatchAutoOrder,
@@ -59,7 +57,7 @@ const LIST_EVENT_LIMIT = 5
 export const normalizePageSize = (value: unknown): number => Math.max(40, num(value, 40))
 
 /**
- * 检测间隔归一：最低 1 秒，未配置按 fallback（默认 60 秒，3 折模板 30 秒）
+ * 检测间隔归一：最低 1 秒，未配置按 fallback（默认统一 60 秒）
  *
  * Tab 监控常规轮次只抓首页，核心循环内部有请求闸门兜底。
  * 存量任务的 interval 可能为 0 / 负数，统一抬到 1，避免启动时校验失败。
@@ -93,25 +91,26 @@ const normalizeResetTimes = (value: unknown): string[] | undefined => {
   return unique.length > 0 ? unique.slice(0, 10) : undefined
 }
 
-/**
- * 默认检测间隔：专题监控固定 60 秒；Tab / 优惠券按活动模板判断，
- * 早期调用没传模板 ID 时按 Tab 名称前缀「3折」回退
- */
-const defaultIntervalFor = (
-  source: 'tab' | 'coupon' | 'special',
-  templateId: unknown,
-  tabName: unknown
-): number => {
-  if (source === 'special') return DEFAULT_TAB_INTERVAL_SECONDS
-  const id =
-    String(templateId ?? '').trim() ||
-    (String(tabName ?? '').trim().startsWith('3折') ? THREE_OFF_TEMPLATE_ID : '')
-  return defaultTabIntervalFor(id)
-}
+/** 3 折活动模板 ID（历史版本该模板默认 30 秒检测，现已统一 60 秒） */
+const LEGACY_THREE_OFF_TEMPLATE_ID = '108603'
+/** 3 折模板旧默认检测间隔（秒） */
+const LEGACY_THREE_OFF_INTERVAL_SECONDS = 30
 
-/** 已落盘任务按来源、模板 ID 或名称前缀判定默认检测间隔 */
-const defaultIntervalOfTask = (state: TabTaskState): number =>
-  defaultIntervalFor(state.config.source ?? 'tab', state.config.templateId, state.tab.name)
+/**
+ * 存量 3 折任务间隔迁移：旧版 3 折模板默认 30 秒，现统一为 60 秒。
+ *
+ * 只迁移仍为旧默认值 30 秒的 3 折任务（按模板 ID 或名称前缀识别，兼容老任务没落 templateId）；
+ * 用户显式填写的其他间隔保持不动。
+ */
+const migrateThreeOffInterval = (state: TabTaskState): void => {
+  if (state.config.interval !== LEGACY_THREE_OFF_INTERVAL_SECONDS) return
+  const isThreeOff =
+    String(state.config.templateId ?? '').trim() === LEGACY_THREE_OFF_TEMPLATE_ID ||
+    String(state.tab?.name ?? '').trim().startsWith('3折')
+  if (isThreeOff) {
+    state.config.interval = DEFAULT_TAB_INTERVAL_SECONDS
+  }
+}
 
 export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   kind: KIND,
@@ -171,7 +170,7 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
     }
 
     const templateId = String(body?.config?.templateId ?? body?.templateId ?? '').trim()
-    const defaultInterval = defaultIntervalFor(source, templateId, body?.tabName)
+    const defaultInterval = DEFAULT_TAB_INTERVAL_SECONDS
 
     void user
 
@@ -261,17 +260,18 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
       state.config.pageSize = pageSize
     }
 
-    // 检测间隔默认值按模板区分：3 折模板 30 秒，其他 Tab 与优惠券 60 秒
-    const defaultInterval = defaultIntervalOfTask(state)
+    // 检测间隔统一默认 60 秒；存量 3 折任务旧的 30 秒默认值启动时迁回 60 秒
+    migrateThreeOffInterval(state)
+    const defaultInterval = DEFAULT_TAB_INTERVAL_SECONDS
 
     // 老任务迁移：旧策略是「每轮扫多页 + 有新品触发全量」，
-    // 统一切到新节奏：按模板默认间隔抓首页，每 30 次首页全量一次
+    // 统一切到新节奏：按默认间隔抓首页，每 30 次首页全量一次
     if (state.config.fullScanEvery === undefined) {
       state.config.interval = defaultInterval
       delete (state.config as { scanPages?: number }).scanPages
     }
 
-    // 检测间隔同样归一：老任务可能落盘 0 / 负数，抬到 1 秒再交给核心循环；未配置按模板默认
+    // 检测间隔归一：老任务可能落盘 0 / 负数，抬到 1 秒再交给核心循环；未配置按默认 60 秒
     const interval = normalizeInterval(state.config.interval, defaultInterval)
     if (state.config.interval !== interval) {
       state.config.interval = interval
@@ -688,16 +688,8 @@ export const tabDefinition: TaskKindDefinition<TabTaskState> = {
   },
 
   restore(record) {
-    // 3 折模板默认间隔由 60 秒调整为 30 秒：未记录 templateId 的存量任务
-    // 仍为旧默认 60 秒时迁移；带 templateId 的任务显式配置保留
-    const defaultInterval = defaultIntervalOfTask(record.state)
-    if (
-      !record.state.config.templateId &&
-      record.state.config.interval === DEFAULT_TAB_INTERVAL_SECONDS &&
-      defaultInterval !== DEFAULT_TAB_INTERVAL_SECONDS
-    ) {
-      record.state.config.interval = defaultInterval
-    }
+    // 检测间隔已统一默认 60 秒：存量 3 折任务旧的 30 秒默认值迁回 60 秒
+    migrateThreeOffInterval(record.state)
     // 已移除的「逐轮对比」模式字段直接清掉
     if ('mode' in record.state.config) {
       delete (record.state.config as { mode?: unknown }).mode

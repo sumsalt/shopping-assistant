@@ -2,7 +2,7 @@
  * Tab 监控任务管理组合式函数
  */
 
-import { defaultTabIntervalFor } from '@core/contract'
+import { DEFAULT_TAB_INTERVAL_SECONDS } from '@core/contract'
 import { useTaskSubmit } from './useTaskSubmit'
 
 // Tab 监控配置类型
@@ -15,7 +15,7 @@ interface TabMonitorConfig {
   pageSize?: number
   /** 每抓取多少次首页后执行一次全量抓取，默认 30 次 */
   fullScanEvery?: number
-  /** 活动模板 ID（3 折模板 108603 下默认 30 秒检测） */
+  /** 活动模板 ID */
   templateId?: string
   sort?: number
   minPrice?: number
@@ -96,7 +96,7 @@ export const useTabMonitor = () => {
       tabName: config.tabName,
       interval:
         config.interval ||
-        (isSpecial ? 60 : defaultTabIntervalFor(config.templateId)), // 默认 60 秒（3 折模板 30 秒）
+        DEFAULT_TAB_INTERVAL_SECONDS, // 统一默认 60 秒
       duration: config.duration || 7 * 24 * 60 * 60, // 默认 7 天
       page: config.page || 1,
       // 优惠券接口抓包每页 40 条，默认按 40；专题按 40；Tab 维持 20
