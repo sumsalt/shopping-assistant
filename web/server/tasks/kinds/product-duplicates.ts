@@ -7,7 +7,7 @@
 
 import type { TaskDuplicateBrief, TaskDuplicateCheckPayload } from '@core/contract'
 import type { TaskRecordBase } from '../engine/types'
-import { egressIpLabel, egressIpOfAccountId } from '../../utils/taskEgressIp'
+import { egressIpLabel, egressIpOfTask } from '../../utils/taskEgressIp'
 
 export interface ProductRefInput {
   productId?: unknown
@@ -51,7 +51,7 @@ export const findProductDuplicates = <S>({
     }
     if (productDedupeKey(state.product) !== key) continue
 
-    const itemEgressIp = egressIpOfAccountId(item.accountId)
+    const itemEgressIp = egressIpOfTask(item)
     const brief: TaskDuplicateBrief = {
       id: item.id,
       ...(state.product?.productName ? { productName: state.product.productName } : {}),

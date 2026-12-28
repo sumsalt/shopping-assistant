@@ -12,7 +12,7 @@ import type { TaskCreatedPayload, TaskDetailPayload, TaskListPayload } from '@co
 import { createErrorResponse, createSuccessResponse, ErrorCode } from '../../utils/response'
 import { getCurrentUser } from '../../utils/session'
 import { ingressKeyOf, resolveIngress } from '../../utils/networkAddresses'
-import { activeAccountIdForIngress } from '../../utils/accountBindings'
+import { activeAccountIdForIngress, collectionAccountIdForIngress } from '../../utils/accountBindings'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
 import { egressIpOfAccountId } from '../../utils/taskEgressIp'
 import type { TaskService } from './service'
@@ -78,16 +78,23 @@ export const listTaskHandler = <S>(service: TaskService<S>) =>
 
     const { ingress, activeAccountId } = await requestIngress(event)
     const tasks = service.list(user.username, { activeAccountId })
-    // 与创建查重同源：按当前入口的当前账号算出口 IP，供前端默认筛选当前出口
+    // 与创建查重同源：按当前入口的关联账号算出口 IP，供前端默认筛选当前出口
+    // 价格 / 到货监控默认走收藏夹通道，取该入口的收藏夹账号；其余取当前激活账号
+    const ingressKey = ingressKeyOf(ingress.publicIp)
     const currentAccountId = resolveCurrentTaskAccount(
       user.username,
       'normal',
-      ingressKeyOf(ingress.publicIp)
+      ingressKey
     ).accountId
+    const isCollectionPreferred =
+      service.definition.kind === 'price' || service.definition.kind === 'stock'
+    const egressAccountId = isCollectionPreferred
+      ? collectionAccountIdForIngress(ingressKey) || currentAccountId
+      : currentAccountId
     const payload: TaskListPayload = {
       tasks,
       total: tasks.length,
-      currentEgressIp: egressIpOfAccountId(currentAccountId),
+      currentEgressIp: egressIpOfAccountId(egressAccountId),
     }
     return createSuccessResponse(payload)
   })

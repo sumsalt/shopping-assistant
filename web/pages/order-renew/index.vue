@@ -130,8 +130,8 @@ const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuer
   stopAllRunning, restartAllRunning, restartAllStopped,
   runningInView, stoppedInView, terminalInView,
   isBulkStopping, isBulkRestarting, isBulkRestartingStopped,
-  resetFilters } =
-  useTaskList(taskEndpoint('renew'))
+  egressFilter, egressOptions, egressFilterEnabled, resetFilters } =
+  useTaskList(taskEndpoint('renew'), { withEgressFilter: true, defaultEgress: 'all' })
 
 const confirmDialog = useConfirmDialog()
 const showCreateDialog = ref(false)

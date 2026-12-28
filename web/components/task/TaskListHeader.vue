@@ -141,7 +141,7 @@ const props = withDefaults(
     deletableCount?: number
     /** 批量请求进行中 */
     batchBusy?: boolean
-    /** 是否显示出口筛选（价格监控 / 到货监控开启） */
+    /** 是否显示出口筛选（全部任务列表页开启） */
     showEgressFilter?: boolean
     /** 出口筛选值：'all' 全部出口，其余为出口 IP 标识 */
     egressFilter?: TaskEgressFilter

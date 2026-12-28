@@ -30,8 +30,10 @@ import {
 import { useToast } from '@/composables/useToast'
 
 export interface TaskListOptions {
-  /** 是否启用出口筛选（价格监控 / 到货监控使用） */
+  /** 是否启用出口筛选（全部任务列表页使用） */
   withEgressFilter?: boolean
+  /** 出口筛选默认值：'current' 默认选中当前出口（价格 / 到货监控），'all' 默认全部出口，缺省 'current' */
+  defaultEgress?: 'current' | 'all'
 }
 
 export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
@@ -54,7 +56,9 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
   /** 本次请求入口的当前账号出口 IP，来自列表接口，与创建查重同源 */
   const currentEgressIp = ref('')
   /** 出口筛选：'' 表示尚未初始化，首次拉到列表后默认选中当前出口；'all' 表示全部出口 */
-  const egressFilter = ref<TaskEgressFilter>('')
+  const egressFilter = ref<TaskEgressFilter>(
+    options.withEgressFilter && options.defaultEgress === 'all' ? ALL_EGRESS_FILTER : ''
+  )
   /** 出口筛选后的范围：后续状态、账号、搜索都在此范围上继续过滤 */
   const egressScopedTasks = computed(() =>
     egressFilterEnabled.value ? filterTasksByEgress(tasks.value, egressFilter.value) : tasks.value
@@ -112,12 +116,15 @@ export const useTaskList = (baseUrl: string, options: TaskListOptions = {}) => {
     )
   )
 
-  /** 清空全部筛选条件；出口筛选回到页面默认值（价格/到货默认当前出口） */
+  /** 清空全部筛选条件；出口筛选回到页面默认值（默认当前出口或全部出口） */
   const resetFilters = (): void => {
     statusFilter.value = 'all'
     accountFilter.value = 'all'
     searchQuery.value = ''
-    egressFilter.value = currentEgressIp.value || ALL_EGRESS_FILTER
+    egressFilter.value =
+      options.defaultEgress === 'all'
+        ? ALL_EGRESS_FILTER
+        : currentEgressIp.value || ALL_EGRESS_FILTER
   }
 
   /** 批量删除：只允许操作已结束（完成 / 停止）的任务，运行中的不参与勾选 */

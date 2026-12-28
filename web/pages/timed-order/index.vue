@@ -153,8 +153,8 @@ const {
   isBulkStopping,
   isBulkRestarting,
   isBulkRestartingStopped,
-  resetFilters,
-} = useTaskList(taskEndpoint('timed-order'))
+  egressFilter, egressOptions, egressFilterEnabled, resetFilters,
+} = useTaskList(taskEndpoint('timed-order'), { withEgressFilter: true, defaultEgress: 'all' })
 
 const confirmDialog = useConfirmDialog()
 

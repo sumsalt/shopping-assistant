@@ -13,7 +13,12 @@ vi.mock('./egressStore', () => ({
   listEgressRoutes: () => Object.values(state.routes),
 }))
 
-import { DEFAULT_EGRESS_IP, egressIpLabel, egressIpOfAccountId } from './taskEgressIp'
+import {
+  DEFAULT_EGRESS_IP,
+  egressIpLabel,
+  egressIpOfAccountId,
+  egressIpOfTask,
+} from './taskEgressIp'
 
 describe('账号出口 IP', () => {
   beforeEach(() => {
@@ -47,6 +52,27 @@ describe('账号出口 IP', () => {
     expect(egressIpOfAccountId('')).toBe(DEFAULT_EGRESS_IP)
     expect(egressIpOfAccountId(undefined)).toBe(DEFAULT_EGRESS_IP)
     expect(egressIpOfAccountId('missing')).toBe(DEFAULT_EGRESS_IP)
+  })
+
+  it('任务出口：收藏夹通道取收藏夹账号的出口，普通通道取任务账号的出口', () => {
+    expect(
+      egressIpOfTask({
+        accountId: 'acc-local',
+        state: { collection: { accountId: 'acc-sh' } },
+      })
+    ).toBe('43.143.118.204')
+    expect(egressIpOfTask({ accountId: 'acc-local' })).toBe('10.0.0.6')
+    expect(egressIpOfTask({ accountId: 'acc-none' })).toBe(DEFAULT_EGRESS_IP)
+  })
+
+  it('收藏夹账号缺失时回退任务账号，收藏夹账号不存在时归到默认出口', () => {
+    expect(egressIpOfTask({ accountId: 'acc-local', state: { collection: {} } })).toBe('10.0.0.6')
+    expect(
+      egressIpOfTask({
+        accountId: 'acc-local',
+        state: { collection: { accountId: 'missing' } },
+      })
+    ).toBe(DEFAULT_EGRESS_IP)
   })
 
   it('展示文案：默认出口翻译成中文，命中线路时展示线路名称', () => {

@@ -29,7 +29,7 @@ import { ErrorCode } from '../../utils/response'
 import { resolveAdapterConfigForUser } from '../../utils/adapterConfig'
 import { ingressKeyOf } from '../../utils/networkAddresses'
 import { resolveCurrentTaskAccount } from '../../utils/taskAccount'
-import { egressIpLabel, egressIpOfAccountId } from '../../utils/taskEgressIp'
+import { egressIpLabel, egressIpOfTask } from '../../utils/taskEgressIp'
 import { ensureAutoRenewFromOrder } from '../auto-renew'
 import { TaskApiError, makeEvent } from '../engine/types'
 import type { TaskKindDefinition, TaskRecordBase, TaskRunContext } from '../engine/types'
@@ -389,13 +389,13 @@ export const stockDefinition: TaskKindDefinition<StockTaskState> = {
     // 只在同出口 IP 内查重：不同出口允许监控同一商品（前端创建前会二次确认）。
     // 商品键按货号去重（重新上架会换 productId 但货号不变），无货号退回 productId。
     const key = productDedupeKey(record.state.product)
-    const egressIp = egressIpOfAccountId(record.accountId)
+    const egressIp = egressIpOfTask(record)
     const duplicate = all.find(
       item =>
         item.userId === record.userId &&
         item.status === 'running' &&
         productDedupeKey((item.state as StockTaskState).product) === key &&
-        egressIpOfAccountId(item.accountId) === egressIp
+        egressIpOfTask(item) === egressIp
     )
     if (duplicate) {
       throw new TaskApiError(

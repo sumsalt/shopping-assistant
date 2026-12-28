@@ -9,7 +9,8 @@ import { withEmailOrigin } from '@core'
 import type { TaskDuplicateCheckPayload, TaskSummary } from '@core/contract'
 import { describeTaskAccount, resolveCurrentTaskAccount, resolveTaskEgress } from '../../utils/taskAccount'
 import { ingressKeyOf } from '../../utils/networkAddresses'
-import { egressIpLabel, egressIpOfAccountId } from '../../utils/taskEgressIp'
+import { collectionAccountIdForIngress } from '../../utils/accountBindings'
+import { egressIpLabel, egressIpOfAccountId, egressIpOfTask } from '../../utils/taskEgressIp'
 import { ErrorCode } from '../../utils/response'
 import { generateTaskId, TaskRegistry } from './registry'
 import { listRunningTasks } from './store'
@@ -99,9 +100,14 @@ export class TaskService<S> {
     if (!product?.productId && !product?.productNo) {
       throw new TaskApiError(ErrorCode.INVALID_PARAMS, '缺少商品信息')
     }
-    // 与创建时解析账号的口径一致：按当前入口找当前激活账号，再由账号算出口 IP
+    // 与创建时解析账号的口径一致：按当前入口找关联账号，再由账号算出口 IP
+    // 收藏夹通道取该入口的收藏夹账号，普通通道取当前激活账号
     const ingressKey = ingressKeyOf(input.ingress?.publicIp)
-    const accountId = resolveCurrentTaskAccount(input.user.username, 'normal', ingressKey).accountId
+    const channel = input.body?.config?.channel === 'collection' ? 'collection' : 'normal'
+    const accountId =
+      channel === 'collection'
+        ? collectionAccountIdForIngress(ingressKey)
+        : resolveCurrentTaskAccount(input.user.username, 'normal', ingressKey).accountId
     const egressIp = egressIpOfAccountId(accountId)
     if (!this.definition.findDuplicates) {
       return {
@@ -165,13 +171,13 @@ export class TaskService<S> {
     const view = this.definition.project(record, options)
     const account = describeTaskAccount(record.userId, record.accountId, options.activeAccountId)
     const egress = resolveTaskEgress(record)
-    const egressIp = egressIpOfAccountId(record.accountId)
+    const egressIp = egressIpOfTask(record)
     return {
       ...view,
       ...(account ? { account } : {}),
       ...(egress.egressKey ? { egressKey: egress.egressKey } : {}),
       ...(egress.localAddress ? { localAddress: egress.localAddress } : {}),
-      // 出口筛选与创建查重统一按任务账号算出口 IP
+      // 出口筛选与创建查重统一按任务关联账号算出口 IP（收藏夹通道取收藏夹账号）
       egressIp,
       egressLabel: egressIpLabel(egressIp),
     }

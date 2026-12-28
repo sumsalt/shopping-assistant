@@ -449,8 +449,8 @@ const { tasks, isLoading, error, busyId, statusFilter, accountFilter, searchQuer
   stopAllRunning, restartAllStopped,
   runningInView, stoppedInView, terminalInView,
   isBulkStopping, isBulkRestarting, isBulkRestartingStopped,
-  resetFilters } =
-  useTaskList(taskEndpoint('tab'))
+  egressFilter, egressOptions, egressFilterEnabled, resetFilters } =
+  useTaskList(taskEndpoint('tab'), { withEgressFilter: true, defaultEgress: 'all' })
 const { fetchSeenProducts } = useTabSeen()
 const { isMobileViewport, openYishouProduct } = useYishouApp()
 const { danger: confirmDelete, warning: confirmRestart, confirm } = useConfirmDialog()
