@@ -147,6 +147,8 @@ export interface OrderRenewMonitorResult {
   checkCount: number;
   /** 累计扫描到的待支付订单数 */
   scannedCount: number;
+  /** 最近一次扫描到的待付款订单数（当前待付款单量） */
+  waitPayCount: number;
   /** 累计成功续期次数 */
   renewedCount: number;
   /** 累计跳过次数（时间充足 / 已过期 / 冷却中 / 无快递 / 无地址 / 已结束） */
@@ -249,6 +251,7 @@ export const createCancellableOrderRenewMonitor = (
   const result: OrderRenewMonitorResult = {
     checkCount: 0,
     scannedCount: 0,
+    waitPayCount: 0,
     renewedCount: 0,
     skippedCount: 0,
     finishedCount: 0,
@@ -389,6 +392,7 @@ export const createCancellableOrderRenewMonitor = (
       try {
         const scanned = await scanWaitPayOrders(adapter, maxPages, maxOrders, gapMs, signal);
         result.scannedCount += scanned.length;
+        result.waitPayCount = scanned.length;
 
         /**
          * 剩余越少越先续

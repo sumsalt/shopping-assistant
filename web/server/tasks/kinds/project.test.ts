@@ -253,6 +253,8 @@ describe('任务视图投影', () => {
     expect(summary.target).toMatchObject({ type: 'account', name: '主号', subtitle: '166****' })
     expect(summary.badges[0].text).toBe('自动创建')
     expect(summary.events[0].orderSn).toBe('SN2')
+    // 老数据没有 waitPayCount 时展示 0 笔待付款
+    expect(summary.stats.find(s => s.key === 'waitPay')).toMatchObject({ value: 0, tone: 'neutral' })
   })
 
   it('列表只返回最近 5 条事件，详情返回全部', () => {
@@ -273,6 +275,23 @@ describe('任务视图投影', () => {
     const record = base({ state })
     expect(priceDefinition.project(record).events).toHaveLength(5)
     expect(priceDefinition.project(record, { full: true }).events).toHaveLength(8)
+  })
+
+  it('renew：展示当前待付款订单数，有单时用提醒色', () => {
+    const state: RenewTaskState = {
+      account: { id: 'acc1', phone: '', title: '主号' },
+      source: 'manual',
+      config: { duration: 43200 },
+      checkCount: 1,
+      scannedCount: 3,
+      waitPayCount: 3,
+      renewedCount: 0,
+      skippedCount: 0,
+      finishedCount: 0,
+      events: [],
+    }
+    const summary = renewDefinition.project(base({ kind: 'renew', state }))
+    expect(summary.stats.find(s => s.key === 'waitPay')).toMatchObject({ value: 3, tone: 'warning' })
   })
 
   it('续期记录逐条保留：同一订单多次续期不会被合并', () => {

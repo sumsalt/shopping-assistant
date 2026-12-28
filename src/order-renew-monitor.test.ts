@@ -138,6 +138,24 @@ describe('扫描周期', () => {
     await monitor.promise
     expect(adapter.getOrderList).toHaveBeenCalledTimes(2)
   })
+
+  it('waitPayCount 反映最近一轮扫描到的待付款订单数', async () => {
+    const adapter = makeAdapter()
+    adapter.getOrderList.mockResolvedValueOnce(pageResult([order('A', 600), order('B', 600)]))
+    const onResult = vi.fn()
+    const monitor = createCancellableOrderRenewMonitor(adapter, { ...defaultConfig, duration: 1000 }, onResult)
+
+    await vi.advanceTimersByTimeAsync(0)
+    expect(onResult.mock.calls[0][0].waitPayCount).toBe(2)
+
+    // 第二轮只剩 1 笔待付款（另一笔已付款或关闭）
+    adapter.getOrderList.mockResolvedValue(pageResult([order('B', 600)]))
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(onResult.mock.calls[1][0].waitPayCount).toBe(1)
+
+    monitor.controller.abort()
+    await monitor.promise
+  })
 })
 
 describe('翻页', () => {
@@ -187,6 +205,7 @@ describe('翻页', () => {
     expect(adapter.getOrderList).toHaveBeenCalledTimes(2)
     expect(adapter.getOrderList).toHaveBeenNthCalledWith(2, 2, RENEW_PAGE_SIZE, 'wait_pay')
     expect(result.scannedCount).toBe(13)
+    expect(result.waitPayCount).toBe(13)
     expect(adapter.confirmWaitPayOrder).toHaveBeenCalledTimes(13)
     expect(result.renewedCount).toBe(13)
     expect(new Set(result.recentRenewals.map(r => r.orderSn)).size).toBe(13)

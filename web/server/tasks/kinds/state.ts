@@ -238,6 +238,8 @@ export interface TabTaskState {
   }
   checkCount: number
   scannedCount: number
+  /** 最近一次扫描到的待付款订单数（当前待付款单量） */
+  waitPayCount?: number
   renewedCount: number
   skippedCount: number
   finishedCount: number

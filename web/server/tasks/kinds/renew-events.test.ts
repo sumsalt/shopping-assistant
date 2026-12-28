@@ -16,6 +16,7 @@ vi.mock('@core', () => ({
     onProgress({
       checkCount: 1,
       scannedCount: 1,
+      waitPayCount: 2,
       renewedCount: 1,
       skippedCount: 0,
       finishedCount: 0,
@@ -95,5 +96,7 @@ describe('续期事件写回', () => {
     // 累计统计同样保留历史值
     expect(record.state.checkCount).toBe(4)
     expect(record.state.renewedCount).toBe(3)
+    // 待付款单量取最近一次扫描结果
+    expect(record.state.waitPayCount).toBe(2)
   })
 })

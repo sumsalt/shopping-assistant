@@ -197,6 +197,7 @@ export const renewDefinition: TaskKindDefinition<RenewTaskState> = {
         config: { duration },
         checkCount: 0,
         scannedCount: 0,
+        waitPayCount: 0,
         renewedCount: 0,
         skippedCount: 0,
         finishedCount: 0,
@@ -234,6 +235,9 @@ export const renewDefinition: TaskKindDefinition<RenewTaskState> = {
       result => {
         state.checkCount = base.checkCount + result.checkCount
         state.scannedCount = base.scannedCount + result.scannedCount
+        if (result.waitPayCount !== undefined) {
+          state.waitPayCount = result.waitPayCount
+        }
         state.renewedCount = base.renewedCount + result.renewedCount
         state.skippedCount = base.skippedCount + result.skippedCount
         state.finishedCount = base.finishedCount + result.finishedCount
@@ -287,6 +291,12 @@ export const renewDefinition: TaskKindDefinition<RenewTaskState> = {
         { text: '每分钟扫描', tone: 'neutral' },
       ],
       stats: [
+        {
+          key: 'waitPay',
+          label: '笔待付款',
+          value: state.waitPayCount ?? 0,
+          tone: (state.waitPayCount ?? 0) > 0 ? 'warning' : 'neutral',
+        },
         { key: 'checks', label: '轮扫描', value: state.checkCount },
         { key: 'scanned', label: '单扫过', value: state.scannedCount },
         {
@@ -334,6 +344,7 @@ export const renewDefinition: TaskKindDefinition<RenewTaskState> = {
         config: state.config,
         checkCount: 0,
         scannedCount: 0,
+        waitPayCount: 0,
         renewedCount: 0,
         skippedCount: 0,
         finishedCount: 0,
