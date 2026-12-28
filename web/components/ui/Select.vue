@@ -158,6 +158,18 @@ const optionClasses = (option: SelectOption<T>, index: number) => {
   return 'text-gray-700 hover:bg-gray-50'
 }
 
+/** 选项文案自然宽度：避免面板被触发按钮宽度限制而截断长选项（如出口线路名称） */
+const measureContentWidth = (): number => {
+  const list = panelEl.value?.querySelector('[role="listbox"]')
+  if (!list) return 0
+  let max = 0
+  list.querySelectorAll<HTMLElement>('[role="option"] .truncate').forEach(el => {
+    max = Math.max(max, el.scrollWidth)
+  })
+  // 选项左右内边距 24px + 右侧勾选图标 16px + 间距 8px
+  return max > 0 ? max + 48 : 0
+}
+
 /** 计算面板位置：默认向下展开，下方空间不足时向上 */
 const updatePosition = () => {
   const trigger = triggerEl.value
@@ -169,7 +181,7 @@ const updatePosition = () => {
   const viewportPadding = 8
   // 工具栏里的短按钮（如「最近更新」）按时宽会截断选项文案，给一个最小面板宽度
   const width = Math.min(
-    Math.max(rect.width, 180),
+    Math.max(rect.width, 180, measureContentWidth()),
     window.innerWidth - viewportPadding * 2
   )
 
