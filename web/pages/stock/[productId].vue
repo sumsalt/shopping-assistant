@@ -185,11 +185,11 @@
               </UiButton>
 
               <UiButton
-                variant="danger"
+                :variant="orderUnavailable ? 'muted' : 'danger'"
                 size="sm"
                 :loading="isOrdering"
                 :disabled="isOrdering"
-                :title="!skuResult.inStock ? `${skuResult.stockMessage}（页面库存可能未更新，仍可尝试下单）` : ''"
+                :title="orderUnavailable ? `${orderUnavailableReason}（页面库存可能未更新，仍可尝试下单）` : ''"
                 @click="handleManualOrder"
               >
                 <svg class="w-4 h-4 mr-1" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -526,6 +526,21 @@ const collectionBusy = computed(() => {
 const toast = useToast()
 const { confirm: confirmDialog } = useConfirmDialog()
 const isOrdering = ref(false)
+
+/** 页面库存快照显示无货时按钮置灰，但仍可点击尝试（服务端会重新拉实时详情判断） */
+const orderUnavailable = computed(() => {
+  const result = skuResult.value
+  if (!result) return false
+  return !result.inStock || result.inStockSkuCount <= 0
+})
+
+const orderUnavailableReason = computed(() => {
+  const result = skuResult.value
+  if (!result) return ''
+  if (!result.inStock) return result.stockMessage || '商品当前不可下单'
+  if (result.inStockSkuCount <= 0) return '当前没有有货的规格'
+  return ''
+})
 
 // 到货监控配置弹窗（监控时长、是否自动下单都在弹窗里设置）
 const showStockMonitorDialog = ref(false)

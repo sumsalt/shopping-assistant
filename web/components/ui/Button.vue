@@ -41,7 +41,7 @@
 <script setup lang="ts">
 // 组件属性定义
 interface Props {
-  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger'
+  variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'muted'
   size?: 'xs' | 'sm' | 'md' | 'lg'
   type?: 'button' | 'submit' | 'reset'
   disabled?: boolean
@@ -76,6 +76,7 @@ const variantClasses: Record<string, string> = {
   outline: 'border-2 border-gray-300 text-gray-700 hover:bg-gray-50 focus:ring-gray-500 disabled:border-gray-200 disabled:text-gray-400',
   ghost: 'text-gray-700 hover:bg-gray-100 focus:ring-gray-500 disabled:text-gray-400',
   danger: 'bg-red-600 text-white hover:bg-red-700 focus:ring-red-500 disabled:bg-red-300',
+  muted: 'bg-gray-300 text-gray-700 hover:bg-gray-400 focus:ring-gray-400 disabled:bg-gray-200'
 }
 
 // 尺寸样式映射
