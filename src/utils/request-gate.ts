@@ -120,9 +120,10 @@ const options: GateOptions = {
   ipIntervalMs: readEnvInt('GATE_IP_INTERVAL_MS', 2_000),
   uidIntervalMs: readEnvInt('GATE_UID_INTERVAL_MS', 2_000),
   // 排队上限：正常排队时长 = 间隔 × 队列深度，实测队列深度只有个位数，
-  // 1 秒间隔下最坏也就十几秒；60 秒已经覆盖「间隔 5 秒的夜间窗口 + 十几条排队」。
-  // 超过 60 秒还没拿到令牌，说明桶已经不正常，继续等只会把故障拖成订单过期（旧上限是 10 分钟）。
-  maxWaitMs: readEnvInt('GATE_MAX_WAIT_MS', 60_000),
+  // 1 秒间隔下最坏也就十几秒；120 秒可以覆盖「专题任务首轮多页初始化 + 多个任务同时恢复」
+  // 这类短时集中排队（60 秒曾在专题初始化期间造成批量初始化超时）。
+  // 超过 120 秒还没拿到令牌，说明桶已经不正常，继续等只会把故障拖成订单过期（旧上限是 10 分钟）。
+  maxWaitMs: readEnvInt('GATE_MAX_WAIT_MS', 120_000),
   windows: [],
   ipAliases: {},
 };
