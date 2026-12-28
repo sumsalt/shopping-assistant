@@ -10,6 +10,7 @@ vi.mock('./accountStore', () => ({
 }))
 vi.mock('./egressStore', () => ({
   getEgressRoute: (key: string) => state.routes[key] ?? null,
+  listEgressRoutes: () => Object.values(state.routes),
 }))
 
 import { DEFAULT_EGRESS_IP, egressIpLabel, egressIpOfAccountId } from './taskEgressIp'
@@ -23,8 +24,9 @@ describe('账号出口 IP', () => {
       'acc-none': { id: 'acc-none' },
     }
     state.routes = {
-      sh: { key: 'sh', name: '上海', expectedIp: '43.143.118.204', enabled: true },
+      sh: { key: 'sh', name: '上海 43.143.118.204', expectedIp: '43.143.118.204', enabled: true },
       plain: { key: 'plain', name: '无期望 IP', expectedIp: '', enabled: true },
+      nameless: { key: 'nameless', name: '', expectedIp: '9.9.9.9', enabled: true },
     }
   })
 
@@ -47,9 +49,15 @@ describe('账号出口 IP', () => {
     expect(egressIpOfAccountId('missing')).toBe(DEFAULT_EGRESS_IP)
   })
 
-  it('展示文案把默认出口翻译成中文', () => {
+  it('展示文案：默认出口翻译成中文，命中线路时展示线路名称', () => {
     expect(egressIpLabel(DEFAULT_EGRESS_IP)).toBe('默认出口')
     expect(egressIpLabel('')).toBe('默认出口')
-    expect(egressIpLabel('43.143.118.204')).toBe('43.143.118.204')
+    expect(egressIpLabel('43.143.118.204')).toBe('上海 43.143.118.204')
+    expect(egressIpLabel('plain')).toBe('无期望 IP')
+  })
+
+  it('线路未命名或匹配不到线路时回退为 IP', () => {
+    expect(egressIpLabel('9.9.9.9')).toBe('9.9.9.9')
+    expect(egressIpLabel('10.0.0.6')).toBe('10.0.0.6')
   })
 })

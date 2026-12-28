@@ -126,7 +126,7 @@ export interface TaskEgressOption {
   count: number
 }
 
-/** 出口展示文案：默认出口单独展示，避免把 default 暴露给用户 */
+/** 出口展示文案：默认出口单独展示，避免把 default 暴露给用户；其余回退 IP */
 export const egressIpLabel = (ip?: string): string => {
   const value = String(ip || '').trim()
   return !value || value === DEFAULT_EGRESS_IP ? '默认出口' : value
@@ -136,15 +136,23 @@ export const egressIpLabel = (ip?: string): string => {
 export const taskEgressIp = (task: TaskSummary): string =>
   String(task.egressIp || '').trim() || DEFAULT_EGRESS_IP
 
-/** 从任务列表聚合出口筛选项，按任务数降序 */
+/** 任务所属出口的展示名：优先用服务端给出的线路名称，缺失时回退出口 IP 文案 */
+export const taskEgressLabel = (task: TaskSummary): string => {
+  const label = String(task.egressLabel || '').trim()
+  return label || egressIpLabel(taskEgressIp(task))
+}
+
+/** 从任务列表聚合出口筛选项，按任务数降序；选项展示出口线路名称 */
 export const collectEgressOptions = (tasks: TaskSummary[]): TaskEgressOption[] => {
-  const counter = new Map<string, number>()
+  const counter = new Map<string, { label: string; count: number }>()
   for (const task of tasks) {
     const ip = taskEgressIp(task)
-    counter.set(ip, (counter.get(ip) || 0) + 1)
+    const entry = counter.get(ip)
+    if (entry) entry.count += 1
+    else counter.set(ip, { label: taskEgressLabel(task), count: 1 })
   }
   return [...counter.entries()]
-    .map(([value, count]) => ({ value, label: egressIpLabel(value), count }))
+    .map(([value, { label, count }]) => ({ value, label, count }))
     .sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0))
 }
 

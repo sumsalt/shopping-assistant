@@ -165,13 +165,15 @@ export class TaskService<S> {
     const view = this.definition.project(record, options)
     const account = describeTaskAccount(record.userId, record.accountId, options.activeAccountId)
     const egress = resolveTaskEgress(record)
+    const egressIp = egressIpOfAccountId(record.accountId)
     return {
       ...view,
       ...(account ? { account } : {}),
       ...(egress.egressKey ? { egressKey: egress.egressKey } : {}),
       ...(egress.localAddress ? { localAddress: egress.localAddress } : {}),
       // 出口筛选与创建查重统一按任务账号算出口 IP
-      egressIp: egressIpOfAccountId(record.accountId),
+      egressIp,
+      egressLabel: egressIpLabel(egressIp),
     }
   }
 

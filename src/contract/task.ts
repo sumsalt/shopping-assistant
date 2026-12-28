@@ -253,6 +253,8 @@ export interface TaskSummary {
   localAddress?: string
   /** 任务账号对应的出口 IP 标识（未绑定出口时为 default），与创建查重口径一致 */
   egressIp?: string
+  /** 出口展示名（出口线路名称；默认出口 / 未匹配线路时回退 IP） */
+  egressLabel?: string
 }
 
 /** 创建前查重结果里的同类任务摘要 */
@@ -261,7 +263,7 @@ export interface TaskDuplicateBrief {
   productName?: string
   /** 任务账号的出口 IP（未绑定出口时为 default） */
   egressIp: string
-  /** 出口展示名（默认出口 / IP） */
+  /** 出口展示名（出口线路名称 / 默认出口 / 未匹配线路时回退 IP） */
   egressLabel: string
 }
 

@@ -8,7 +8,7 @@
 
 import { DEFAULT_EGRESS_IP } from '@core/contract'
 import { getAccount } from './accountStore'
-import { getEgressRoute } from './egressStore'
+import { getEgressRoute, listEgressRoutes } from './egressStore'
 
 export { DEFAULT_EGRESS_IP }
 
@@ -32,9 +32,19 @@ export const egressIpOfAccountId = (accountId?: string): string => {
   return DEFAULT_EGRESS_IP
 }
 
-/** 出口 IP 展示文案：默认出口单独展示，避免把 default 暴露给用户 */
+/**
+ * 出口 IP 展示文案
+ *
+ * 默认出口单独展示；能匹配到出口线路（按期望 IP 或线路 key）时展示线路名称，
+ * 未配置名称或匹配不到时回退为 IP 本身。
+ */
 export const egressIpLabel = (ip?: string): string => {
   const value = String(ip || '').trim()
   if (!value || value === DEFAULT_EGRESS_IP) return '默认出口'
-  return value
+  const route = listEgressRoutes().find(item => {
+    const expectedIp = String(item.expectedIp || '').trim()
+    return expectedIp ? expectedIp === value : item.key === value
+  })
+  const name = String(route?.name || '').trim()
+  return name || value
 }

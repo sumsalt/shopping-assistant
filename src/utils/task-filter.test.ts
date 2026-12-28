@@ -194,10 +194,22 @@ describe('filterTasksByQuery', () => {
 
 describe('出口筛选', () => {
   const tasks = [
-    makeSearchTask({ id: 'sh-1', egressIp: '43.143.118.204' }),
-    makeSearchTask({ id: 'sh-2', egressIp: '43.143.118.204' }),
-    makeSearchTask({ id: 'nj-1', egressIp: '1.13.23.184' }),
-    makeSearchTask({ id: 'default-1', egressIp: 'default' }),
+    makeSearchTask({
+      id: 'sh-1',
+      egressIp: '43.143.118.204',
+      egressLabel: '上海 43.143.118.204',
+    }),
+    makeSearchTask({
+      id: 'sh-2',
+      egressIp: '43.143.118.204',
+      egressLabel: '上海 43.143.118.204',
+    }),
+    makeSearchTask({
+      id: 'nj-1',
+      egressIp: '1.13.23.184',
+      egressLabel: '南京 1.13.23.184',
+    }),
+    makeSearchTask({ id: 'default-1', egressIp: 'default', egressLabel: '默认出口' }),
     makeSearchTask({ id: 'legacy-1' }),
   ]
 
@@ -212,14 +224,25 @@ describe('出口筛选', () => {
     expect(filterTasksByEgress(tasks, '')).toBe(tasks)
   })
 
-  it('聚合出口选项，默认出口展示为中文并按数量降序', () => {
+  it('聚合出口选项：展示出口线路名称，缺失时回退 IP，按数量降序', () => {
     expect(collectEgressOptions(tasks)).toEqual([
-      { value: '43.143.118.204', label: '43.143.118.204', count: 2 },
+      { value: '43.143.118.204', label: '上海 43.143.118.204', count: 2 },
       { value: 'default', label: '默认出口', count: 2 },
-      { value: '1.13.23.184', label: '1.13.23.184', count: 1 },
+      { value: '1.13.23.184', label: '南京 1.13.23.184', count: 1 },
     ])
     expect(egressIpLabel('default')).toBe('默认出口')
     expect(egressIpLabel('')).toBe('默认出口')
     expect(egressIpLabel('1.13.23.184')).toBe('1.13.23.184')
+  })
+
+  it('任务未携带 egressLabel 时回退为出口 IP 文案', () => {
+    const fallback = [
+      makeSearchTask({ id: 'unknown', egressIp: '1.13.23.184' }),
+      makeSearchTask({ id: 'none' }),
+    ]
+    expect(collectEgressOptions(fallback)).toEqual([
+      { value: '1.13.23.184', label: '1.13.23.184', count: 1 },
+      { value: 'default', label: '默认出口', count: 1 },
+    ])
   })
 })
